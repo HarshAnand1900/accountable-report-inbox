@@ -9,8 +9,10 @@ export interface PaidTier {
 }
 
 export interface Policy {
-  version: number;       // stored with every report, so old decisions stay explainable
+  version: number;        // stored with every report, so old decisions stay explainable
   blockAfterJunk: number; // Blocked when junk >= this AND junk > valid
+  trustedMinValid: number; // valid reports needed for Trusted (proposed, not from the brief)
+  provenMinValid: number;  // valid reports needed for Proven (proposed, not from the brief)
   tiers: Record<'New' | 'Trusted' | 'Proven', PaidTier>;
 }
 
@@ -24,6 +26,8 @@ export const LIMITS = {
 export const DEFAULT_POLICY: Policy = {
   version: 1,
   blockAfterJunk: 3,
+  trustedMinValid: 3,
+  provenMinValid: 10,
   tiers: {
     New: { feeCcd: 5, maxOpenReports: 1 },
     Trusted: { feeCcd: 2, maxOpenReports: 5 },
@@ -31,14 +35,36 @@ export const DEFAULT_POLICY: Policy = {
   },
 };
 
-// Harsh to write: merge overrides into DEFAULT_POLICY, then reject values outside LIMITS.
-// Should throw on a bad override (e.g. New fee 0).
 export function effectivePolicy(overrides: Partial<Policy> = {}): Policy {
-  throw new Error('TODO: effectivePolicy not written yet');
+  const p: Policy = {
+    ...DEFAULT_POLICY,
+    ...overrides,
+    tiers: { ...DEFAULT_POLICY.tiers, ...overrides.tiers },
+  };
+
+  if (p.tiers.New.feeCcd < LIMITS.newFeeMin) {
+    throw new Error(`New fee must be at least ${LIMITS.newFeeMin}, got ${p.tiers.New.feeCcd}`);
+  }
+  if (p.tiers.New.maxOpenReports > LIMITS.newMaxOpenMax) {
+    throw new Error(`New max open reports must be at most ${LIMITS.newMaxOpenMax}, got ${p.tiers.New.maxOpenReports}`);
+  }
+  if (p.blockAfterJunk > LIMITS.blockAfterJunkMax) {
+    throw new Error(`Block after junk must be at most ${LIMITS.blockAfterJunkMax}, got ${p.blockAfterJunk}`);
+  }
+
+  return p;
 }
 
-// Harsh to write: decide the tier for one owner account from its record.
-// Blocked first, then New / Trusted / Proven by track record (see the brief).
+// Decide the tier for one owner account from its record. Checked in order: Blocked, Proven, Trusted, else New.
 export function tierFor(record: { validCount: number; junkCount: number }, policy: Policy): Tier {
-  throw new Error('TODO: tierFor not written yet');
+  if (record.junkCount >= policy.blockAfterJunk && record.junkCount > record.validCount) {
+    return 'Blocked';
+  }
+  if (record.validCount >= policy.provenMinValid) {
+    return 'Proven';
+  }
+  if (record.validCount >= policy.trustedMinValid) {
+    return 'Trusted';
+  }
+  return 'New';
 }
