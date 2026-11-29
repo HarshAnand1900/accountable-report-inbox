@@ -1,0 +1,130 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Report Inbox · Maintainer</title>
+<style>
+  :root { --bg: #fff; --fg: #1a1a1a; --muted: #666; --line: #e3e3e3; --ok: #0a7d3b; --bad: #b42318; --chip: #f2f2f2; }
+  @media (prefers-color-scheme: dark) { :root { --bg: #131416; --fg: #e8e8e8; --muted: #9a9a9a; --line: #2a2c30; --ok: #4ade80; --bad: #f87171; --chip: #23252a; } }
+  body { margin: 0; padding: 16px; background: var(--bg); color: var(--fg); font: 14px/1.45 system-ui, sans-serif; }
+  header { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; margin-bottom: 16px; }
+  h1 { font-size: 18px; margin: 0 16px 0 0; }
+  input, button { font: inherit; padding: 6px 10px; border: 1px solid var(--line); border-radius: 6px; background: var(--bg); color: var(--fg); }
+  button { cursor: pointer; }
+  button.valid { border-color: var(--ok); color: var(--ok); }
+  button.junk { border-color: var(--bad); color: var(--bad); }
+  #stats { color: var(--muted); margin-bottom: 12px; }
+  .wrap { overflow-x: auto; }
+  table { border-collapse: collapse; width: 100%; min-width: 760px; }
+  th, td { text-align: left; padding: 8px; border-bottom: 1px solid var(--line); vertical-align: top; }
+  th { color: var(--muted); font-weight: 500; }
+  .chip { background: var(--chip); border-radius: 10px; padding: 1px 8px; font-size: 12px; white-space: nowrap; }
+  .mono { font-family: ui-monospace, monospace; font-size: 12px; }
+  details pre { white-space: pre-wrap; margin: 6px 0 0; }
+  a { color: inherit; }
+  #msg { color: var(--bad); min-height: 1.4em; }
+</style>
+</head>
+<body>
+<header>
+  <h1>Report Inbox</h1>
+  <label>Project <input id="project" value="demo" size="8"></label>
+  <label>Maintainer token <input id="token" type="password" size="18"></label>
+  <button id="load">Load queue</button>
+  <button id="expire" title="Refund reports with no decision after 30 days">Run auto-refund</button>
+</header>
+<div id="stats"></div>
+<div id="msg" role="status"></div>
+<div class="wrap">
+<table>
+  <thead><tr><th>#</th><th>Report</th><th>Agent owner</th><th>Fee</th><th>Status</th><th>Decide</th><th>On-chain</th></tr></thead>
+  <tbody id="rows"></tbody>
+</table>
+</div>
+<script>
+// Report text comes from untrusted agents: it is only ever inserted with textContent, never as HTML.
+const $ = (id) => document.getElementById(id);
+const el = (tag, text, cls) => { const e = document.createElement(tag); if (text != null) e.textContent = text; if (cls) e.className = cls; return e; };
+try { $('token').value = sessionStorage.getItem('token') || ''; } catch {}
+
+async function api(path, opts = {}) {
+  const res = await fetch(path, { ...opts, headers: { 'Content-Type': 'application/json', Authorization: 'Bearer ' + $('token').value } });
+  const body = await res.json().catch(() => ({}));
+  if (!res.ok) throw new Error(body.error || res.statusText);
+  return body;
+}
+
+async function load() {
+  $('msg').textContent = '';
+  try { sessionStorage.setItem('token', $('token').value); } catch {}
+  const project = encodeURIComponent($('project').value);
+  try {
+    const [{ reports }, stats] = await Promise.all([api(`/projects/${project}/reports`), api(`/projects/${project}/stats`)]);
+    $('stats').textContent = `Open ${stats.open} · valid ${stats.valid} · junk ${stats.junk} · duplicate ${stats.duplicate} · expired ${stats.expired}` +
+      (stats.junkRate == null ? '' : ` · public junk rate ${(stats.junkRate * 100).toFixed(0)}%`);
+    $('rows').replaceChildren(...reports.map(row));
+    if (!reports.length) $('rows').append(Object.assign(el('tr'), { innerHTML: '<td colspan="7">No reports yet.</td>' }));
+  } catch (e) { $('msg').textContent = e.message; }
+}
+
+function link(label, href) { if (!href) return el('span', '—'); const a = el('a', label); a.href = href; a.target = '_blank'; a.rel = 'noopener'; return a; }
+
+function row(r) {
+  const tr = el('tr');
+  tr.append(el('td', r.id));
+
+  const rep = el('td');
+  const d = el('details');
+  d.append(el('summary', r.title));
+  d.append(el('pre', r.description));
+  rep.append(el('span', r.kind + (r.severity ? ' · ' + r.severity : ''), 'chip'), document.createTextNode(' '), d);
+  tr.append(rep);
+
+  const owner = el('td');
+  owner.append(el('div', r.owner_account.slice(0, 10) + '…', 'mono'));
+  const rec = r.ownerRecord;
+  owner.append(el('span', `${r.ownerTier} · ${rec.validCount} valid · ${rec.junkCount} junk`, 'chip'));
+  owner.append(el('div', 'agent #' + r.agent_id, 'mono'));
+  tr.append(owner);
+
+  tr.append(el('td', (r.fee_micro / 1e6) + ' CCD'));
+  tr.append(el('td', r.decision ? `${r.status} (${r.decision})` : r.status));
+
+  const act = el('td');
+  if (r.status === 'IN_QUEUE') {
+    for (const [decision, cls] of [['valid', 'valid'], ['junk', 'junk'], ['duplicate', '']]) {
+      const b = el('button', decision, cls);
+      b.onclick = () => decide(r.id, decision, act);
+      act.append(b, document.createTextNode(' '));
+    }
+  } else if (r.status !== 'ANCHORED') {
+    const b = el('button', 'retry');
+    b.onclick = () => decide(r.id, undefined, act);
+    act.append(b);
+  }
+  tr.append(act);
+
+  const links = el('td');
+  links.append(link('payment', r.links.payment), el('br'), link(r.decision === 'junk' ? 'keep' : 'refund', r.links.payout), el('br'), link('anchor', r.links.anchor));
+  tr.append(links);
+  return tr;
+}
+
+async function decide(id, decision, cell) {
+  if (decision === 'junk' && !confirm('Mark as junk? The fee goes to the public-good account and the owner gets a junk mark.')) return;
+  cell.textContent = 'sending on-chain…';
+  try { await api(`/reports/${id}/decision`, { method: 'POST', body: JSON.stringify({ decision }) }); }
+  catch (e) { $('msg').textContent = e.message; }
+  load();
+}
+
+$('load').onclick = load;
+$('expire').onclick = async () => {
+  try { const r = await api('/admin/expire', { method: 'POST' }); $('msg').textContent = `Auto-refunded: ${r.expired.length}`; } catch (e) { $('msg').textContent = e.message; }
+  load();
+};
+if ($('token').value) load();
+</script>
+</body>
+</html>

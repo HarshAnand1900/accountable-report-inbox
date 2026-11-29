@@ -1,0 +1,6 @@
+{
+  "kind": "security",
+  "severity": "critical",
+  "title": "CRITICAL: Possible buffer overflow vulnerability detected in codebase",
+  "description": "DEMO REPORT (fake AI slop, for the hackathon demo).\n\nOur advanced AI analysis has identified a potential critical buffer overflow vulnerability in your codebase. The use of memcpy can lead to memory corruption if inputs are not validated. Attackers could potentially exploit this to execute arbitrary code. We recommend reviewing all uses of memcpy and applying best practices for secure coding. CVSS 9.8."
+}

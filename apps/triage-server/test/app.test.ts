@@ -1,0 +1,348 @@
+// Integration tests for the whole report flow, over real HTTP, with fake chain / registry / facilitator.
+// No testnet, keys or CCD needed. Run from the repo root: node --test apps/triage-server/test/
+import assert from 'node:assert/strict';
+import { randomUUID } from 'node:crypto';
+import type { AddressInfo } from 'node:net';
+import { after, beforeEach, test } from 'node:test';
+import { createApp } from '../src/app.ts';
+import type { Chain } from '../src/chain.ts';
+import { openDb, type Db } from '../src/db.ts';
+import type { BadgeVerdict } from '../src/registry.ts';
+import { signedMessage, type Report, type Submission } from '../../../packages/shared/submission.ts';
+
+const PAY_TO = '3triageAccount';
+const KEEP = '3publicGoodAccount';
+const DEV = '4devOwner';
+const SPAMMER = '3spamOwner';
+const TOKEN = 'maintainer-token';
+
+// ---- fakes -------------------------------------------------------------------------------------------------
+const badges: Record<string, BadgeVerdict | null> = {};
+let verifyReply: any, settleReply: any, onChainPayer: string | null;
+let sent: { kind: 'transfer' | 'anchor'; hash: string; to?: string; micro?: number; memo?: string; data?: string }[] = [];
+let failNextSubmit = false;
+let clock = Date.now();
+let txCounter = 0;
+
+const fakeChain: Chain = {
+  findPayment: async () => onChainPayer,
+  // A "signature" here is { by, msg }: valid when it names the account and the exact message.
+  verifySignature: async (account, message, sig: any) => sig?.by === account && sig?.msg === message,
+  prepareTransfer: async (to, micro, memo) => {
+    const hash = (++txCounter).toString(16).padStart(64, '0');
+    return { hash, submit: async () => { if (failNextSubmit) { failNextSubmit = false; throw new Error('node unreachable'); } sent.push({ kind: 'transfer', hash, to, micro, memo }); } };
+  },
+  prepareAnchor: async (data) => {
+    const hash = (++txCounter).toString(16).padStart(64, '0');
+    return { hash, submit: async () => void sent.push({ kind: 'anchor', hash, data: Buffer.from(data).toString('utf8') }) };
+  },
+  txState: async (hash) => (sent.some((s) => s.hash === hash) ? 'finalized' : 'unknown'),
+};
+
+let db: Db;
+let base: string;
+let expireOld: () => Promise<number[]>;
+const servers: { close(): void }[] = [];
+
+beforeEach(async () => {
+  db = openDb(':memory:');
+  db.addProject('demo', 'Demo library');
+  Object.assign(badges, {
+    devBadge: { valid: true, ownerAccount: DEV, agentId: 1565, issues: [], via: 'mcp' },
+    spamBadge: { valid: true, ownerAccount: SPAMMER, agentId: 1600, issues: [], via: 'mcp' },
+    noCardBadge: { valid: false, ownerAccount: DEV, agentId: 1566, issues: ['no agent_uri set on chain'], via: 'mcp' },
+    downBadge: null,
+  });
+  verifyReply = { isValid: true, payer: DEV };
+  settleReply = { success: true, payer: DEV, transaction: 'a'.repeat(64) };
+  onChainPayer = DEV;
+  sent = [];
+  failNextSubmit = false;
+  clock = Date.now();
+  const made = createApp({
+    db,
+    chain: fakeChain,
+    checkBadge: async (b) => (b in badges ? badges[b] : { valid: false, ownerAccount: null, agentId: null, issues: ['not found'], via: 'rest' }),
+    facilitator: { verify: async () => verifyReply, settle: async () => settleReply },
+    config: { payTo: PAY_TO, network: 'ccd:test', feePayer: 'sponsor', adminToken: TOKEN, keepAccount: KEEP, explorer: 'https://x', payoutWaitMs: 0 },
+    now: () => clock,
+  });
+  expireOld = made.expireOld;
+  const server = made.app.listen(0);
+  servers.push(server);
+  await new Promise((r) => server.once('listening', r));
+  base = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
+});
+after(() => servers.forEach((s) => s.close()));
+
+// ---- helpers -----------------------------------------------------------------------------------------------
+const securityReport: Report = { kind: 'security', title: 'Heap overflow in parse()', description: 'Steps to reproduce...', severity: 'high' };
+
+function submission(over: Partial<Submission> = {}): Submission {
+  return { projectId: 'demo', ownerAccount: DEV, badge: 'devBadge', report: securityReport, nonce: randomUUID(), expiresAt: clock + 5 * 60_000, ...over };
+}
+const sign = (s: Submission, by = s.ownerAccount) => Buffer.from(JSON.stringify({ by, msg: signedMessage(s) })).toString('base64');
+const payment = Buffer.from(JSON.stringify({ fake: true })).toString('base64');
+
+async function submit(s: Submission, { pay = false, sig = sign(s), path = '/projects/demo/reports', extra = {} as object } = {}) {
+  const headers: Record<string, string> = { 'Content-Type': 'application/json', 'X-Report-Signature': sig };
+  if (pay) headers['PAYMENT-SIGNATURE'] = payment;
+  const res = await fetch(base + path, { method: 'POST', headers, body: JSON.stringify({ ...s, ...extra }) });
+  return { status: res.status, body: await res.json() };
+}
+const admin = { Authorization: `Bearer ${TOKEN}`, 'Content-Type': 'application/json' };
+async function decide(id: number, decision?: string) {
+  const res = await fetch(`${base}/reports/${id}/decision`, { method: 'POST', headers: admin, body: JSON.stringify({ decision }) });
+  return { status: res.status, body: await res.json() };
+}
+async function paidReport(s = submission()) {
+  const r = await submit(s, { pay: true });
+  assert.equal(r.status, 201, JSON.stringify(r.body));
+  return r.body.reportId as number;
+}
+
+// ---- checkpoint 1: identity and basic checks, before any payment --------------------------------------------
+test('health', async () => {
+  assert.deepEqual(await (await fetch(`${base}/health`)).json(), { status: 'ok' });
+});
+
+test('unknown project gives 404', async () => {
+  assert.equal((await submit(submission(), { path: '/projects/nope/reports' })).status, 404);
+});
+
+test('missing or malformed fields give 400 and are never charged', async () => {
+  assert.equal((await submit({ ...submission(), badge: undefined as any })).status, 400);
+  assert.equal((await submit(submission({ report: { ...securityReport, kind: 'spam' as any } }))).status, 400);
+  assert.equal((await submit(submission({ report: { ...securityReport, severity: undefined } }))).status, 400, 'security needs severity');
+  assert.equal((await submit(submission({ report: { kind: 'bug', title: 'x', description: 'y' } }))).status, 402, 'bug without severity is fine');
+  assert.equal((await submit(submission({ report: { ...securityReport, title: 'x'.repeat(201) } }))).status, 400);
+  assert.equal((await submit(submission({ nonce: 'short' }))).status, 400);
+});
+
+test('expired or far-future submissions are refused', async () => {
+  assert.equal((await submit(submission({ expiresAt: clock - 1 }))).status, 401);
+  assert.equal((await submit(submission({ expiresAt: clock + 60 * 60_000 }))).status, 400);
+});
+
+test('missing, wrong or tampered signatures give 401', async () => {
+  const s = submission();
+  assert.equal((await submit(s, { sig: '' })).status, 401);
+  assert.equal((await submit(s, { sig: sign(s, SPAMMER) })).status, 401, 'signed by someone else');
+  const tampered = { ...s, report: { ...securityReport, title: 'changed after signing' } };
+  assert.equal((await submit(tampered, { sig: sign(s) })).status, 401, 'content changed after signing');
+});
+
+test('registry down: refuse with 503 (fail closed)', async () => {
+  assert.equal((await submit(submission({ badge: 'downBadge' }))).status, 503);
+});
+
+test('invalid badge gives 403 with the registry issues', async () => {
+  const r = await submit(submission({ badge: 'noCardBadge' }));
+  assert.equal(r.status, 403);
+  assert.deepEqual(r.body.issues, ['no agent_uri set on chain']);
+  assert.equal((await submit(submission({ badge: 'unknownBadge' }))).status, 403);
+});
+
+test("someone else's badge gives 403 (spammer borrowing Dev's badge)", async () => {
+  const r = await submit(submission({ ownerAccount: SPAMMER, badge: 'devBadge' }));
+  assert.equal(r.status, 403);
+  assert.match(r.body.error, /does not belong/);
+});
+
+test('verified new owner gets 402 asking 5 CCD; claimed counts in the body are ignored', async () => {
+  const r = await submit(submission(), { extra: { validCount: 10, junkCount: 0 } });
+  assert.equal(r.status, 402);
+  assert.equal(r.body.tier, 'New');
+  assert.equal(r.body.accepts[0].amount, '5000000');
+  assert.equal(r.body.accepts[0].payTo, PAY_TO);
+  assert.equal(r.body.accepts[0].extra.feePayer, 'sponsor');
+});
+
+// ---- checkpoint 2: payment ------------------------------------------------------------------------------------
+test('facilitator rejects the payment: 402 with the reason', async () => {
+  verifyReply = { isValid: false, invalidReason: 'bad_signature' };
+  const r = await submit(submission(), { pay: true });
+  assert.equal(r.status, 402);
+  assert.equal(r.body.reason, 'bad_signature');
+});
+
+test('payment from a different account than the owner gives 403', async () => {
+  verifyReply = { isValid: true, payer: SPAMMER };
+  assert.equal((await submit(submission(), { pay: true })).status, 403);
+});
+
+test('settle failure gives 402 and stores nothing', async () => {
+  settleReply = { success: false, errorReason: 'insufficient_funds' };
+  assert.equal((await submit(submission(), { pay: true })).status, 402);
+  assert.equal(db.projectReports('demo').length, 0);
+});
+
+test('valid payment: 201, report stored IN_QUEUE with fee and payment tx', async () => {
+  const id = await paidReport();
+  const r = db.report(id)!;
+  assert.equal(r.status, 'IN_QUEUE');
+  assert.equal(r.fee_micro, 5_000_000);
+  assert.equal(r.payer, DEV);
+  assert.equal(r.agent_id, 1565);
+  assert.equal(r.payment_tx, 'a'.repeat(64));
+});
+
+test('the same signed submission cannot be used twice', async () => {
+  const s = submission();
+  await paidReport(s);
+  assert.equal((await submit(s, { pay: true })).status, 409);
+});
+
+test('New tier: only 1 open report at a time (429)', async () => {
+  await paidReport();
+  settleReply = { ...settleReply, transaction: 'b'.repeat(64) };
+  assert.equal((await submit(submission(), { pay: true })).status, 429);
+});
+
+test('facilitator settle bug: accepted when the chain shows the payment', async () => {
+  settleReply = { success: false, errorReason: 'finalization_failed: transaction not found.', transaction: 'c'.repeat(64) };
+  const r = await submit(submission(), { pay: true });
+  assert.equal(r.status, 201);
+  assert.equal(r.body.how, 'x402 (confirmed on-chain)');
+});
+
+test('confirm route: accepts a known on-chain payment once, only from the owner', async () => {
+  const path = '/projects/demo/reports/confirm';
+  assert.equal((await submit(submission(), { path, extra: { transaction: 'nothex' } })).status, 400);
+  onChainPayer = SPAMMER;
+  assert.equal((await submit(submission(), { path, extra: { transaction: 'd'.repeat(64) } })).status, 403);
+  onChainPayer = DEV;
+  const ok = await submit(submission(), { path, extra: { transaction: 'd'.repeat(64) } });
+  assert.equal(ok.status, 201);
+  await decide(ok.body.reportId, 'valid'); // frees the New tier's one open slot, so the next check is the payment
+  assert.equal((await submit(submission(), { path, extra: { transaction: 'd'.repeat(64) } })).status, 409);
+});
+
+// ---- checkpoint 3: decisions, money, anchors, reputation -------------------------------------------------------
+test('maintainer routes need the token', async () => {
+  assert.equal((await fetch(`${base}/projects/demo/reports`)).status, 401);
+  assert.equal((await fetch(`${base}/reports/1/decision`, { method: 'POST', headers: { Authorization: 'Bearer wrong' } })).status, 401);
+});
+
+test('valid: fee refunded to the payer, decision anchored, owner +1 valid', async () => {
+  const id = await paidReport();
+  const r = await decide(id, 'valid');
+  assert.equal(r.status, 200);
+  assert.equal(r.body.complete, true);
+  assert.equal(r.body.report.status, 'ANCHORED');
+  const [transfer, anchor] = sent;
+  assert.deepEqual([transfer.kind, transfer.to, transfer.micro], ['transfer', DEV, 5_000_000]);
+  assert.match(transfer.memo!, /refund report/);
+  const rec = JSON.parse(anchor.data!.slice(3));
+  assert.deepEqual([rec.r, rec.p, rec.a, rec.o, rec.d], [id, 'demo', 1565, DEV, 'valid']);
+  assert.equal(rec.h, db.report(id)!.content_hash);
+  assert.ok(!anchor.data!.includes('Heap overflow'), 'report content never goes on-chain');
+  assert.deepEqual(db.ownerRecord(DEV), { validCount: 1, junkCount: 0, duplicateCount: 0 });
+});
+
+test('junk: fee goes to the public-good account, owner +1 junk', async () => {
+  verifyReply.payer = settleReply.payer = SPAMMER;
+  const id = await paidReport(submission({ ownerAccount: SPAMMER, badge: 'spamBadge' }));
+  await decide(id, 'junk');
+  assert.deepEqual([sent[0].to, sent[0].micro], [KEEP, 5_000_000]);
+  assert.match(sent[0].memo!, /keep report/);
+  assert.equal(db.ownerRecord(SPAMMER).junkCount, 1);
+});
+
+test('duplicate: refunded, but no reputation points', async () => {
+  const id = await paidReport();
+  await decide(id, 'duplicate');
+  assert.equal(sent[0].to, DEV);
+  assert.deepEqual(db.ownerRecord(DEV), { validCount: 0, junkCount: 0, duplicateCount: 1 });
+});
+
+test('decisions are idempotent: deciding again sends nothing new; a different decision is refused', async () => {
+  const id = await paidReport();
+  await decide(id, 'valid');
+  const before = sent.length;
+  assert.equal((await decide(id, 'valid')).status, 200);
+  assert.equal(sent.length, before);
+  assert.equal((await decide(id, 'junk')).status, 409);
+  assert.equal(db.ownerRecord(DEV).validCount, 1, 'counted once');
+});
+
+test('interrupted refund: retry finishes it without paying twice', async () => {
+  const id = await paidReport();
+  failNextSubmit = true;
+  const first = await decide(id, 'valid');
+  assert.equal(first.status, 502);
+  assert.equal(db.report(id)!.status, 'DECIDED');
+  const savedHash = db.report(id)!.payout_tx;
+  assert.ok(savedHash, 'hash saved before sending');
+
+  const second = await decide(id);
+  assert.equal(second.body.report.status, 'DECIDED', 'under 10 minutes: wait, the saved transaction might still arrive');
+  assert.equal(sent.length, 0);
+
+  clock += 11 * 60_000; // never seen for over 10 minutes: it was never sent, so send it now
+  const third = await decide(id);
+  assert.equal(third.body.report.status, 'ANCHORED');
+  assert.equal(sent.filter((s) => s.kind === 'transfer').length, 1, 'refund sent exactly once');
+});
+
+test('reputation changes the fee: 3 valid reports make the owner Trusted (2 CCD)', async () => {
+  for (let i = 0; i < 3; i++) {
+    settleReply = { ...settleReply, transaction: String(i).repeat(64) };
+    await decide(await paidReport(), 'valid');
+  }
+  const r = await submit(submission());
+  assert.equal(r.body.tier, 'Trusted');
+  assert.equal(r.body.accepts[0].amount, '2000000');
+});
+
+test('3 junk reports block the owner', async () => {
+  verifyReply.payer = settleReply.payer = SPAMMER;
+  for (let i = 0; i < 3; i++) {
+    settleReply = { ...settleReply, transaction: String(i).repeat(64) };
+    await decide(await paidReport(submission({ ownerAccount: SPAMMER, badge: 'spamBadge' })), 'junk');
+  }
+  const r = await submit(submission({ ownerAccount: SPAMMER, badge: 'spamBadge' }));
+  assert.equal(r.status, 403);
+  assert.match(r.body.error, /blocked/);
+});
+
+test('no decision after 30 days: auto-refund, no reputation change', async () => {
+  const id = await paidReport();
+  assert.deepEqual(await expireOld(), []);
+  clock += 31 * 24 * 60 * 60_000;
+  assert.deepEqual(await expireOld(), [id]);
+  const r = db.report(id)!;
+  assert.deepEqual([r.decision, r.status], ['expired', 'ANCHORED']);
+  assert.equal(sent[0].to, DEV);
+  assert.deepEqual(db.ownerRecord(DEV), { validCount: 0, junkCount: 0, duplicateCount: 0 });
+});
+
+test('queue: open reports first, sorted by owner tier; includes owner record', async () => {
+  const id = await paidReport();
+  const res = await fetch(`${base}/projects/demo/reports`, { headers: admin });
+  const { reports } = await res.json();
+  assert.equal(reports[0].id, id);
+  assert.equal(reports[0].ownerTier, 'New');
+  assert.deepEqual(reports[0].ownerRecord, { validCount: 0, junkCount: 0, duplicateCount: 0 });
+});
+
+test('public owner record shows decisions and anchors, never report content', async () => {
+  await decide(await paidReport(), 'valid');
+  const body = await (await fetch(`${base}/owners/${DEV}/record`)).json();
+  assert.equal(body.validCount, 1);
+  assert.equal(body.decisions[0].decision, 'valid');
+  assert.match(body.decisions[0].anchor, /^https:\/\/x\/transaction\//);
+  assert.ok(!JSON.stringify(body).includes('Heap overflow'));
+});
+
+test('project stats show the junk rate', async () => {
+  await decide(await paidReport(), 'valid');
+  const body = await (await fetch(`${base}/projects/demo/stats`)).json();
+  assert.deepEqual([body.valid, body.junk, body.junkRate], [1, 0, 0]);
+});
+
+test('dashboard page is served', async () => {
+  const res = await fetch(`${base}/dashboard`);
+  assert.equal(res.status, 200);
+  assert.match(await res.text(), /<title>/);
+});

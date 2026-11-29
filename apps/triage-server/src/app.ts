@@ -1,0 +1,272 @@
+// The triage server's HTTP routes. All outside services come in as `deps`, so tests can swap in fakes.
+import express, { type Request, type Response } from 'express';
+import { timingSafeEqual } from 'node:crypto';
+import { readFile } from 'node:fs/promises';
+import { effectivePolicy, tierFor, type Tier } from '../../../packages/shared/policy.ts';
+import { LIMITS, reportHash, reportProblem, signedMessage, type Submission } from '../../../packages/shared/submission.ts';
+import type { Chain } from './chain.ts';
+import type { Db, Decision, ReportRow } from './db.ts';
+import type { CheckBadge } from './registry.ts';
+import { finishReport } from './payouts.ts';
+
+export interface Facilitator {
+  verify(paymentPayload: unknown, requirements: unknown): Promise<any>;
+  settle(paymentPayload: unknown, requirements: unknown): Promise<any>;
+}
+
+export interface Deps {
+  db: Db;
+  chain: Chain;
+  checkBadge: CheckBadge;
+  facilitator: Facilitator;
+  config: {
+    payTo: string;          // triage account: receives fees, sends refunds and anchors
+    network: string;        // CAIP-2 id
+    feePayer: string;       // facilitator's sponsor account, pays gas for reporters
+    adminToken: string;     // maintainer token for the MVP dashboard
+    keepAccount: string | null; // default public-good account for junk fees
+    explorer: string;       // e.g. https://ccdexplorer.io/testnet
+    payoutWaitMs?: number;
+  };
+  now?: () => number;
+}
+
+const AUTO_REFUND_MS = 30 * 24 * 60 * 60_000;
+const TIER_ORDER: Record<Tier, number> = { Proven: 0, Trusted: 1, New: 2, Blocked: 3 };
+
+export function createApp(deps: Deps) {
+  const { db, chain, checkBadge, facilitator, config } = deps;
+  const now = deps.now ?? Date.now;
+  const policy = effectivePolicy();
+  const app = express();
+  app.use(express.json({ limit: '64kb' }));
+
+  const fail = (res: Response, status: number, error: string, extra: object = {}) => res.status(status).json({ error, ...extra });
+  const stop = (res: Response, status: number, error: string, extra: object = {}): null => (fail(res, status, error, extra), null);
+  const txLink = (hash: string | null) => (hash ? `${config.explorer}/transaction/${hash}` : null);
+
+  function isAdmin(req: Request): boolean {
+    const given = Buffer.from(req.header('Authorization')?.replace(/^Bearer /, '') ?? '');
+    const want = Buffer.from(config.adminToken);
+    return config.adminToken.length > 0 && given.length === want.length && timingSafeEqual(given, want);
+  }
+
+  function feeFor(account: string) {
+    const record = db.ownerRecord(account); // the server's own records, never the request's claims
+    const tier = tierFor(record, policy);
+    return { record, tier, fee: tier === 'Blocked' ? null : policy.tiers[tier].feeCcd, maxOpen: tier === 'Blocked' ? 0 : policy.tiers[tier].maxOpenReports };
+  }
+
+  function requirementsFor(feeCcd: number) {
+    return {
+      scheme: 'exact',
+      network: config.network,
+      asset: 'CCD',
+      amount: String(feeCcd * 1_000_000), // 1 CCD = 1,000,000 microCCD
+      payTo: config.payTo,
+      maxTimeoutSeconds: 600,
+      extra: { feePayer: config.feePayer },
+    };
+  }
+
+  // Every check that happens before any money moves. Cheapest checks first; each failure stops here.
+  type Admitted = { sub: Submission; agentId: number; fee: number; tier: Tier };
+  async function admit(req: Request, res: Response): Promise<Admitted | null> {
+    const project = db.project(String(req.params.id));
+    if (!project) return stop(res, 404, 'Unknown project');
+
+    const b = req.body ?? {};
+    const sub: Submission = { projectId: project.id, ownerAccount: b.ownerAccount, badge: b.badge, report: b.report, nonce: b.nonce, expiresAt: b.expiresAt };
+    if (typeof sub.ownerAccount !== 'string' || typeof sub.badge !== 'string' || typeof sub.nonce !== 'string' || typeof sub.expiresAt !== 'number')
+      return stop(res, 400, 'ownerAccount, badge, nonce (strings), expiresAt (number) and report are required');
+    if (sub.nonce.length < 16 || sub.nonce.length > 128) return stop(res, 400, 'nonce must be 16-128 characters');
+    const problem = reportProblem(sub.report);
+    if (problem) return stop(res, 400, problem);
+
+    // Replay protection: a signed submission works once, and only for a short time.
+    const t = now();
+    if (sub.expiresAt <= t) return stop(res, 401, 'Submission expired; sign a new one');
+    if (sub.expiresAt > t + LIMITS.maxLifetimeMs) return stop(res, 400, 'expiresAt is too far in the future (max 15 minutes)');
+    if (db.nonceUsed(sub.nonce)) return stop(res, 409, 'This signed submission was already used');
+
+    // Proof the owner account sent this: a signature by its on-chain keys over the exact submission.
+    let signature: unknown;
+    try {
+      signature = JSON.parse(Buffer.from(req.header('X-Report-Signature') ?? '', 'base64').toString('utf8'));
+    } catch {
+      return stop(res, 401, 'X-Report-Signature header is missing or not base64 JSON');
+    }
+    if (!(await chain.verifySignature(sub.ownerAccount, signedMessage(sub), signature)))
+      return stop(res, 401, 'Signature does not match ownerAccount');
+
+    // Badge: a verified, active agent owned by this account. If the registry can't answer, refuse (fail closed).
+    const badge = await checkBadge(sub.badge);
+    if (!badge) return stop(res, 503, 'Badge check unavailable, try again shortly');
+    if (!badge.valid) return stop(res, 403, 'Agent badge is not valid', { issues: badge.issues });
+    if (badge.ownerAccount !== sub.ownerAccount) return stop(res, 403, 'Badge does not belong to ownerAccount');
+
+    const { tier, fee, maxOpen } = feeFor(sub.ownerAccount);
+    if (fee === null) return stop(res, 403, 'This owner is blocked');
+    if (db.openReports(sub.ownerAccount) >= maxOpen)
+      return stop(res, 429, `Too many open reports for tier ${tier} (max ${maxOpen}); wait for a decision`);
+
+    return { sub, agentId: badge.agentId ?? 0, fee, tier };
+  }
+
+  function accept(a: Admitted, payment: { payer: string | null; tx: string | null }): ReportRow {
+    const r = a.sub.report;
+    const id = db.acceptReport(
+      {
+        project_id: a.sub.projectId, owner_account: a.sub.ownerAccount, badge: a.sub.badge, agent_id: a.agentId,
+        kind: r.kind, title: r.title, description: r.description, severity: r.severity ?? null, content_hash: reportHash(r),
+        fee_micro: a.fee * 1_000_000, payer: payment.payer, payment_tx: payment.tx, policy_version: policy.version, created_at: now(),
+      },
+      a.sub.nonce,
+      a.sub.expiresAt,
+    );
+    return db.report(id)!;
+  }
+
+  const accepted = (res: Response, r: ReportRow, how: string) =>
+    res.status(201).json({ status: 'report accepted', how, reportId: r.id, fee: r.fee_micro / 1e6, payer: r.payer, transaction: r.payment_tx, explorer: txLink(r.payment_tx), network: config.network });
+
+  app.get('/health', (_req, res) => {
+    res.json({ status: 'ok' });
+  });
+
+  // Submit a report. Checks identity first; then 402 with the fee; with a payment header, verify + settle + store.
+  app.post('/projects/:id/reports', async (req, res) => {
+    const a = await admit(req, res);
+    if (!a) return;
+
+    if (a.fee === 0) return void accepted(res, accept(a, { payer: null, tx: null }), 'free for tier Proven');
+
+    const requirements = requirementsFor(a.fee);
+    const header = req.header('PAYMENT-SIGNATURE');
+    if (!header) {
+      return void res.status(402).json({
+        x402Version: 2,
+        error: 'Payment required to submit a report',
+        tier: a.tier,
+        resource: { url: req.originalUrl, description: `Refundable review fee (${a.fee} CCD)` },
+        accepts: [requirements],
+      });
+    }
+
+    let paymentPayload: unknown;
+    try {
+      paymentPayload = JSON.parse(Buffer.from(header, 'base64').toString('utf8'));
+    } catch {
+      return void fail(res, 400, 'PAYMENT-SIGNATURE header is not valid base64 JSON');
+    }
+
+    const verdict = await facilitator.verify(paymentPayload, requirements);
+    if (!verdict?.isValid) return void fail(res, 402, 'Payment not valid', { reason: verdict?.invalidReason ?? null });
+    // Refunds go back to the payer, so the payer must be the owner who signed the submission.
+    if (verdict.payer !== a.sub.ownerAccount) return void fail(res, 403, 'Payment must come from ownerAccount');
+
+    const settlement = await facilitator.settle(paymentPayload, requirements);
+    if (settlement?.success) {
+      if (db.paymentUsed(settlement.transaction)) return void fail(res, 409, 'This payment was already used for a report');
+      return void accepted(res, accept(a, { payer: settlement.payer, tx: settlement.transaction }), 'x402');
+    }
+
+    // Known facilitator bug (x402-foundation/x402#4492): settle can report failure after the transfer was sent.
+    if (String(settlement?.errorReason).startsWith('finalization_failed') && settlement?.transaction) {
+      const payer = await chain.findPayment(settlement.transaction, requirements);
+      if (payer === a.sub.ownerAccount && !db.paymentUsed(settlement.transaction))
+        return void accepted(res, accept(a, { payer, tx: settlement.transaction }), 'x402 (confirmed on-chain)');
+    }
+    fail(res, 402, 'Payment could not be settled', { reason: settlement?.errorReason ?? null, transaction: settlement?.transaction ?? null });
+  });
+
+  // Accept a payment that already went through on-chain, by its transaction hash. Sends nothing new.
+  app.post('/projects/:id/reports/confirm', async (req, res) => {
+    const transaction = req.body?.transaction;
+    if (typeof transaction !== 'string' || !/^[0-9a-f]{64}$/.test(transaction)) return void fail(res, 400, 'transaction (64-char hex hash) is required');
+    const a = await admit(req, res);
+    if (!a) return;
+    if (db.paymentUsed(transaction)) return void fail(res, 409, 'This payment was already used for a report');
+    const payer = await chain.findPayment(transaction, requirementsFor(a.fee));
+    if (!payer) return void fail(res, 402, 'No finalized payment matching this report was found on-chain');
+    if (payer !== a.sub.ownerAccount) return void fail(res, 403, 'The payment was sent by a different account than ownerAccount');
+    accepted(res, accept(a, { payer, tx: transaction }), 'confirmed on-chain');
+  });
+
+  // Maintainer queue: open reports first, sorted by the owner's tier (proven owners on top), then oldest first.
+  app.get('/projects/:id/reports', (req, res) => {
+    if (!isAdmin(req)) return void fail(res, 401, 'Maintainer token required');
+    if (!db.project(String(req.params.id))) return void fail(res, 404, 'Unknown project');
+    const rows = db.projectReports(String(req.params.id)).map((r) => {
+      const { record, tier } = feeFor(r.owner_account);
+      return { ...r, ownerRecord: record, ownerTier: tier, links: { payment: txLink(r.payment_tx), payout: txLink(r.payout_tx), anchor: txLink(r.anchor_tx) } };
+    });
+    rows.sort((x, y) => Number(x.status !== 'IN_QUEUE') - Number(y.status !== 'IN_QUEUE') || TIER_ORDER[x.ownerTier] - TIER_ORDER[y.ownerTier] || x.created_at - y.created_at);
+    res.json({ reports: rows });
+  });
+
+  // The maintainer's decision. valid/duplicate: refund the payer. junk: fee goes to the public-good account.
+  // Then the decision is anchored on-chain. Calling it again finishes any step that didn't complete.
+  app.post('/reports/:id/decision', async (req, res) => {
+    if (!isAdmin(req)) return void fail(res, 401, 'Maintainer token required');
+    const r = db.report(Number(req.params.id));
+    if (!r) return void fail(res, 404, 'Unknown report');
+    const decision = req.body?.decision as Decision;
+    if (r.status === 'IN_QUEUE') {
+      if (!['valid', 'junk', 'duplicate'].includes(decision)) return void fail(res, 400, "decision must be 'valid', 'junk' or 'duplicate'");
+      const keepTo = db.project(r.project_id)?.keep_account ?? config.keepAccount;
+      if (decision === 'junk' && r.fee_micro > 0 && !keepTo) return void fail(res, 500, 'No public-good account configured (KEEP_ACCOUNT)');
+      db.decide(r.id, decision, decision === "junk" ? keepTo : r.payer, r.owner_account, now());
+    } else if (decision && decision !== r.decision) {
+      return void fail(res, 409, `Report already decided as ${r.decision}`);
+    }
+    try {
+      const done = await finishReport(db, chain, r.id, config.payoutWaitMs, now);
+      res.json({ report: done, links: { payout: txLink(done.payout_tx), anchor: txLink(done.anchor_tx) }, complete: done.status === 'ANCHORED' });
+    } catch (e) {
+      fail(res, 502, `Decision saved, but a transaction failed: ${(e as Error).message}. Call again to retry.`);
+    }
+  });
+
+  // Auto-refund: reports with no decision after 30 days get their fee back. Also runs hourly from server.ts.
+  async function expireOld() {
+    const ids = db.expiredReportIds(now() - AUTO_REFUND_MS);
+    for (const id of ids) {
+      const r = db.report(id)!;
+      db.decide(id, "expired", r.payer, r.owner_account, now());
+    }
+    for (const id of db.unfinishedReportIds()) await finishReport(db, chain, id, config.payoutWaitMs, now).catch(() => {});
+    return ids;
+  }
+  app.post('/admin/expire', async (req, res) => {
+    if (!isAdmin(req)) return void fail(res, 401, 'Maintainer token required');
+    res.json({ expired: await expireOld() });
+  });
+
+  // Public reputation of an owner account: counts, tier, and every decision with its on-chain anchor.
+  // Report content is never shown here (security reports are private).
+  app.get('/owners/:account/record', (req, res) => {
+    const account = String(req.params.account);
+    const { record, tier, fee } = feeFor(account);
+    const decisions = db.ownerReports(account).map((r) => ({
+      reportId: r.id, project: r.project_id, agentId: r.agent_id, kind: r.kind, status: r.status, decision: r.decision,
+      contentHash: r.content_hash, anchor: txLink(r.anchor_tx), payout: txLink(r.payout_tx),
+    }));
+    res.json({ ownerAccount: account, ...record, tier, nextFeeCcd: fee, decisions });
+  });
+
+  // Public stats for a project, so a maintainer's junk rate is visible too.
+  app.get('/projects/:id/stats', (req, res) => {
+    if (!db.project(String(req.params.id))) return void fail(res, 404, 'Unknown project');
+    const counts: Record<string, number> = { open: 0, valid: 0, junk: 0, duplicate: 0, expired: 0 };
+    for (const r of db.projectReports(String(req.params.id))) counts[r.decision ?? 'open']++;
+    const decided = counts.valid + counts.junk + counts.duplicate;
+    res.json({ project: req.params.id, ...counts, junkRate: decided ? counts.junk / decided : null });
+  });
+
+  app.get('/dashboard', async (_req, res) => {
+    res.type('html').send(await readFile(new URL('./dashboard.html', import.meta.url), 'utf8'));
+  });
+
+  return { app, expireOld };
+}

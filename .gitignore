@@ -1,2 +1,5 @@
 .env
 CLAUDE.md
+.env.*
+!.env.example
+*.db

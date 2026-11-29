@@ -1,0 +1,123 @@
+// Unit tests: badge client (MCP first, REST fallback), anchor size, submission rules. No network.
+import assert from 'node:assert/strict';
+import { createServer } from 'node:http';
+import type { AddressInfo } from 'node:net';
+import { test } from 'node:test';
+import { anchorBytes } from '../src/payouts.ts';
+import { registryClient } from '../src/registry.ts';
+import { reportHash, reportProblem, signedMessage, type Submission } from '../../../packages/shared/submission.ts';
+
+const verdict = { token_id: 1565, badge_valid: true, issues: [], on_chain: { owner_account: '4euPK8owner' } };
+
+// A fake registry. `mode` decides how its MCP endpoint behaves.
+async function fakeRegistry(mode: 'mcp-ok' | 'mcp-down' | 'all-down' | 'not-found') {
+  const calls: string[] = [];
+  const server = createServer((req, res) => {
+    calls.push(`${req.method} ${req.url}`);
+    let raw = '';
+    req.on('data', (c) => (raw += c));
+    req.on('end', () => {
+      if (mode === 'all-down' || (mode === 'mcp-down' && req.url === '/mcp')) return void res.writeHead(502).end();
+      if (req.url === '/mcp') {
+        const args = JSON.parse(raw).params.arguments;
+        assert.deepEqual(args, { id: 'JyP9USAeM9wq5pCT1iDJi', network: 'testnet' });
+        const result = mode === 'not-found'
+          ? { content: [{ type: 'text', text: 'no agent at that address' }], isError: true }
+          : { content: [{ type: 'text', text: JSON.stringify(verdict) }], isError: false };
+        return void res.setHeader('Content-Type', 'application/json').end(JSON.stringify({ jsonrpc: '2.0', id: 1, result }));
+      }
+      res.setHeader('Content-Type', 'application/json').end(JSON.stringify(verdict));
+    });
+  }).listen(0);
+  await new Promise((r) => server.once('listening', r));
+  return { url: `http://127.0.0.1:${(server.address() as AddressInfo).port}/`, calls, close: () => server.close() };
+}
+
+test('badge check uses MCP check_badge and reads badge_valid, owner and agent id', async () => {
+  const reg = await fakeRegistry('mcp-ok');
+  const v = await registryClient(reg.url, 'testnet')('JyP9USAeM9wq5pCT1iDJi');
+  assert.deepEqual(v, { valid: true, ownerAccount: '4euPK8owner', agentId: 1565, issues: [], via: 'mcp' });
+  reg.close();
+});
+
+test('badge check falls back to REST when MCP is down', async () => {
+  const reg = await fakeRegistry('mcp-down');
+  const v = await registryClient(reg.url, 'testnet')('JyP9USAeM9wq5pCT1iDJi');
+  assert.equal(v?.via, 'rest');
+  assert.ok(reg.calls.includes('GET /v1/check-badge/JyP9USAeM9wq5pCT1iDJi?network=testnet'));
+  reg.close();
+});
+
+test('badge check returns null when the registry is unreachable (caller fails closed)', async () => {
+  const reg = await fakeRegistry('all-down');
+  assert.equal(await registryClient(reg.url, 'testnet')('JyP9USAeM9wq5pCT1iDJi'), null);
+  reg.close();
+});
+
+test('an unknown badge is a "no", not an outage', async () => {
+  const reg = await fakeRegistry('not-found');
+  const v = await registryClient(reg.url, 'testnet')('JyP9USAeM9wq5pCT1iDJi');
+  assert.equal(v?.valid, false);
+  reg.close();
+});
+
+test('badge results are cached', async () => {
+  const reg = await fakeRegistry('mcp-ok');
+  const check = registryClient(reg.url, 'testnet');
+  await check('JyP9USAeM9wq5pCT1iDJi');
+  await check('JyP9USAeM9wq5pCT1iDJi');
+  assert.equal(reg.calls.length, 1);
+  reg.close();
+});
+
+test('badge ids are URL-encoded in the REST path', async () => {
+  const reg = await fakeRegistry('mcp-down');
+  await registryClient(reg.url, 'testnet')('../admin?x=1').catch(() => {});
+  assert.ok(reg.calls.some((c) => c.startsWith('GET /v1/check-badge/..%2Fadmin%3Fx%3D1')), reg.calls.join());
+  reg.close();
+});
+
+test('worst-case anchor fits the 256-byte RegisterData limit', () => {
+  const bytes = anchorBytes({
+    id: 9_999_999, project_id: 'p'.repeat(32), agent_id: 99_999_999, owner_account: '4'.repeat(50),
+    decision: 'duplicate', content_hash: 'f'.repeat(64),
+  });
+  assert.ok(bytes.length <= 256, `${bytes.length} bytes`);
+  assert.equal(Buffer.from(bytes).toString().slice(0, 3), 'ARI');
+});
+
+test('report rules per kind', () => {
+  assert.equal(reportProblem({ kind: 'security', title: 't', description: 'd', severity: 'high' }), null);
+  assert.match(reportProblem({ kind: 'security', title: 't', description: 'd' })!, /severity/);
+  assert.equal(reportProblem({ kind: 'bug', title: 't', description: 'd' }), null);
+  assert.match(reportProblem({ kind: 'bug', title: '  ', description: 'd' })!, /title/);
+  assert.match(reportProblem(null)!, /report/);
+});
+
+test('signed message changes when any signed field changes', () => {
+  const s: Submission = { projectId: 'demo', ownerAccount: 'a', badge: 'b', report: { kind: 'bug', title: 't', description: 'd' }, nonce: 'n'.repeat(16), expiresAt: 1 };
+  const base = signedMessage(s);
+  for (const changed of [{ projectId: 'x' }, { ownerAccount: 'x' }, { badge: 'x' }, { nonce: 'x'.repeat(16) }, { expiresAt: 2 }, { report: { ...s.report, title: 'x' } }])
+    assert.notEqual(signedMessage({ ...s, ...changed }), base);
+  assert.equal(reportHash(s.report).length, 64);
+});
+
+// Real Concordium crypto (only the account lookup is faked): what the reporter signs, the server accepts.
+test('signMessage (reporter) and verifyMessageSignature (server) agree; tampering is caught', async () => {
+  const { generateKeyPairSync } = await import('node:crypto');
+  const { AccountAddress, buildBasicAccountSigner, signMessage, verifyMessageSignature } = await import('@concordium/web-sdk');
+  const { privateKey, publicKey } = generateKeyPairSync('ed25519');
+  const priv = privateKey.export({ format: 'der', type: 'pkcs8' }).subarray(-32).toString('hex');
+  const pub = publicKey.export({ format: 'der', type: 'spki' }).subarray(-32).toString('hex');
+  const address = AccountAddress.fromBase58('4euPK8NZGKNWJrn5XkqwT8WPatB6HZ4y3iLNPsNK9tGSr1kYtk');
+  const accountInfo: any = {
+    accountAddress: address,
+    accountThreshold: 1,
+    accountCredentials: { 0: { value: { contents: { credentialPublicKeys: { threshold: 1, keys: { 0: { schemeId: 'Ed25519', verifyKey: pub } } } } } } },
+  };
+  const s: Submission = { projectId: 'demo', ownerAccount: address.address, badge: 'b', report: { kind: 'bug', title: 't', description: 'd' }, nonce: 'n'.repeat(16), expiresAt: 1 };
+  const sig = await signMessage(address, signedMessage(s), buildBasicAccountSigner(priv));
+  const overWire = JSON.parse(JSON.stringify(sig)); // it travels as JSON in a header
+  assert.equal(await verifyMessageSignature(signedMessage(s), overWire, accountInfo), true);
+  assert.equal(await verifyMessageSignature(signedMessage({ ...s, nonce: 'm'.repeat(16) }), overWire, accountInfo), false);
+});

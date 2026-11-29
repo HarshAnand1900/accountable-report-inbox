@@ -1,0 +1,100 @@
+// Everything the server does on Concordium testnet directly (not through the x402 facilitator):
+// check a payment, verify a signed submission, send refunds/keeps, and anchor decisions with RegisterData.
+import {
+  AccountAddress,
+  CcdAmount,
+  DataBlob,
+  Transaction,
+  TransactionHash,
+  buildBasicAccountSigner,
+  verifyMessageSignature,
+  type AccountTransactionSignature,
+} from '@concordium/web-sdk';
+import { ConcordiumGRPCNodeClient } from '@concordium/web-sdk/nodejs';
+import { credentials } from '@grpc/grpc-js';
+
+export type TxState = 'finalized' | 'failed' | 'pending' | 'unknown';
+
+// A signed transaction whose hash is known before it is sent, so the caller can save the hash first.
+// That is what makes refunds idempotent: if we crash after sending, the saved hash shows it was sent.
+export interface PreparedTx {
+  hash: string;
+  submit(): Promise<void>;
+}
+
+export interface Chain {
+  findPayment(txHash: string, want: { payTo: string; amount: string }, waitMs?: number): Promise<string | null>;
+  verifySignature(account: string, message: string, signature: unknown): Promise<boolean>;
+  prepareTransfer(to: string, microCcd: number, memo: string): Promise<PreparedTx>;
+  prepareAnchor(data: Uint8Array): Promise<PreparedTx>;
+  txState(txHash: string): Promise<TxState>;
+}
+
+export function concordiumChain(opts: { host: string; port: number; sender?: string; senderKey?: string }): Chain {
+  const client = new ConcordiumGRPCNodeClient(opts.host, opts.port, credentials.createSsl());
+
+  async function prepare(build: () => ReturnType<typeof Transaction.transfer> | ReturnType<typeof Transaction.registerData>): Promise<PreparedTx> {
+    if (!opts.sender || !opts.senderKey) throw new Error('TRIAGE_ACCOUNT and TRIAGE_PRIVATE_KEY must be set to send transactions');
+    const sender = AccountAddress.fromBase58(opts.sender);
+    const { nonce } = await client.getNextAccountNonce(sender);
+    const signable = (build() as any).addMetadata({ sender, nonce }).build();
+    const finalized = await Transaction.signAndFinalize(signable, buildBasicAccountSigner(opts.senderKey));
+    const hash = Buffer.from(Transaction.getAccountTransactionHash(finalized)).toString('hex');
+    return {
+      hash,
+      submit: async () => {
+        await client.sendTransaction(finalized);
+      },
+    };
+  }
+
+  return {
+    // Returns the payer if the transaction is finalized and pays `amount` microCCD to `payTo`, else null.
+    // A just-sent transaction can take a little while to appear, so keep looking for up to `waitMs`.
+    async findPayment(txHash, want, waitMs = 60_000) {
+      const hash = TransactionHash.fromHexString(txHash);
+      const deadline = Date.now() + waitMs;
+      for (;;) {
+        const status = await client.getBlockItemStatus(hash).catch(() => undefined);
+        if (status?.status === 'finalized') {
+          const summary: any = status.outcome?.summary;
+          const ok = String(summary?.transfer?.to) === want.payTo && String(summary?.transfer?.amount?.microCcdAmount) === want.amount;
+          return ok ? String(summary?.sender) : null;
+        }
+        if (Date.now() >= deadline) return null;
+        await new Promise((r) => setTimeout(r, 3000));
+      }
+    },
+
+    // True if `signature` is a valid signature by `account`'s on-chain keys over `message`.
+    async verifySignature(account, message, signature) {
+      try {
+        const accountInfo = await client.getAccountInfo(AccountAddress.fromBase58(account));
+        return await verifyMessageSignature(message, signature as AccountTransactionSignature, accountInfo);
+      } catch {
+        return false;
+      }
+    },
+
+    prepareTransfer: (to, microCcd, memo) =>
+      prepare(() =>
+        Transaction.transfer(
+          { amount: CcdAmount.fromMicroCcd(BigInt(microCcd)), toAddress: AccountAddress.fromBase58(to) },
+          new DataBlob(Buffer.from(memo, 'utf8')),
+        ),
+      ),
+
+    prepareAnchor: (data) => prepare(() => Transaction.registerData({ data: new DataBlob(Buffer.from(data)) })),
+
+    async txState(txHash) {
+      try {
+        const status = await client.getBlockItemStatus(TransactionHash.fromHexString(txHash));
+        if (status.status !== 'finalized') return 'pending';
+        const summary: any = status.outcome?.summary;
+        return summary?.type === 'accountTransaction' && summary?.transactionType === 'failed' ? 'failed' : 'finalized';
+      } catch {
+        return 'unknown'; // the node has never seen it (NOT_FOUND)
+      }
+    },
+  };
+}

@@ -1,0 +1,54 @@
+// What a reporter agent sends, and the exact bytes it signs. Used by both the reporter and the triage server,
+// so both sides build the signed message the same way.
+import { createHash } from 'node:crypto';
+
+export type Kind = 'security' | 'bug';
+export const SEVERITIES = ['low', 'medium', 'high', 'critical'] as const;
+
+export interface Report {
+  kind: Kind;
+  title: string;
+  description: string;
+  severity?: (typeof SEVERITIES)[number]; // required for security reports
+}
+
+export interface Submission {
+  projectId: string;
+  ownerAccount: string; // Concordium account that owns the agent; it signs the submission
+  badge: string;        // the agent's Verified by Concordium badge (CIS-2 token address)
+  report: Report;
+  nonce: string;        // random, single use: stops replaying the same signed submission
+  expiresAt: number;    // unix ms; the server rejects expired submissions
+}
+
+export const LIMITS = { titleMax: 200, descriptionMax: 20_000, maxLifetimeMs: 15 * 60_000 };
+
+// Returns an error message, or null if the report has the fields its kind needs. Plain rules only, no AI.
+export function reportProblem(r: unknown): string | null {
+  if (!r || typeof r !== 'object') return 'report (object) is required';
+  const { kind, title, description, severity } = r as Record<string, unknown>;
+  if (kind !== 'security' && kind !== 'bug') return "report.kind must be 'security' or 'bug'";
+  if (typeof title !== 'string' || !title.trim() || title.length > LIMITS.titleMax)
+    return `report.title is required (max ${LIMITS.titleMax} chars)`;
+  if (typeof description !== 'string' || !description.trim() || description.length > LIMITS.descriptionMax)
+    return `report.description is required (max ${LIMITS.descriptionMax} chars)`;
+  if (kind === 'security' && !SEVERITIES.includes(severity as never))
+    return `security reports need report.severity: ${SEVERITIES.join(', ')}`;
+  if (kind === 'bug' && severity !== undefined && !SEVERITIES.includes(severity as never))
+    return `report.severity must be one of ${SEVERITIES.join(', ')}`;
+  return null;
+}
+
+// The report's fingerprint. Only this hash ever goes on-chain, never the content.
+export function reportHash(r: Report): string {
+  return sha256(JSON.stringify([r.kind, r.title, r.description, r.severity ?? null]));
+}
+
+// The exact message the owner account signs. Fixed field order, so both sides produce identical bytes.
+export function signedMessage(s: Submission): string {
+  return JSON.stringify(['accountable-report-inbox/v1', s.projectId, s.ownerAccount, s.badge, reportHash(s.report), s.nonce, s.expiresAt]);
+}
+
+export function sha256(text: string): string {
+  return createHash('sha256').update(text).digest('hex');
+}

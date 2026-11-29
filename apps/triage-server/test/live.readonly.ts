@@ -1,0 +1,36 @@
+// Live checks against real Concordium testnet. Read-only: sends nothing, moves no CCD.
+// Run from the repo root: node --test apps/triage-server/test/live.readonly.ts
+import assert from 'node:assert/strict';
+import { test } from 'node:test';
+import { concordiumChain } from '../src/chain.ts';
+import { registryClient } from '../src/registry.ts';
+
+const DEV_BADGE = 'JyP9USAeM9wq5pCT1iDJi';
+const DEV_OWNER = '4euPK8NZGKNWJrn5XkqwT8WPatB6HZ4y3iLNPsNK9tGSr1kYtk';
+const TRIAGE_BADGE = 'JyP9Y5QLjxKs2cG6cTi2N';
+
+const check = registryClient('https://agent-registry-mcp.concordium.com/', 'testnet', 0);
+const chain = concordiumChain({ host: 'grpc.testnet.concordium.com', port: 20000 });
+
+test("Dev's badge is valid on testnet and owned by Dev's account (via MCP)", async () => {
+  const v = await check(DEV_BADGE);
+  assert.deepEqual([v?.valid, v?.ownerAccount, v?.agentId, v?.via], [true, DEV_OWNER, 1565, 'mcp']);
+});
+
+test('triage agent badge is valid on testnet', async () => {
+  assert.equal((await check(TRIAGE_BADGE))?.valid, true);
+});
+
+test('a made-up badge is rejected, not treated as an outage', async () => {
+  const v = await check('JyP9AAAAAAAAAAAAAAAAA');
+  assert.equal(v?.valid, false);
+});
+
+test('the testnet node answers: a wrong signature for a real account is rejected', async () => {
+  const fake = { 0: { 0: '00'.repeat(64) } };
+  assert.equal(await chain.verifySignature(DEV_OWNER, 'hello', fake), false);
+});
+
+test('an unknown transaction hash reads as unknown', async () => {
+  assert.equal(await chain.txState('0'.repeat(64)), 'unknown');
+});

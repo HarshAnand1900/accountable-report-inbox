@@ -1,0 +1,82 @@
+// Carries out a decision: move the money (refund or keep), then anchor the decision on-chain.
+// Safe to run again at any time: each step saves its transaction hash before sending, and is skipped once done.
+import type { Chain, PreparedTx } from './chain.ts';
+import type { Db, ReportRow } from './db.ts';
+
+// How long a saved-but-unseen transaction is trusted to still show up before it is sent again.
+// shortcut: assumes a tx the node has never seen after 10 min was never sent (crash between save and send); fine on testnet.
+const RESEND_AFTER_MS = 10 * 60_000;
+
+export interface AnchorRecord {
+  v: 1;
+  r: number;   // report id
+  p: string;   // project id
+  a: number;   // agent id (CIS-8004 token id)
+  o: string;   // owner account
+  d: string;   // decision
+  h: string;   // sha256 of the report content (never the content itself)
+}
+
+// The bytes written on-chain with RegisterData. Compact JSON so it is readable on CCDExplorer. Max 256 bytes.
+export function anchorBytes(r: Pick<ReportRow, 'id' | 'project_id' | 'agent_id' | 'owner_account' | 'decision' | 'content_hash'>): Uint8Array {
+  const rec: AnchorRecord = { v: 1, r: r.id, p: r.project_id, a: r.agent_id, o: r.owner_account, d: r.decision!, h: r.content_hash };
+  const bytes = Buffer.from('ARI' + JSON.stringify(rec), 'utf8');
+  if (bytes.length > 256) throw new Error(`anchor is ${bytes.length} bytes, max 256`);
+  return bytes;
+}
+
+async function waitFinal(chain: Chain, hash: string, waitMs: number): Promise<'finalized' | 'failed' | 'pending' | 'unknown'> {
+  const deadline = Date.now() + waitMs;
+  for (;;) {
+    const state = await chain.txState(hash);
+    if (state === 'finalized' || state === 'failed' || Date.now() >= deadline) return state;
+    await new Promise((r) => setTimeout(r, 2000));
+  }
+}
+
+// One step (payout or anchor): reuse the saved hash if there is one, else prepare, save the hash, send.
+async function step(
+  chain: Chain,
+  saved: string | null,
+  ageMs: number, // time since the decision
+  prepare: () => Promise<PreparedTx>,
+  save: (hash: string) => void,
+  waitMs: number,
+): Promise<boolean> {
+  let hash = saved;
+  if (hash) {
+    const state = await waitFinal(chain, hash, waitMs);
+    if (state === 'finalized') return true;
+    if (state === 'failed') throw new Error(`transaction ${hash} failed on-chain`);
+    if (state === 'pending' || ageMs < RESEND_AFTER_MS) return false; // still on its way: check again later
+    hash = null; // never seen for a long time: it was never sent
+  }
+  const tx = await prepare();
+  save(tx.hash);
+  await tx.submit();
+  return (await waitFinal(chain, tx.hash, waitMs)) === 'finalized';
+}
+
+// Returns the report after doing as much as possible. Status ANCHORED means fully done.
+export async function finishReport(db: Db, chain: Chain, id: number, waitMs = 60_000, now = Date.now): Promise<ReportRow> {
+  let r = db.report(id)!;
+  const decidedAt = r.decided_at ?? 0;
+
+  if (r.status === 'DECIDED') {
+    const needsTransfer = r.fee_micro > 0 && r.payout_to;
+    if (needsTransfer) {
+      const memo = `ARI ${r.decision === 'junk' ? 'keep' : 'refund'} report ${r.id}`;
+      const done = await step(chain, r.payout_tx, now() - decidedAt, () => chain.prepareTransfer(r.payout_to!, r.fee_micro, memo), (h) => db.setPayoutTx(id, h), waitMs);
+      if (!done) return db.report(id)!;
+    }
+    db.setStatus(id, 'PAID_OUT');
+    r = db.report(id)!;
+  }
+
+  if (r.status === 'PAID_OUT') {
+    const done = await step(chain, r.anchor_tx, now() - decidedAt, () => chain.prepareAnchor(anchorBytes(r)), (h) => db.setAnchorTx(id, h), waitMs);
+    if (!done) return db.report(id)!;
+    db.setStatus(id, 'ANCHORED');
+  }
+  return db.report(id)!;
+}

@@ -1,0 +1,150 @@
+// SQLite storage (Node's built-in node:sqlite, no extra dependency).
+import { DatabaseSync } from 'node:sqlite';
+
+export type Decision = 'valid' | 'junk' | 'duplicate' | 'expired';
+// IN_QUEUE: waiting for the maintainer. DECIDED: decision saved, money not moved yet.
+// PAID_OUT: refund or keep sent. ANCHORED: decision recorded on-chain (final).
+export type Status = 'IN_QUEUE' | 'DECIDED' | 'PAID_OUT' | 'ANCHORED';
+
+export interface ReportRow {
+  id: number;
+  project_id: string;
+  owner_account: string;
+  badge: string;
+  agent_id: number;
+  kind: string;
+  title: string;
+  description: string;
+  severity: string | null;
+  content_hash: string;
+  fee_micro: number;
+  payer: string | null;
+  payment_tx: string | null;
+  status: Status;
+  decision: Decision | null;
+  payout_to: string | null;
+  payout_tx: string | null;
+  anchor_tx: string | null;
+  policy_version: number;
+  created_at: number;
+  decided_at: number | null;
+}
+
+export interface OwnerRecord {
+  validCount: number;
+  junkCount: number;
+  duplicateCount: number;
+}
+
+export function openDb(path: string) {
+  const db = new DatabaseSync(path);
+  db.exec(`
+    CREATE TABLE IF NOT EXISTS projects (
+      id TEXT PRIMARY KEY, name TEXT NOT NULL,
+      keep_account TEXT            -- null: junk fees go to the default public-good account
+    );
+    CREATE TABLE IF NOT EXISTS reports (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      project_id TEXT NOT NULL, owner_account TEXT NOT NULL, badge TEXT NOT NULL, agent_id INTEGER NOT NULL,
+      kind TEXT NOT NULL, title TEXT NOT NULL, description TEXT NOT NULL, severity TEXT,
+      content_hash TEXT NOT NULL, fee_micro INTEGER NOT NULL, payer TEXT, payment_tx TEXT UNIQUE,
+      status TEXT NOT NULL, decision TEXT, payout_to TEXT, payout_tx TEXT, anchor_tx TEXT,
+      policy_version INTEGER NOT NULL, created_at INTEGER NOT NULL, decided_at INTEGER
+    );
+    CREATE TABLE IF NOT EXISTS owners (
+      account TEXT PRIMARY KEY,
+      valid_count INTEGER NOT NULL DEFAULT 0, junk_count INTEGER NOT NULL DEFAULT 0, duplicate_count INTEGER NOT NULL DEFAULT 0
+    );
+    CREATE TABLE IF NOT EXISTS used_payments (tx TEXT PRIMARY KEY);
+    CREATE TABLE IF NOT EXISTS used_nonces (nonce TEXT PRIMARY KEY, expires_at INTEGER NOT NULL);
+  `);
+
+  const s = {
+    project: db.prepare('SELECT * FROM projects WHERE id = ?'),
+    addProject: db.prepare('INSERT OR IGNORE INTO projects (id, name, keep_account) VALUES (?, ?, ?)'),
+    owner: db.prepare('SELECT valid_count, junk_count, duplicate_count FROM owners WHERE account = ?'),
+    bumpOwner: db.prepare(`INSERT INTO owners (account, valid_count, junk_count, duplicate_count) VALUES (?, ?, ?, ?)
+      ON CONFLICT(account) DO UPDATE SET valid_count = valid_count + excluded.valid_count,
+        junk_count = junk_count + excluded.junk_count, duplicate_count = duplicate_count + excluded.duplicate_count`),
+    paymentUsed: db.prepare('SELECT 1 FROM used_payments WHERE tx = ?'),
+    usePayment: db.prepare('INSERT INTO used_payments (tx) VALUES (?)'),
+    nonceUsed: db.prepare('SELECT 1 FROM used_nonces WHERE nonce = ?'),
+    useNonce: db.prepare('INSERT INTO used_nonces (nonce, expires_at) VALUES (?, ?)'),
+    forgetNonces: db.prepare('DELETE FROM used_nonces WHERE expires_at < ?'),
+    openCount: db.prepare("SELECT COUNT(*) AS n FROM reports WHERE owner_account = ? AND status = 'IN_QUEUE'"),
+    insertReport: db.prepare(`INSERT INTO reports (project_id, owner_account, badge, agent_id, kind, title, description, severity,
+      content_hash, fee_micro, payer, payment_tx, status, policy_version, created_at)
+      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'IN_QUEUE', ?, ?)`),
+    report: db.prepare('SELECT * FROM reports WHERE id = ?'),
+    projectReports: db.prepare('SELECT * FROM reports WHERE project_id = ? ORDER BY created_at'),
+    ownerReports: db.prepare('SELECT * FROM reports WHERE owner_account = ? ORDER BY created_at'),
+    expired: db.prepare("SELECT id FROM reports WHERE status = 'IN_QUEUE' AND created_at < ?"),
+    unfinished: db.prepare("SELECT id FROM reports WHERE status IN ('DECIDED', 'PAID_OUT')"),
+    decide: db.prepare("UPDATE reports SET status = 'DECIDED', decision = ?, payout_to = ?, decided_at = ? WHERE id = ? AND status = 'IN_QUEUE'"),
+    setPayoutTx: db.prepare('UPDATE reports SET payout_tx = ? WHERE id = ?'),
+    setStatus: db.prepare('UPDATE reports SET status = ? WHERE id = ?'),
+    setAnchorTx: db.prepare('UPDATE reports SET anchor_tx = ? WHERE id = ?'),
+  };
+
+  const tx = <T>(fn: () => T): T => {
+    db.exec('BEGIN');
+    try {
+      const out = fn();
+      db.exec('COMMIT');
+      return out;
+    } catch (e) {
+      db.exec('ROLLBACK');
+      throw e;
+    }
+  };
+
+  return {
+    close: () => db.close(),
+    addProject: (id: string, name: string, keepAccount: string | null = null) => s.addProject.run(id, name, keepAccount),
+    project: (id: string) => s.project.get(id) as { id: string; name: string; keep_account: string | null } | undefined,
+
+    ownerRecord(account: string): OwnerRecord {
+      const r = s.owner.get(account) as { valid_count: number; junk_count: number; duplicate_count: number } | undefined;
+      return { validCount: r?.valid_count ?? 0, junkCount: r?.junk_count ?? 0, duplicateCount: r?.duplicate_count ?? 0 };
+    },
+    openReports: (account: string) => (s.openCount.get(account) as { n: number }).n,
+    paymentUsed: (txHash: string) => !!s.paymentUsed.get(txHash),
+    markPaymentUsed: (txHash: string) => void (s.paymentUsed.get(txHash) || s.usePayment.run(txHash)),
+    nonceUsed: (nonce: string) => !!s.nonceUsed.get(nonce),
+
+    // Store an accepted report. Marks the nonce and payment as used in the same database transaction,
+    // so a crash can't leave one used without the other.
+    acceptReport(r: Omit<ReportRow, 'id' | 'status' | 'decision' | 'payout_to' | 'payout_tx' | 'anchor_tx' | 'decided_at'>, nonce: string, nonceExpiresAt: number): number {
+      return tx(() => {
+        s.forgetNonces.run(Date.now());
+        s.useNonce.run(nonce, nonceExpiresAt);
+        if (r.payment_tx) s.usePayment.run(r.payment_tx);
+        const res = s.insertReport.run(r.project_id, r.owner_account, r.badge, r.agent_id, r.kind, r.title, r.description,
+          r.severity, r.content_hash, r.fee_micro, r.payer, r.payment_tx, r.policy_version, r.created_at);
+        return Number(res.lastInsertRowid);
+      });
+    },
+
+    report: (id: number) => s.report.get(id) as ReportRow | undefined,
+    projectReports: (projectId: string) => s.projectReports.all(projectId) as unknown as ReportRow[],
+    ownerReports: (account: string) => s.ownerReports.all(account) as unknown as ReportRow[],
+    expiredReportIds: (before: number) => (s.expired.all(before) as { id: number }[]).map((r) => r.id),
+    unfinishedReportIds: () => (s.unfinished.all() as { id: number }[]).map((r) => r.id),
+
+    // Save the maintainer's decision and update the owner's record, once. Returns false if it was already decided.
+    decide(id: number, decision: Decision, payoutTo: string | null, ownerAccount: string, at = Date.now()): boolean {
+      return tx(() => {
+        const changed = s.decide.run(decision, payoutTo, at, id).changes > 0;
+        if (changed && decision !== 'expired') {
+          s.bumpOwner.run(ownerAccount, decision === 'valid' ? 1 : 0, decision === 'junk' ? 1 : 0, decision === 'duplicate' ? 1 : 0);
+        }
+        return changed;
+      });
+    },
+    setPayoutTx: (id: number, txHash: string) => s.setPayoutTx.run(txHash, id),
+    setAnchorTx: (id: number, txHash: string) => s.setAnchorTx.run(txHash, id),
+    setStatus: (id: number, status: Status) => s.setStatus.run(status, id),
+  };
+}
+
+export type Db = ReturnType<typeof openDb>;
