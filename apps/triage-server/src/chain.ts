@@ -31,6 +31,13 @@ export interface Chain {
   txState(txHash: string): Promise<TxState>;
 }
 
+// Memos are read as CBOR by wallets and CCDExplorer. A CBOR text string = header (type 3 + length) + UTF-8 bytes.
+export function cborText(s: string): Buffer {
+  const b = Buffer.from(s, 'utf8');
+  if (b.length > 250) throw new Error('memo too long');
+  return Buffer.concat([b.length < 24 ? Buffer.from([0x60 + b.length]) : Buffer.from([0x78, b.length]), b]);
+}
+
 export function concordiumChain(opts: { host: string; port: number; sender?: string; senderKey?: string }): Chain {
   const client = new ConcordiumGRPCNodeClient(opts.host, opts.port, credentials.createSsl());
 
@@ -81,7 +88,7 @@ export function concordiumChain(opts: { host: string; port: number; sender?: str
       prepare(() =>
         Transaction.transfer(
           { amount: CcdAmount.fromMicroCcd(BigInt(microCcd)), toAddress: AccountAddress.fromBase58(to) },
-          new DataBlob(Buffer.from(memo, 'utf8')),
+          new DataBlob(cborText(memo)),
         ),
       ),
 

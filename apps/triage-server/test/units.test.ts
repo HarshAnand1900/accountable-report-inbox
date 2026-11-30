@@ -77,6 +77,12 @@ test('badge ids are URL-encoded in the REST path', async () => {
   reg.close();
 });
 
+test('transfer memos are CBOR text strings (what wallets and CCDExplorer decode)', async () => {
+  const { cborText } = await import('../src/chain.ts');
+  assert.equal(cborText('ARI keep report 2').toString('hex'), '71' + Buffer.from('ARI keep report 2').toString('hex'));
+  assert.equal(cborText('x'.repeat(30)).subarray(0, 2).toString('hex'), '781e');
+});
+
 test('worst-case anchor fits the 256-byte RegisterData limit', () => {
   const bytes = anchorBytes({
     id: 9_999_999, project_id: 'p'.repeat(32), agent_id: 99_999_999, owner_account: '4'.repeat(50),
