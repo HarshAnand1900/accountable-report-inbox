@@ -4,6 +4,7 @@ import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { concordiumChain } from '../src/chain.ts';
 import { registryClient } from '../src/registry.ts';
+import { verifyAnchor } from '../src/payouts.ts';
 
 const DEV_BADGE = 'JyP9USAeM9wq5pCT1iDJi';
 const DEV_OWNER = '4euPK8NZGKNWJrn5XkqwT8WPatB6HZ4y3iLNPsNK9tGSr1kYtk';
@@ -29,6 +30,18 @@ test('a made-up badge is rejected, not treated as an outage', async () => {
 test('the testnet node answers: a wrong signature for a real account is rejected', async () => {
   const fake = { 0: { 0: '00'.repeat(64) } };
   assert.equal(await chain.verifySignature(DEV_OWNER, 'hello', fake), false);
+});
+
+test("report 1's real anchor verifies against the chain; a different trusted sender or decision does not", async () => {
+  const row = {
+    id: 1, project_id: 'demo', agent_id: 1565, owner_account: DEV_OWNER, decision: 'valid' as const,
+    content_hash: '7db53ee268088136c80e48aac297fb4c6d215fd779f60b555c1fd9d691d4ac72',
+    anchor_tx: 'd8400f959fda4ab7f9d69fbb43ac927a1fe2e5828a4879ef3d8042a981211788',
+  };
+  const TRIAGE = '3w5rLHPY2NXQxAYvvd6c9uQF6kBa3LeqM5szS4LGPVWtCGNhEU';
+  assert.deepEqual(await verifyAnchor(chain, row, [TRIAGE]), { verified: true, issue: null });
+  assert.equal((await verifyAnchor(chain, row, [DEV_OWNER])).verified, false, 'only trusted triage accounts count');
+  assert.equal((await verifyAnchor(chain, { ...row, decision: 'junk' }, [TRIAGE])).verified, false);
 });
 
 test('an unknown transaction hash reads as unknown', async () => {

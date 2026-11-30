@@ -4,7 +4,7 @@ import assert from 'node:assert/strict';
 import { generateKeyPairSync, randomUUID, sign as cryptoSign } from 'node:crypto';
 import type { AddressInfo } from 'node:net';
 import { after, beforeEach, test } from 'node:test';
-import { createApp } from '../src/app.ts';
+import { createApp, sha256 } from '../src/app.ts';
 import type { Chain } from '../src/chain.ts';
 import { openDb, type Db } from '../src/db.ts';
 import type { BadgeVerdict } from '../src/registry.ts';
@@ -39,7 +39,13 @@ const fakeChain: Chain = {
     return { hash, submit: async () => void sent.push({ kind: 'anchor', hash, data: Buffer.from(data).toString('utf8') }) };
   },
   txState: async (hash) => (sent.some((s) => s.hash === hash) ? 'finalized' : 'unknown'),
+  readAnchor: async (hash) => {
+    const a = sent.find((s) => s.hash === hash && s.kind === 'anchor');
+    return a ? { sender: anchorSender, data: Buffer.from(a.data!, 'utf8') } : null;
+  },
 };
+let anchorSender = PAY_TO; // who the fake chain says sent each anchor
+let events: string[] = []; // what adapters (e.g. GitHub) were told
 
 let db: Db;
 let base: string;
@@ -72,6 +78,7 @@ beforeEach(async () => {
     facilitator: { verify: async () => verifyReply, settle: async () => settleReply },
     config: { payTo: PAY_TO, network: 'ccd:test', feePayer: 'sponsor', adminToken: TOKEN, keepAccount: KEEP, explorer: 'https://x', payoutWaitMs: 0 },
     now: () => clock,
+    onEvent: (e) => void events.push(`${e.type}:${e.report.id}:${e.report.status}`),
   });
   expireOld = made.expireOld;
   const server = made.app.listen(0);
@@ -359,6 +366,50 @@ test('reputation changes the fee: 3 valid reports make the owner Trusted (2 CCD)
   assert.equal(r.body.accepts[0].amount, '2000000');
 });
 
+test('a good name cannot be spent: one junk drops Proven (free) to Trusted (2 CCD)', async () => {
+  for (let i = 0; i < 10; i++) {
+    settleReply = { ...settleReply, transaction: (i + 10).toString(16).padStart(64, '0') };
+    const s = submission();
+    const r = await submit(s, { pay: true });
+    assert.equal((await decide(r.body.reportId, 'valid')).status, 200);
+  }
+  const free = await submit(submission());
+  assert.equal(free.status, 201, 'Proven: accepted with no fee');
+  await decide(free.body.reportId, 'junk');
+  const r = await submit(submission());
+  assert.equal(r.status, 402);
+  assert.equal(r.body.tier, 'Trusted');
+});
+
+test('each report records how it was signed (account key or CIS-8 agent key)', async () => {
+  await paidReport();
+  const k = agentKey();
+  keyOwners[k.pub] = { owner: SPAMMER, agentId: 1600 };
+  const s = submission({ ownerAccount: SPAMMER, badge: 'spamBadge' });
+  verifyReply = { isValid: true, payer: SPAMMER };
+  settleReply = { success: true, payer: SPAMMER, transaction: 'c'.repeat(64) };
+  const res = await fetch(`${base}/projects/demo/reports`, {
+    method: 'POST', headers: { 'Content-Type': 'application/json', 'X-Agent-Signature': k.header(s), 'PAYMENT-SIGNATURE': payment }, body: JSON.stringify(s),
+  });
+  assert.equal(res.status, 201);
+  const queue = await (await fetch(`${base}/projects/demo/reports`, { headers: admin })).json();
+  assert.deepEqual(queue.reports.map((r: any) => r.signed_via).sort(), ['account', 'cis8-agent-key']);
+});
+
+test("a project's own maintainer token works only for that project", async () => {
+  db.addProject('other', 'Other project');
+  db.setProjectToken('other', sha256('other-token'));
+  db.setProjectToken('demo', sha256('demo-token'));
+  const id = await paidReport();
+  const as = (token: string) => ({ Authorization: `Bearer ${token}`, 'Content-Type': 'application/json' });
+  const decideAs = (token: string) => fetch(`${base}/reports/${id}/decision`, { method: 'POST', headers: as(token), body: JSON.stringify({ decision: 'valid' }) });
+  assert.equal((await fetch(`${base}/projects/demo/reports`, { headers: as('other-token') })).status, 401, "other project's token can't read the queue");
+  assert.equal((await decideAs('other-token')).status, 401, "other project's token can't decide");
+  assert.equal((await decideAs(TOKEN)).status, 401, 'the operator token no longer works once the project has its own');
+  assert.equal((await decideAs('demo-token')).status, 200);
+  assert.equal((await fetch(`${base}/reports/99999/decision`, { method: 'POST', headers: as('demo-token'), body: '{}' })).status, 401, 'unknown ids look the same');
+});
+
 test('3 junk reports block the owner', async () => {
   verifyReply.payer = settleReply.payer = SPAMMER;
   for (let i = 0; i < 3; i++) {
@@ -397,6 +448,56 @@ test('public owner record shows decisions and anchors, never report content', as
   assert.equal(body.decisions[0].decision, 'valid');
   assert.match(body.decisions[0].anchor, /^https:\/\/x\/transaction\//);
   assert.ok(!JSON.stringify(body).includes('Heap overflow'));
+});
+
+test('adapters hear once when a report is accepted and once when its decision is anchored', async () => {
+  events = [];
+  const id = await paidReport();
+  await decide(id, 'valid');
+  await decide(id); // a retry on a finished report: no second event
+  await new Promise((r) => setImmediate(r));
+  assert.deepEqual(events, [`accepted:${id}:IN_QUEUE`, `decided:${id}:ANCHORED`]);
+});
+
+test('a report can carry an https ref (e.g. a PR), which is part of the signed content', async () => {
+  const s = submission({ report: { kind: 'bug', title: 't', description: 'd', ref: 'https://github.com/maria/demo-lib/pull/7' } });
+  const id = (await submit(s, { pay: true })).body.reportId;
+  assert.equal(db.report(id)!.ref, 'https://github.com/maria/demo-lib/pull/7');
+  const s2 = submission({ report: s.report });
+  assert.equal((await submit({ ...s2, report: { ...s.report, ref: 'https://evil.example/x' } }, { sig: sign(s2) })).status, 401, 'ref is signed');
+  assert.equal((await submit(submission({ report: { kind: 'bug', title: 't', description: 'd', ref: 'javascript:alert(1)' } }))).status, 400);
+});
+
+test('?verify=1 confirms each decision from its on-chain anchor', async () => {
+  await decide(await paidReport(), 'valid');
+  const r = await (await fetch(`${base}/owners/${DEV}/record?verify=1`)).json();
+  assert.deepEqual(r.onChain, { valid: 1, junk: 0, duplicate: 0, expired: 0, unverified: 0 });
+  assert.equal(r.decisions[0].verified, true);
+  assert.deepEqual(r.trustedAnchorers, [PAY_TO]);
+});
+
+test('?verify=1 rejects anchors from an untrusted sender, and records the chain disagrees with', async () => {
+  const id = await paidReport();
+  await decide(id, 'valid');
+  anchorSender = '3someoneElse';
+  try {
+    const r = await (await fetch(`${base}/owners/${DEV}/record?verify=1`)).json();
+    assert.equal(r.decisions[0].verified, false);
+    assert.match(r.decisions[0].verifyIssue, /not a trusted triage account/);
+    assert.equal(r.onChain.valid, 0);
+  } finally {
+    anchorSender = PAY_TO;
+  }
+  const anchor = sent.find((s) => s.kind === 'anchor')!;
+  anchor.data = anchor.data!.replace('"d":"valid"', '"d":"junk"'); // the chain says something else than the DB
+  const r2 = await (await fetch(`${base}/owners/${DEV}/record?verify=1`)).json();
+  assert.match(r2.decisions[0].verifyIssue, /differs/);
+});
+
+test('?verify=1 marks open reports as not anchored yet', async () => {
+  await paidReport();
+  const r = await (await fetch(`${base}/owners/${DEV}/record?verify=1`)).json();
+  assert.equal(r.decisions[0].verified, null);
 });
 
 test('project stats show the junk rate', async () => {

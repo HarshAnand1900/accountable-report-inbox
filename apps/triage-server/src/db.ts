@@ -26,6 +26,8 @@ export interface ReportRow {
   payout_tx: string | null;
   anchor_tx: string | null;
   policy_version: number;
+  signed_via: 'account' | 'cis8-agent-key' | null; // null for reports from before this column existed
+  ref: string | null;
   created_at: number;
   decided_at: number | null;
 }
@@ -59,9 +61,21 @@ export function openDb(path: string) {
     CREATE TABLE IF NOT EXISTS used_nonces (nonce TEXT PRIMARY KEY, expires_at INTEGER NOT NULL);
   `);
 
+  // Columns added after the first release: add them to existing databases, keeping the data.
+  const addColumn = (table: string, column: string, type: string) => {
+    const cols = db.prepare(`PRAGMA table_info(${table})`).all() as { name: string }[];
+    if (!cols.some((c) => c.name === column)) db.exec(`ALTER TABLE ${table} ADD COLUMN ${column} ${type}`);
+  };
+  addColumn('projects', 'admin_token_sha256', 'TEXT'); // each project's maintainer token (hashed)
+  addColumn('reports', 'signed_via', 'TEXT');          // 'account' or 'cis8-agent-key'
+  addColumn('reports', 'ref', 'TEXT');                 // optional link (e.g. a GitHub PR)
+
   const s = {
     project: db.prepare('SELECT * FROM projects WHERE id = ?'),
     addProject: db.prepare('INSERT OR IGNORE INTO projects (id, name, keep_account) VALUES (?, ?, ?)'),
+    setProjectToken: db.prepare('UPDATE projects SET admin_token_sha256 = ? WHERE id = ?'),
+    recentDecisions: db.prepare(`SELECT decision FROM reports WHERE owner_account = ? AND decision IN ('valid', 'junk', 'duplicate')
+      ORDER BY decided_at DESC, id DESC LIMIT ?`),
     owner: db.prepare('SELECT valid_count, junk_count, duplicate_count FROM owners WHERE account = ?'),
     bumpOwner: db.prepare(`INSERT INTO owners (account, valid_count, junk_count, duplicate_count) VALUES (?, ?, ?, ?)
       ON CONFLICT(account) DO UPDATE SET valid_count = valid_count + excluded.valid_count,
@@ -73,8 +87,8 @@ export function openDb(path: string) {
     forgetNonces: db.prepare('DELETE FROM used_nonces WHERE expires_at < ?'),
     openCount: db.prepare("SELECT COUNT(*) AS n FROM reports WHERE owner_account = ? AND status = 'IN_QUEUE'"),
     insertReport: db.prepare(`INSERT INTO reports (project_id, owner_account, badge, agent_id, kind, title, description, severity,
-      content_hash, fee_micro, payer, payment_tx, status, policy_version, created_at)
-      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'IN_QUEUE', ?, ?)`),
+      content_hash, fee_micro, payer, payment_tx, status, policy_version, created_at, signed_via, ref)
+      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'IN_QUEUE', ?, ?, ?, ?)`),
     report: db.prepare('SELECT * FROM reports WHERE id = ?'),
     projectReports: db.prepare('SELECT * FROM reports WHERE project_id = ? ORDER BY created_at'),
     ownerReports: db.prepare('SELECT * FROM reports WHERE owner_account = ? ORDER BY created_at'),
@@ -101,7 +115,11 @@ export function openDb(path: string) {
   return {
     close: () => db.close(),
     addProject: (id: string, name: string, keepAccount: string | null = null) => s.addProject.run(id, name, keepAccount),
-    project: (id: string) => s.project.get(id) as { id: string; name: string; keep_account: string | null } | undefined,
+    setProjectToken: (id: string, tokenSha256: string) => s.setProjectToken.run(tokenSha256, id),
+    project: (id: string) =>
+      s.project.get(id) as { id: string; name: string; keep_account: string | null; admin_token_sha256: string | null } | undefined,
+    recentDecisions: (account: string, limit: number) =>
+      (s.recentDecisions.all(account, limit) as { decision: string }[]).map((r) => r.decision),
 
     ownerRecord(account: string): OwnerRecord {
       const r = s.owner.get(account) as { valid_count: number; junk_count: number; duplicate_count: number } | undefined;
@@ -120,7 +138,7 @@ export function openDb(path: string) {
         s.useNonce.run(nonce, nonceExpiresAt);
         if (r.payment_tx) s.usePayment.run(r.payment_tx);
         const res = s.insertReport.run(r.project_id, r.owner_account, r.badge, r.agent_id, r.kind, r.title, r.description,
-          r.severity, r.content_hash, r.fee_micro, r.payer, r.payment_tx, r.policy_version, r.created_at);
+          r.severity, r.content_hash, r.fee_micro, r.payer, r.payment_tx, r.policy_version, r.created_at, r.signed_via, r.ref);
         return Number(res.lastInsertRowid);
       });
     },

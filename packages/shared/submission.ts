@@ -21,6 +21,7 @@ export interface Report {
   title: string;
   description: string;
   severity?: (typeof SEVERITIES)[number]; // required for security reports
+  ref?: string; // optional https link this report is about, e.g. the GitHub pull request it vouches for
 }
 
 export interface Submission {
@@ -47,12 +48,16 @@ export function reportProblem(r: unknown): string | null {
     return `security reports need report.severity: ${SEVERITIES.join(', ')}`;
   if (kind === 'bug' && severity !== undefined && !SEVERITIES.includes(severity as never))
     return `report.severity must be one of ${SEVERITIES.join(', ')}`;
+  const { ref } = r as Record<string, unknown>;
+  if (ref !== undefined && (typeof ref !== 'string' || ref.length > 500 || !/^https:\/\/\S+$/.test(ref)))
+    return 'report.ref must be an https URL (max 500 chars)';
   return null;
 }
 
 // The report's fingerprint. Only this hash ever goes on-chain, never the content.
 export function reportHash(r: Report): string {
-  return sha256(JSON.stringify([r.kind, r.title, r.description, r.severity ?? null]));
+  // ref is hashed only when present, so hashes of reports without one are unchanged.
+  return sha256(JSON.stringify(r.ref ? [r.kind, r.title, r.description, r.severity ?? null, r.ref] : [r.kind, r.title, r.description, r.severity ?? null]));
 }
 
 // The exact message the owner account signs. Fixed field order, so both sides produce identical bytes.

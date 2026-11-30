@@ -1,0 +1,83 @@
+// Client SDK tests with a fake inbox and a fake registry. Covers every path where the agent must NOT pay.
+// (The paying path needs the real chain; it's covered by the live runs in docs/RUNNING.md.)
+// Run from the repo root: node --test apps/reporter-agent/test/sdk.test.ts
+import assert from 'node:assert/strict';
+import { generateKeyPairSync } from 'node:crypto';
+import { createServer, type IncomingMessage } from 'node:http';
+import type { AddressInfo } from 'node:net';
+import { after, test } from 'node:test';
+import { signedMessage, verifyAgentSignature, type Report } from '../../../packages/shared/submission.ts';
+import { submitReport } from '../src/submit-report.ts';
+
+const DEV = '4euPK8NZGKNWJrn5XkqwT8WPatB6HZ4y3iLNPsNK9tGSr1kYtk';
+const BADGED = '3w5rLHPY2NXQxAYvvd6c9uQF6kBa3LeqM5szS4LGPVWtCGNhEU';
+const report: Report = { kind: 'bug', title: 't', description: 'd' };
+const rawKey = () => generateKeyPairSync('ed25519').privateKey.export({ format: 'der', type: 'pkcs8' });
+const accountKey = rawKey().subarray(-32).toString('hex');
+
+// The fake inbox answers each request with the next reply in `replies`, and remembers what it got.
+let replies: { status: number; body: unknown }[] = [];
+const got: { headers: IncomingMessage['headers']; body: any }[] = [];
+const servers: { close(): void }[] = [];
+async function serve(handler: (req: IncomingMessage, raw: string) => { status: number; body: unknown }) {
+  const s = createServer((req, res) => {
+    let raw = '';
+    req.on('data', (c) => (raw += c)).on('end', () => {
+      const { status, body } = handler(req, raw);
+      res.writeHead(status, { 'Content-Type': 'application/json' }).end(JSON.stringify(body));
+    });
+  }).listen(0);
+  servers.push(s);
+  await new Promise((r) => s.once('listening', r));
+  return `http://127.0.0.1:${(s.address() as AddressInfo).port}/`;
+}
+after(() => servers.forEach((s) => s.close()));
+
+const inbox = await serve((req, raw) => (got.push({ headers: req.headers, body: JSON.parse(raw) }), replies.shift()!));
+const registry = await serve((req) => {
+  const account = decodeURIComponent(req.url!.split('/')[3].split('?')[0]);
+  const agents = account === BADGED ? [{ token_id: 1502, badge_valid: true, on_chain: { owner_account: BADGED } }] : [];
+  return { status: 200, body: { account, agents } };
+});
+const opts = { inboxUrl: inbox, projectId: 'demo', account: DEV, accountKey, badge: 'b', registryUrl: registry };
+const ask = (feeCcd: number, payTo: string) => ({
+  status: 402,
+  body: { x402Version: 2, tier: 'New', resource: { url: '/x' }, accepts: [{ scheme: 'exact', asset: 'CCD', amount: String(feeCcd * 1e6), payTo, extra: {} }] },
+});
+
+test('a rejection before any fee is returned as is, and nothing is paid', async () => {
+  replies = [{ status: 403, body: { error: 'Agent badge is not valid' } }];
+  got.length = 0;
+  const r = await submitReport(report, opts);
+  assert.deepEqual([r.ok, r.status, r.body.error, got.length], [false, 403, 'Agent badge is not valid', 1]);
+});
+
+test('refuses to pay an inbox whose account has no valid agent badge', async () => {
+  replies = [ask(5, '3notAnAgent')];
+  got.length = 0;
+  const r = await submitReport(report, opts);
+  assert.equal(r.status, 0);
+  assert.match(r.body.error, /no valid agent badge/);
+  assert.equal(got.length, 1, 'no second (paying) request');
+});
+
+test('refuses a fee above the limit', async () => {
+  replies = [ask(50, BADGED)];
+  const r = await submitReport(report, { ...opts, maxFeeCcd: 10 });
+  assert.match(r.body.error, /above the limit/);
+});
+
+test('a free (Proven) acceptance needs no payment', async () => {
+  replies = [{ status: 201, body: { status: 'report accepted', reportId: 7 } }];
+  const r = await submitReport(report, opts);
+  assert.deepEqual([r.ok, r.body.reportId, r.paid], [true, 7, undefined]);
+});
+
+test('with agentKey, the submission carries a valid CIS-8 agent signature over the exact message', async () => {
+  replies = [{ status: 201, body: {} }];
+  got.length = 0;
+  await submitReport(report, { ...opts, agentKey: rawKey().toString('hex') });
+  const sig = JSON.parse(Buffer.from(String(got[0].headers['x-agent-signature']), 'base64').toString());
+  assert.equal(got[0].headers['x-report-signature'], undefined);
+  assert.equal(verifyAgentSignature(sig.publicKey, signedMessage(got[0].body), sig.signature), true);
+});

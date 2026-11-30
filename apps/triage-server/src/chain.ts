@@ -29,6 +29,8 @@ export interface Chain {
   prepareTransfer(to: string, microCcd: number, memo: string): Promise<PreparedTx>;
   prepareAnchor(data: Uint8Array): Promise<PreparedTx>;
   txState(txHash: string): Promise<TxState>;
+  // A finalized RegisterData transaction's sender and bytes, or null if it isn't one (or isn't finalized).
+  readAnchor(txHash: string): Promise<{ sender: string; data: Buffer } | null>;
 }
 
 // Memos are read as CBOR by wallets and CCDExplorer. A CBOR text string = header (type 3 + length) + UTF-8 bytes.
@@ -93,6 +95,13 @@ export function concordiumChain(opts: { host: string; port: number; sender?: str
       ),
 
     prepareAnchor: (data) => prepare(() => Transaction.registerData({ data: new DataBlob(Buffer.from(data)) })),
+
+    async readAnchor(txHash) {
+      const status = await client.getBlockItemStatus(TransactionHash.fromHexString(txHash)).catch(() => undefined);
+      const summary: any = status?.status === 'finalized' ? status.outcome?.summary : null;
+      if (summary?.transactionType !== 'registerData' || typeof summary.dataRegistered?.data !== 'string') return null;
+      return { sender: String(summary.sender), data: Buffer.from(summary.dataRegistered.data, 'hex') };
+    },
 
     async txState(txHash) {
       try {

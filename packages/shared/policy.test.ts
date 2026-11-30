@@ -53,3 +53,26 @@ test('3 junk and no valid is Blocked', () => {
 test('3 junk but more valid than junk is not Blocked', () => {
   assert.equal(tierFor({ validCount: 5, junkCount: 3 }, P), 'Trusted');
 });
+
+// v2: a good name can't be spent on a burst of junk.
+const tenValid = { validCount: 10, junkCount: 0 };
+
+test('Proven with one recent junk drops to Trusted', () => {
+  assert.equal(tierFor(tenValid, P, ['valid']), 'Proven');
+  assert.equal(tierFor({ ...tenValid, junkCount: 1 }, P, ['junk', 'valid']), 'Trusted');
+});
+
+test('3 junk in the recent window blocks even a long good record', () => {
+  assert.equal(tierFor({ validCount: 40, junkCount: 3 }, P, ['junk', 'junk', 'junk', 'valid']), 'Blocked');
+});
+
+test('old junk outside the recent window no longer blocks Proven', () => {
+  const recent = Array(10).fill('valid');
+  assert.equal(tierFor({ validCount: 20, junkCount: 1 }, P, [...recent, 'junk']), 'Proven');
+});
+
+test('duplicates count half toward blocking', () => {
+  assert.equal(tierFor({ validCount: 0, junkCount: 0, duplicateCount: 4 }, P), 'New', '4 duplicates = 2 bad');
+  assert.equal(tierFor({ validCount: 0, junkCount: 0, duplicateCount: 6 }, P), 'Blocked', '6 duplicates = 3 bad');
+  assert.equal(tierFor({ validCount: 0, junkCount: 2, duplicateCount: 2 }, P), 'Blocked', '2 junk + 2 duplicates = 3 bad');
+});

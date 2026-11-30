@@ -10,7 +10,8 @@ export interface PaidTier {
 
 export interface Policy {
   version: number;        // stored with every report, so old decisions stay explainable
-  blockAfterJunk: number; // Blocked when junk >= this AND junk > valid
+  blockAfterJunk: number; // Blocked when bad >= this AND bad > valid, or bad >= this within the recent window
+  recentWindow: number;   // how many of the owner's latest decisions count as "recent"
   trustedMinValid: number; // valid reports needed for Trusted (proposed, not from the brief)
   provenMinValid: number;  // valid reports needed for Proven (proposed, not from the brief)
   tiers: Record<'New' | 'Trusted' | 'Proven', PaidTier>;
@@ -24,8 +25,9 @@ export const LIMITS = {
 };
 
 export const DEFAULT_POLICY: Policy = {
-  version: 1,
+  version: 2, // v2: recent window, duplicates count half toward blocking, any recent junk demotes Proven
   blockAfterJunk: 3,
+  recentWindow: 10,
   trustedMinValid: 3,
   provenMinValid: 10,
   tiers: {
@@ -55,12 +57,25 @@ export function effectivePolicy(overrides: Partial<Policy> = {}): Policy {
   return p;
 }
 
-// Decide the tier for one owner account from its record. Checked in order: Blocked, Proven, Trusted, else New.
-export function tierFor(record: { validCount: number; junkCount: number }, policy: Policy): Tier {
-  if (record.junkCount >= policy.blockAfterJunk && record.junkCount > record.validCount) {
+// A duplicate wastes the maintainer's time too, but can be an honest race: it counts as half a junk toward blocking.
+const bad = (junk: number, duplicate = 0) => junk + duplicate / 2;
+
+// Decide the tier for one owner account. `recent` is the owner's latest decisions (newest first, at most
+// policy.recentWindow), so a good name earned long ago can't be spent on a burst of free junk.
+// Checked in order: Blocked, Proven, Trusted, else New.
+export function tierFor(
+  record: { validCount: number; junkCount: number; duplicateCount?: number },
+  policy: Policy,
+  recent: readonly string[] = [],
+): Tier {
+  const lifetimeBad = bad(record.junkCount, record.duplicateCount);
+  const window = recent.slice(0, policy.recentWindow);
+  const recentJunk = window.filter((d) => d === 'junk').length;
+  const recentBad = bad(recentJunk, window.filter((d) => d === 'duplicate').length);
+  if ((lifetimeBad >= policy.blockAfterJunk && lifetimeBad > record.validCount) || recentBad >= policy.blockAfterJunk) {
     return 'Blocked';
   }
-  if (record.validCount >= policy.provenMinValid) {
+  if (record.validCount >= policy.provenMinValid && recentJunk === 0) {
     return 'Proven';
   }
   if (record.validCount >= policy.trustedMinValid) {

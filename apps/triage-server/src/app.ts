@@ -1,13 +1,13 @@
 // The triage server's HTTP routes. All outside services come in as `deps`, so tests can swap in fakes.
 import express, { type Request, type Response } from 'express';
-import { timingSafeEqual } from 'node:crypto';
+import { createHash, timingSafeEqual } from 'node:crypto';
 import { readFile } from 'node:fs/promises';
 import { effectivePolicy, tierFor, type Tier } from '../../../packages/shared/policy.ts';
 import { AGENT_KEY, LIMITS, reportHash, reportProblem, signedMessage, verifyAgentSignature, type Submission } from '../../../packages/shared/submission.ts';
 import type { Chain } from './chain.ts';
 import type { Db, Decision, ReportRow } from './db.ts';
 import type { CheckBadge, OwnerOfKey } from './registry.ts';
-import { finishReport } from './payouts.ts';
+import { finishReport, verifyAnchor } from './payouts.ts';
 
 export interface Facilitator {
   verify(paymentPayload: unknown, requirements: unknown): Promise<any>;
@@ -28,33 +28,46 @@ export interface Deps {
     keepAccount: string | null; // default public-good account for junk fees
     explorer: string;       // e.g. https://ccdexplorer.io/testnet
     payoutWaitMs?: number;
+    trustedAnchorers?: string[]; // triage accounts whose anchors count; default: our own (payTo)
   };
   now?: () => number;
+  // Adapters (e.g. GitHub) hear about accepted reports and finished decisions. Errors there never affect the inbox.
+  onEvent?: (e: InboxEvent) => void | Promise<void>;
+  // Routes that need the raw request body (e.g. signed webhooks), mounted before JSON parsing.
+  mountRaw?: (app: express.Express) => void;
 }
 
+export type InboxEvent = { type: 'accepted' | 'decided'; report: ReportRow; links: { payment: string | null; payout: string | null; anchor: string | null } };
+
 const AUTO_REFUND_MS = 30 * 24 * 60 * 60_000;
+export const sha256 = (s: string) => createHash('sha256').update(s, 'utf8').digest('hex');
 const TIER_ORDER: Record<Tier, number> = { Proven: 0, Trusted: 1, New: 2, Blocked: 3 };
 
 export function createApp(deps: Deps) {
   const { db, chain, checkBadge, ownerOfKey, facilitator, config } = deps;
   const now = deps.now ?? Date.now;
   const policy = effectivePolicy();
+  const trustedAnchorers = config.trustedAnchorers ?? [config.payTo];
   const app = express();
+  deps.mountRaw?.(app);
   app.use(express.json({ limit: '64kb' }));
 
   const fail = (res: Response, status: number, error: string, extra: object = {}) => res.status(status).json({ error, ...extra });
   const stop = (res: Response, status: number, error: string, extra: object = {}): null => (fail(res, status, error, extra), null);
   const txLink = (hash: string | null) => (hash ? `${config.explorer}/transaction/${hash}` : null);
 
-  function isAdmin(req: Request): boolean {
-    const given = Buffer.from(req.header('Authorization')?.replace(/^Bearer /, '') ?? '');
-    const want = Buffer.from(config.adminToken);
-    return config.adminToken.length > 0 && given.length === want.length && timingSafeEqual(given, want);
+  // A project with its own maintainer token accepts only that token (one project's maintainer can't decide another's
+  // reports). Without one, and for server-wide routes, the operator token from config is used.
+  function isAdmin(req: Request, projectId?: string): boolean {
+    const given = req.header('Authorization')?.replace(/^Bearer /, '') ?? '';
+    const projectHash = projectId ? db.project(projectId)?.admin_token_sha256 : null;
+    const want = Buffer.from(projectHash ?? sha256(config.adminToken), 'hex');
+    return given.length > 0 && (projectHash != null || config.adminToken.length > 0) && timingSafeEqual(Buffer.from(sha256(given), 'hex'), want);
   }
 
   function feeFor(account: string) {
     const record = db.ownerRecord(account); // the server's own records, never the request's claims
-    const tier = tierFor(record, policy);
+    const tier = tierFor(record, policy, db.recentDecisions(account, policy.recentWindow));
     return { record, tier, fee: tier === 'Blocked' ? null : policy.tiers[tier].feeCcd, maxOpen: tier === 'Blocked' ? 0 : policy.tiers[tier].maxOpenReports };
   }
 
@@ -71,7 +84,7 @@ export function createApp(deps: Deps) {
   }
 
   // Every check that happens before any money moves. Cheapest checks first; each failure stops here.
-  type Admitted = { sub: Submission; agentId: number; fee: number; tier: Tier };
+  type Admitted = { sub: Submission; agentId: number; fee: number; tier: Tier; signedVia: 'account' | 'cis8-agent-key' };
   async function admit(req: Request, res: Response): Promise<Admitted | null> {
     const project = db.project(String(req.params.id));
     if (!project) return stop(res, 404, 'Unknown project');
@@ -116,6 +129,7 @@ export function createApp(deps: Deps) {
     if (!badge) return stop(res, 503, 'Badge check unavailable, try again shortly');
     if (!badge.valid) return stop(res, 403, 'Agent badge is not valid', { issues: badge.issues });
     if (badge.ownerAccount !== sub.ownerAccount) return stop(res, 403, 'Badge does not belong to ownerAccount');
+    if (badge.agentId === null) return stop(res, 503, 'Registry did not return the agent id, try again shortly');
     // An agent key must belong to this exact agent (cross-chain agent: its CIS-8004 external_reference is the key).
     if (agentHeader && linked?.agentId !== badge.agentId) return stop(res, 403, "Agent key is not this agent's external reference");
 
@@ -124,7 +138,7 @@ export function createApp(deps: Deps) {
     if (db.openReports(sub.ownerAccount) >= maxOpen)
       return stop(res, 429, `Too many open reports for tier ${tier} (max ${maxOpen}); wait for a decision`);
 
-    return { sub, agentId: badge.agentId ?? 0, fee, tier };
+    return { sub, agentId: badge.agentId, fee, tier, signedVia: agentHeader ? 'cis8-agent-key' : 'account' };
   }
 
   function accept(a: Admitted, payment: { payer: string | null; tx: string | null }): ReportRow {
@@ -134,6 +148,8 @@ export function createApp(deps: Deps) {
         project_id: a.sub.projectId, owner_account: a.sub.ownerAccount, badge: a.sub.badge, agent_id: a.agentId,
         kind: r.kind, title: r.title, description: r.description, severity: r.severity ?? null, content_hash: reportHash(r),
         fee_micro: a.fee * 1_000_000, payer: payment.payer, payment_tx: payment.tx, policy_version: policy.version, created_at: now(),
+        signed_via: a.signedVia,
+        ref: r.ref ?? null,
       },
       a.sub.nonce,
       a.sub.expiresAt,
@@ -141,8 +157,14 @@ export function createApp(deps: Deps) {
     return db.report(id)!;
   }
 
-  const accepted = (res: Response, r: ReportRow, how: string) =>
+  const emit = (type: InboxEvent['type'], r: ReportRow) =>
+    void Promise.resolve()
+      .then(() => deps.onEvent?.({ type, report: r, links: { payment: txLink(r.payment_tx), payout: txLink(r.payout_tx), anchor: txLink(r.anchor_tx) } }))
+      .catch((e) => console.error(`${type} event handler failed:`, e));
+  const accepted = (res: Response, r: ReportRow, how: string) => {
+    emit('accepted', r);
     res.status(201).json({ status: 'report accepted', how, reportId: r.id, fee: r.fee_micro / 1e6, payer: r.payer, transaction: r.payment_tx, explorer: txLink(r.payment_tx), network: config.network });
+  };
 
   app.get('/health', (_req, res) => {
     res.json({ status: 'ok' });
@@ -209,8 +231,8 @@ export function createApp(deps: Deps) {
 
   // Maintainer queue: open reports first, sorted by the owner's tier (proven owners on top), then oldest first.
   app.get('/projects/:id/reports', (req, res) => {
-    if (!isAdmin(req)) return void fail(res, 401, 'Maintainer token required');
     if (!db.project(String(req.params.id))) return void fail(res, 404, 'Unknown project');
+    if (!isAdmin(req, String(req.params.id))) return void fail(res, 401, "This project's maintainer token is required");
     const rows = db.projectReports(String(req.params.id)).map((r) => {
       const { record, tier } = feeFor(r.owner_account);
       return { ...r, ownerRecord: record, ownerTier: tier, links: { payment: txLink(r.payment_tx), payout: txLink(r.payout_tx), anchor: txLink(r.anchor_tx) } };
@@ -222,9 +244,9 @@ export function createApp(deps: Deps) {
   // The maintainer's decision. valid/duplicate: refund the payer. junk: fee goes to the public-good account.
   // Then the decision is anchored on-chain. Calling it again finishes any step that didn't complete.
   app.post('/reports/:id/decision', async (req, res) => {
-    if (!isAdmin(req)) return void fail(res, 401, 'Maintainer token required');
     const r = db.report(Number(req.params.id));
-    if (!r) return void fail(res, 404, 'Unknown report');
+    // Same 401 for unknown reports, so report ids can't be probed without a token.
+    if (!r || !isAdmin(req, r.project_id)) return void fail(res, 401, "The report's project maintainer token is required");
     const decision = req.body?.decision as Decision;
     if (r.status === 'IN_QUEUE') {
       if (!['valid', 'junk', 'duplicate'].includes(decision)) return void fail(res, 400, "decision must be 'valid', 'junk' or 'duplicate'");
@@ -236,6 +258,7 @@ export function createApp(deps: Deps) {
     }
     try {
       const done = await finishReport(db, chain, r.id, config.payoutWaitMs, now);
+      if (r.status !== 'ANCHORED' && done.status === 'ANCHORED') emit('decided', done);
       res.json({ report: done, links: { payout: txLink(done.payout_tx), anchor: txLink(done.anchor_tx) }, complete: done.status === 'ANCHORED' });
     } catch (e) {
       fail(res, 502, `Decision saved, but a transaction failed: ${(e as Error).message}. Call again to retry.`);
@@ -259,14 +282,26 @@ export function createApp(deps: Deps) {
 
   // Public reputation of an owner account: counts, tier, and every decision with its on-chain anchor.
   // Report content is never shown here (security reports are private).
-  app.get('/owners/:account/record', (req, res) => {
+  // With ?verify=1, each decision is checked against its on-chain anchor (sender must be a trusted triage account,
+  // bytes must match), and `onChain` counts only the decisions the chain confirms: the record without trusting our DB.
+  app.get('/owners/:account/record', async (req, res) => {
     const account = String(req.params.account);
     const { record, tier, fee } = feeFor(account);
-    const decisions = db.ownerReports(account).map((r) => ({
+    const rows = db.ownerReports(account);
+    const decisions: Record<string, unknown>[] = rows.map((r) => ({
       reportId: r.id, project: r.project_id, agentId: r.agent_id, kind: r.kind, status: r.status, decision: r.decision,
       contentHash: r.content_hash, anchor: txLink(r.anchor_tx), payout: txLink(r.payout_tx),
     }));
-    res.json({ ownerAccount: account, ...record, tier, nextFeeCcd: fee, decisions });
+    if (req.query.verify !== '1') return void res.json({ ownerAccount: account, ...record, tier, nextFeeCcd: fee, decisions });
+
+    const onChain = { valid: 0, junk: 0, duplicate: 0, expired: 0, unverified: 0 };
+    for (const [i, r] of rows.entries()) {
+      const { verified, issue } = await verifyAnchor(chain, r, trustedAnchorers);
+      Object.assign(decisions[i], { verified, verifyIssue: issue });
+      if (verified) onChain[r.decision as keyof typeof onChain]++;
+      else if (verified === false) onChain.unverified++;
+    }
+    res.json({ ownerAccount: account, ...record, tier, nextFeeCcd: fee, trustedAnchorers, onChain, decisions });
   });
 
   // Public stats for a project, so a maintainer's junk rate is visible too.

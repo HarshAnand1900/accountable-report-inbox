@@ -25,6 +25,21 @@ export function anchorBytes(r: Pick<ReportRow, 'id' | 'project_id' | 'agent_id' 
   return bytes;
 }
 
+// Checks one decision against the chain: the anchor must be sent by a trusted triage account, and its bytes must say
+// exactly what our database says. Anyone can write "ARI{...}" with RegisterData, so the sender check is what matters.
+export async function verifyAnchor(
+  chain: Chain,
+  r: Pick<ReportRow, 'id' | 'project_id' | 'agent_id' | 'owner_account' | 'decision' | 'content_hash' | 'anchor_tx'>,
+  trustedSenders: readonly string[],
+): Promise<{ verified: boolean | null; issue: string | null }> {
+  if (!r.anchor_tx) return { verified: null, issue: 'not anchored yet' };
+  const onChain = await chain.readAnchor(r.anchor_tx).catch(() => null);
+  if (!onChain) return { verified: false, issue: 'anchor transaction not found on-chain as finalized RegisterData' };
+  if (!trustedSenders.includes(onChain.sender)) return { verified: false, issue: `anchor sent by ${onChain.sender}, not a trusted triage account` };
+  if (!onChain.data.equals(Buffer.from(anchorBytes(r)))) return { verified: false, issue: 'on-chain record differs from this decision' };
+  return { verified: true, issue: null };
+}
+
 async function waitFinal(chain: Chain, hash: string, waitMs: number): Promise<'finalized' | 'failed' | 'pending' | 'unknown'> {
   const deadline = Date.now() + waitMs;
   for (;;) {

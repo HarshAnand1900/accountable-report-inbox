@@ -1,11 +1,12 @@
 // Starts the triage server with the real services (testnet node, facilitator, registry).
 // Run from the repo root: node --env-file=.env apps/triage-server/src/server.ts
 import { readFile } from 'node:fs/promises';
-import { mkdirSync } from 'node:fs';
+import { mkdirSync, readFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
-import { createApp } from './app.ts';
+import { createApp, sha256 } from './app.ts';
 import { concordiumChain } from './chain.ts';
 import { openDb } from './db.ts';
+import { githubAdapter } from './github.ts';
 import { keyRegistryClient, registryClient } from './registry.ts';
 
 const env = (name: string, fallback?: string) => {
@@ -23,6 +24,8 @@ const dataDir = new URL('../data/', import.meta.url);
 mkdirSync(dataDir, { recursive: true });
 const db = openDb(fileURLToPath(new URL('triage.db', dataDir)));
 db.addProject(env('PROJECT_ID', 'demo'), env('PROJECT_NAME', 'Demo library'));
+// Optional: the project's own maintainer token. Without it, the project uses ADMIN_TOKEN (the operator token).
+if (process.env.PROJECT_ADMIN_TOKEN) db.setProjectToken(env('PROJECT_ID', 'demo'), sha256(process.env.PROJECT_ADMIN_TOKEN));
 
 // Payments used before the database existed still count as used.
 try {
@@ -47,7 +50,21 @@ const post = (path: string, body: unknown) =>
 const supported = await fetch(new URL('supported', FACILITATOR_URL), { headers: { 'X-API-KEY': FACILITATOR_KEY } }).then((r) => r.json());
 const FEE_PAYER: string = supported.kinds[0].extra.feePayer;
 
+// Optional GitHub App adapter (see docs/DEPLOY.md). Off unless GITHUB_APP_ID is set.
+const github = process.env.GITHUB_APP_ID
+  ? githubAdapter({
+      appId: process.env.GITHUB_APP_ID,
+      privateKey: readFileSync(env('GITHUB_APP_PRIVATE_KEY_PATH'), 'utf8'),
+      webhookSecret: env('GITHUB_WEBHOOK_SECRET'),
+      repos: env('GITHUB_REPOS').split(',').map((s) => s.trim()),
+      inboxUrl: env('PUBLIC_URL', 'http://localhost:3000'),
+      projectId: env('PROJECT_ID', 'demo'),
+    })
+  : null;
+
 const { app, expireOld } = createApp({
+  onEvent: github?.onEvent,
+  mountRaw: github?.mount,
   db,
   chain,
   checkBadge: registryClient(env('REGISTRY_URL', 'https://agent-registry-mcp.concordium.com/'), 'testnet'),
@@ -63,6 +80,8 @@ const { app, expireOld } = createApp({
     adminToken: env('ADMIN_TOKEN'),
     keepAccount: process.env.KEEP_ACCOUNT || null,
     explorer: env('EXPLORER_URL', 'https://ccdexplorer.io/testnet'),
+    // Triage accounts whose anchors count in ?verify=1 (comma-separated). Default: this server's own account.
+    trustedAnchorers: process.env.TRUSTED_ANCHORERS?.split(',').map((s) => s.trim()).filter(Boolean),
   },
 });
 

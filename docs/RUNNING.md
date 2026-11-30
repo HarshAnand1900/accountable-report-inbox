@@ -5,8 +5,8 @@ All commands run in WSL from the repo root (`~/SelfCode/concordium_hackathon`).
 ## Tests (no keys, no CCD)
 
 ```bash
-node --test "apps/triage-server/test/*.test.ts" "packages/shared/*.test.ts"   # 50 integration + unit tests
-node --test apps/triage-server/test/live.readonly.ts                           # real testnet, read-only
+node --test "apps/triage-server/test/*.test.ts" "apps/reporter-agent/test/*.test.ts" "packages/shared/*.test.ts"   # all offline tests
+node --test apps/triage-server/test/live.readonly.ts   # real testnet, read-only (badges, signatures, a real anchor)
 ```
 
 ## Setup
@@ -57,7 +57,8 @@ paid by the owner account.
 Then decide in the dashboard: **valid** refunds Dev, **junk** sends the spammer's fee to `KEEP_ACCOUNT`.
 Each decision is anchored on-chain with RegisterData; the dashboard links every transaction on CCDExplorer.
 
-Public record of an owner: `GET /owners/<account>/record`. Project stats (incl. junk rate): `GET /projects/demo/stats`.
+Public record of an owner: `GET /owners/<account>/record` (add `?verify=1` to check every decision against its on-chain anchor).
+VPS, HTTPS, the GitHub App and giving an AI agent the inbox as an MCP tool: [DEPLOY.md](DEPLOY.md). Project stats (incl. junk rate): `GET /projects/demo/stats`.
 
 ## Flow and status codes
 
@@ -70,7 +71,7 @@ Public record of an owner: `GET /owners/<account>/record`. Project stats (incl. 
 | `X-Report-Signature`: owner account's on-chain keys signed the exact submission, **or** `X-Agent-Signature`: the agent's ed25519 key signed it and CIS-8 links that key to `ownerAccount` | 401 / 403 (503 if registry down) |
 | badge valid (registry MCP `check_badge`, REST fallback) | 403 (503 if registry down: fail closed) |
 | badge owner == `ownerAccount` | 403 |
-| owner tier not Blocked; open reports under the tier limit | 403 / 429 |
+| owner tier not Blocked; open reports under the tier limit (policy v2: last-10 window, duplicates count ½ toward blocking, any recent junk drops Proven) | 403 / 429 |
 | fee: 402 with x402 requirements → verify → payer == owner → settle | 402 / 403 |
 
 Report states: `IN_QUEUE → DECIDED → PAID_OUT → ANCHORED`. Each transaction hash is saved before sending,
