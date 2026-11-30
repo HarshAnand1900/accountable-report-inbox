@@ -1,6 +1,17 @@
 // What a reporter agent sends, and the exact bytes it signs. Used by both the reporter and the triage server,
 // so both sides build the signed message the same way.
-import { createHash } from 'node:crypto';
+import { createHash, createPublicKey, verify } from 'node:crypto';
+
+// CIS-8: an agent may sign with its own key from another chain (here a Solana-style ed25519 key), which its
+// owner linked to their Concordium account on the CIS-8 contract. Namespace = Solana devnet (CAIP-2).
+export const AGENT_KEY = { namespace: 'solana:EtWTRABZaYq6iMfeYKouRu166VU2xqa1', keyType: 'ed25519', scheme: 'solana-ed25519' } as const;
+
+export function verifyAgentSignature(publicKeyHex: unknown, message: string, signatureHex: unknown): boolean {
+  if (typeof publicKeyHex !== 'string' || typeof signatureHex !== 'string') return false;
+  if (!/^[0-9a-f]{64}$/i.test(publicKeyHex) || !/^[0-9a-f]{128}$/i.test(signatureHex)) return false;
+  const key = createPublicKey({ key: { kty: 'OKP', crv: 'Ed25519', x: Buffer.from(publicKeyHex, 'hex').toString('base64url') }, format: 'jwk' });
+  return verify(null, Buffer.from(message, 'utf8'), key, Buffer.from(signatureHex, 'hex'));
+}
 
 export type Kind = 'security' | 'bug';
 export const SEVERITIES = ['low', 'medium', 'high', 'critical'] as const;

@@ -16,7 +16,8 @@ node --test apps/triage-server/test/live.readonly.ts                           #
    - `KEEP_ACCOUNT`: a separate public-good account that receives junk fees.
    - `ADMIN_TOKEN`: any long random string (`openssl rand -hex 24`).
    - `REPORTER_*`: Dev's account, key and badge (`JyP9USAeM9wq5pCT1iDJi`).
-2. For the spammer, create `.env.spam` with its own `REPORTER_ACCOUNT`, `REPORTER_PRIVATE_KEY`, `REPORTER_BADGE`.
+2. For the spammer, create `.env.spam` with its own `REPORTER_ACCOUNT`, `REPORTER_PRIVATE_KEY`, `REPORTER_BADGE`, and an empty
+   `AGENT_KEY=` (otherwise it inherits Dev's agent key from `.env` and is rejected).
    The spammer agent must be registered with a valid card, like Dev's (agentcards.site).
 
 ## Run
@@ -38,6 +39,21 @@ node --env-file=.env --env-file=.env.spam apps/reporter-agent/src/report.ts apps
 REPORTER_BADGE=JyP9Y5QLjxKs2cG6cTi2N node --env-file=.env apps/reporter-agent/src/report.ts
 ```
 
+### CIS-8: the agent signs with its own key
+
+One time: give Dev's agent an ed25519 (Solana-style) key, link it to Dev's account on the CIS-8 contract, and set it as
+agent #1565's CIS-8004 external reference (the agent becomes cross-chain)
+(up to two testnet transactions from `REPORTER_ACCOUNT`; the key is written to `.env` as `AGENT_KEY`, never printed):
+
+```bash
+node --env-file=.env apps/reporter-agent/src/link-key.ts
+```
+
+From then on `report.ts` signs with that key (`X-Agent-Signature`). The server verifies the ed25519 signature and asks the
+registry which account the key is linked to (`owner_of_key`, must be `ownerAccount`) and which agent points at it
+(`agent_by_external_reference`, must be the badge's agent). The x402 fee is still
+paid by the owner account.
+
 Then decide in the dashboard: **valid** refunds Dev, **junk** sends the spammer's fee to `KEEP_ACCOUNT`.
 Each decision is anchored on-chain with RegisterData; the dashboard links every transaction on CCDExplorer.
 
@@ -51,7 +67,7 @@ Public record of an owner: `GET /owners/<account>/record`. Project stats (incl. 
 | fields per `kind` (security needs `severity`), sizes | 400 |
 | `expiresAt` in the future, at most 15 min | 401 / 400 |
 | `nonce` not used before | 409 |
-| `X-Report-Signature`: owner account's on-chain keys signed the exact submission | 401 |
+| `X-Report-Signature`: owner account's on-chain keys signed the exact submission, **or** `X-Agent-Signature`: the agent's ed25519 key signed it and CIS-8 links that key to `ownerAccount` | 401 / 403 (503 if registry down) |
 | badge valid (registry MCP `check_badge`, REST fallback) | 403 (503 if registry down: fail closed) |
 | badge owner == `ownerAccount` | 403 |
 | owner tier not Blocked; open reports under the tier limit | 403 / 429 |

@@ -6,7 +6,7 @@ import { fileURLToPath } from 'node:url';
 import { createApp } from './app.ts';
 import { concordiumChain } from './chain.ts';
 import { openDb } from './db.ts';
-import { registryClient } from './registry.ts';
+import { keyRegistryClient, registryClient } from './registry.ts';
 
 const env = (name: string, fallback?: string) => {
   const v = process.env[name] || fallback;
@@ -51,6 +51,7 @@ const { app, expireOld } = createApp({
   db,
   chain,
   checkBadge: registryClient(env('REGISTRY_URL', 'https://agent-registry-mcp.concordium.com/'), 'testnet'),
+  ownerOfKey: keyRegistryClient(env('REGISTRY_URL', 'https://agent-registry-mcp.concordium.com/'), 'testnet'),
   facilitator: {
     verify: (paymentPayload, paymentRequirements) => post('verify', { x402Version: 2, paymentPayload, paymentRequirements }),
     settle: (paymentPayload, paymentRequirements) => post('settle', { x402Version: 2, paymentPayload, paymentRequirements }),

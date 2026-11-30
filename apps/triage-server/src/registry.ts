@@ -12,17 +12,44 @@ export interface BadgeVerdict {
 // Returns null when the registry can't be reached; the caller must then refuse (fail closed).
 export type CheckBadge = (badge: string) => Promise<BadgeVerdict | null>;
 
+// Calls one tool on the registry's MCP endpoint (JSON-RPC). Returns the raw JSON-RPC reply, or null on HTTP failure.
+async function mcpCall(baseUrl: string, name: string, args: object): Promise<any> {
+  const res = await fetch(new URL('mcp', baseUrl), {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json', Accept: 'application/json, text/event-stream' },
+    body: JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'tools/call', params: { name, arguments: args } }),
+  });
+  return res.ok ? res.json() : null;
+}
+
+// CIS-8 lookup for an external key: the Concordium account it is linked to (CIS-8 owner_of_key), and the agent
+// (CIS-8004 token) whose external_reference points at it. null if the key has no active link.
+// Throws when the registry can't be reached; the caller must then refuse (fail closed).
+export type OwnerOfKey = (key: { namespace: string; keyType: string; publicKeyHex: string }) => Promise<{ owner: string; agentId: number | null } | null>;
+
+export function keyRegistryClient(baseUrl: string, network: string, cis8Contract = { index: 12801, subindex: 0 }): OwnerOfKey {
+  const tool = async (name: string, args: object) => {
+    const rpc = await mcpCall(baseUrl, name, { ...args, network });
+    const text = rpc?.result?.content?.[0]?.text;
+    if (!rpc || rpc.result?.isError || typeof text !== 'string') throw new Error('key registry unavailable');
+    return JSON.parse(text);
+  };
+  return async ({ namespace, keyType, publicKeyHex }) => {
+    const key = { namespace, key_type: keyType, public_key_hex: publicKeyHex };
+    const reg = await tool('owner_of_key', { external_key: key });
+    if (!reg || reg.status !== 'Active' || typeof reg.owner !== 'string') return null;
+    const agent = await tool('agent_by_external_reference', { external_reference: { contract_address: cis8Contract, kind: 'Cis8', key } });
+    const agentId = Number(agent?.token_id_u64 ?? agent?.token_id);
+    return { owner: reg.owner, agentId: Number.isInteger(agentId) ? agentId : null };
+  };
+}
+
 export function registryClient(baseUrl: string, network: string, cacheMs = 60_000): CheckBadge {
   const cache = new Map<string, { at: number; verdict: BadgeVerdict }>();
 
   async function viaMcp(badge: string): Promise<BadgeVerdict | null> {
-    const res = await fetch(new URL('mcp', baseUrl), {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json', Accept: 'application/json, text/event-stream' },
-      body: JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'tools/call', params: { name: 'check_badge', arguments: { id: badge, network } } }),
-    });
-    if (!res.ok) return null;
-    const rpc = await res.json();
+    const rpc = await mcpCall(baseUrl, 'check_badge', { id: badge, network });
+    if (!rpc) return null;
     const text = rpc?.result?.content?.[0]?.text;
     if (rpc?.result?.isError || typeof text !== 'string') {
       // The tool answered, but about a badge it couldn't find or parse: that is a "no", not an outage.

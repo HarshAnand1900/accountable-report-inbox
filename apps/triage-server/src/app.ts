@@ -3,10 +3,10 @@ import express, { type Request, type Response } from 'express';
 import { timingSafeEqual } from 'node:crypto';
 import { readFile } from 'node:fs/promises';
 import { effectivePolicy, tierFor, type Tier } from '../../../packages/shared/policy.ts';
-import { LIMITS, reportHash, reportProblem, signedMessage, type Submission } from '../../../packages/shared/submission.ts';
+import { AGENT_KEY, LIMITS, reportHash, reportProblem, signedMessage, verifyAgentSignature, type Submission } from '../../../packages/shared/submission.ts';
 import type { Chain } from './chain.ts';
 import type { Db, Decision, ReportRow } from './db.ts';
-import type { CheckBadge } from './registry.ts';
+import type { CheckBadge, OwnerOfKey } from './registry.ts';
 import { finishReport } from './payouts.ts';
 
 export interface Facilitator {
@@ -18,6 +18,7 @@ export interface Deps {
   db: Db;
   chain: Chain;
   checkBadge: CheckBadge;
+  ownerOfKey: OwnerOfKey;
   facilitator: Facilitator;
   config: {
     payTo: string;          // triage account: receives fees, sends refunds and anchors
@@ -35,7 +36,7 @@ const AUTO_REFUND_MS = 30 * 24 * 60 * 60_000;
 const TIER_ORDER: Record<Tier, number> = { Proven: 0, Trusted: 1, New: 2, Blocked: 3 };
 
 export function createApp(deps: Deps) {
-  const { db, chain, checkBadge, facilitator, config } = deps;
+  const { db, chain, checkBadge, ownerOfKey, facilitator, config } = deps;
   const now = deps.now ?? Date.now;
   const policy = effectivePolicy();
   const app = express();
@@ -89,21 +90,34 @@ export function createApp(deps: Deps) {
     if (sub.expiresAt > t + LIMITS.maxLifetimeMs) return stop(res, 400, 'expiresAt is too far in the future (max 15 minutes)');
     if (db.nonceUsed(sub.nonce)) return stop(res, 409, 'This signed submission was already used');
 
-    // Proof the owner account sent this: a signature by its on-chain keys over the exact submission.
-    let signature: unknown;
+    // Proof the owner sent this, over the exact submission. Either the agent's own CIS-8-linked key signed it,
+    // or the owner account's on-chain keys did.
+    const agentHeader = req.header('X-Agent-Signature');
+    const header = agentHeader ?? req.header('X-Report-Signature');
+    let linked: Awaited<ReturnType<typeof ownerOfKey>> | undefined;
+    let signature: any;
     try {
-      signature = JSON.parse(Buffer.from(req.header('X-Report-Signature') ?? '', 'base64').toString('utf8'));
+      signature = JSON.parse(Buffer.from(header ?? '', 'base64').toString('utf8'));
     } catch {
-      return stop(res, 401, 'X-Report-Signature header is missing or not base64 JSON');
+      return stop(res, 401, 'X-Agent-Signature or X-Report-Signature header is missing or not base64 JSON');
     }
-    if (!(await chain.verifySignature(sub.ownerAccount, signedMessage(sub), signature)))
+    if (agentHeader) {
+      if (!verifyAgentSignature(signature?.publicKey, signedMessage(sub), signature?.signature))
+        return stop(res, 401, 'Agent key signature is invalid');
+      linked = await ownerOfKey({ namespace: AGENT_KEY.namespace, keyType: AGENT_KEY.keyType, publicKeyHex: signature.publicKey }).catch(() => undefined);
+      if (linked === undefined) return stop(res, 503, 'Key registry unavailable, try again shortly');
+      if (linked?.owner !== sub.ownerAccount) return stop(res, 403, 'Agent key is not linked to ownerAccount on CIS-8');
+    } else if (!(await chain.verifySignature(sub.ownerAccount, signedMessage(sub), signature))) {
       return stop(res, 401, 'Signature does not match ownerAccount');
+    }
 
     // Badge: a verified, active agent owned by this account. If the registry can't answer, refuse (fail closed).
     const badge = await checkBadge(sub.badge);
     if (!badge) return stop(res, 503, 'Badge check unavailable, try again shortly');
     if (!badge.valid) return stop(res, 403, 'Agent badge is not valid', { issues: badge.issues });
     if (badge.ownerAccount !== sub.ownerAccount) return stop(res, 403, 'Badge does not belong to ownerAccount');
+    // An agent key must belong to this exact agent (cross-chain agent: its CIS-8004 external_reference is the key).
+    if (agentHeader && linked?.agentId !== badge.agentId) return stop(res, 403, "Agent key is not this agent's external reference");
 
     const { tier, fee, maxOpen } = feeFor(sub.ownerAccount);
     if (fee === null) return stop(res, 403, 'This owner is blocked');

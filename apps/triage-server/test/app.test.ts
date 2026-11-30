@@ -1,7 +1,7 @@
 // Integration tests for the whole report flow, over real HTTP, with fake chain / registry / facilitator.
 // No testnet, keys or CCD needed. Run from the repo root: node --test apps/triage-server/test/
 import assert from 'node:assert/strict';
-import { randomUUID } from 'node:crypto';
+import { generateKeyPairSync, randomUUID, sign as cryptoSign } from 'node:crypto';
 import type { AddressInfo } from 'node:net';
 import { after, beforeEach, test } from 'node:test';
 import { createApp } from '../src/app.ts';
@@ -22,6 +22,8 @@ let verifyReply: any, settleReply: any, onChainPayer: string | null;
 let sent: { kind: 'transfer' | 'anchor'; hash: string; to?: string; micro?: number; memo?: string; data?: string }[] = [];
 let failNextSubmit = false;
 let clock = Date.now();
+const keyOwners: Record<string, { owner: string; agentId: number | null }> = {}; // fake CIS-8 registry: key -> owner + agent
+let keyRegistryDown = false;
 let txCounter = 0;
 
 const fakeChain: Chain = {
@@ -63,6 +65,10 @@ beforeEach(async () => {
     db,
     chain: fakeChain,
     checkBadge: async (b) => (b in badges ? badges[b] : { valid: false, ownerAccount: null, agentId: null, issues: ['not found'], via: 'rest' }),
+    ownerOfKey: async ({ publicKeyHex }) => {
+      if (keyRegistryDown) throw new Error('down');
+      return keyOwners[publicKeyHex] ?? null;
+    },
     facilitator: { verify: async () => verifyReply, settle: async () => settleReply },
     config: { payTo: PAY_TO, network: 'ccd:test', feePayer: 'sponsor', adminToken: TOKEN, keepAccount: KEEP, explorer: 'https://x', payoutWaitMs: 0 },
     now: () => clock,
@@ -130,6 +136,48 @@ test('missing, wrong or tampered signatures give 401', async () => {
   assert.equal((await submit(s, { sig: sign(s, SPAMMER) })).status, 401, 'signed by someone else');
   const tampered = { ...s, report: { ...securityReport, title: 'changed after signing' } };
   assert.equal((await submit(tampered, { sig: sign(s) })).status, 401, 'content changed after signing');
+});
+
+// CIS-8: the agent signs with its own ed25519 key (real crypto); the fake registry says which account owns the key.
+function agentKey() {
+  const { privateKey, publicKey } = generateKeyPairSync('ed25519');
+  const pub = publicKey.export({ format: 'der', type: 'spki' }).subarray(-32).toString('hex');
+  const header = (s: Submission) =>
+    Buffer.from(JSON.stringify({ publicKey: pub, signature: cryptoSign(null, Buffer.from(signedMessage(s)), privateKey).toString('hex') })).toString('base64');
+  return { pub, header };
+}
+async function submitAsAgent(s: Submission, header: string) {
+  const res = await fetch(`${base}/projects/demo/reports`, { method: 'POST', headers: { 'Content-Type': 'application/json', 'X-Agent-Signature': header }, body: JSON.stringify(s) });
+  return { status: res.status, body: await res.json() };
+}
+
+test('CIS-8: a submission signed by an agent key linked to the owner gets the 402 fee', async () => {
+  const k = agentKey();
+  keyOwners[k.pub] = { owner: DEV, agentId: 1565 };
+  const s = submission();
+  assert.equal((await submitAsAgent(s, k.header(s))).status, 402);
+});
+
+test('CIS-8: unlinked key, key of another owner or another agent, bad signature, registry down', async () => {
+  const k = agentKey();
+  let s = submission();
+  assert.equal((await submitAsAgent(s, k.header(s))).status, 403, 'key not linked to anyone');
+  keyOwners[k.pub] = { owner: SPAMMER, agentId: 1600 };
+  s = submission();
+  assert.equal((await submitAsAgent(s, k.header(s))).status, 403, 'key linked to another account');
+  keyOwners[k.pub] = { owner: DEV, agentId: 1566 };
+  s = submission();
+  assert.equal((await submitAsAgent(s, k.header(s))).status, 403, "Dev's key, but it is another of Dev's agents' key");
+  keyOwners[k.pub] = { owner: DEV, agentId: 1565 };
+  s = submission();
+  assert.equal((await submitAsAgent({ ...s, report: { ...securityReport, title: 'changed' } }, k.header(s))).status, 401, 'tampered');
+  keyRegistryDown = true;
+  try {
+    s = submission();
+    assert.equal((await submitAsAgent(s, k.header(s))).status, 503, 'fail closed');
+  } finally {
+    keyRegistryDown = false;
+  }
 });
 
 test('registry down: refuse with 503 (fail closed)', async () => {

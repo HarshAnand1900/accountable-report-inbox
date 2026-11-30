@@ -3,7 +3,7 @@
 //   node --env-file=.env apps/reporter-agent/src/report.ts [report.json]
 //   node --env-file=.env --env-file=.env.spam apps/reporter-agent/src/report.ts apps/reporter-agent/reports/junk.json
 import { readFile } from 'node:fs/promises';
-import { randomUUID } from 'node:crypto';
+import { createPrivateKey, createPublicKey, randomUUID, sign } from 'node:crypto';
 import { AccountAddress, buildBasicAccountSigner, signMessage } from '@concordium/web-sdk';
 import { ExactConcordiumScheme } from '@x402/concordium/exact/client';
 import { encodePaymentSignatureHeader } from '@x402/core/http';
@@ -30,11 +30,17 @@ const submission: Submission = {
   nonce: randomUUID(),
   expiresAt: Date.now() + 10 * 60_000,
 };
-const signature = await signMessage(account, signedMessage(submission), signer);
-const headers = {
-  'Content-Type': 'application/json',
-  'X-Report-Signature': Buffer.from(JSON.stringify(signature)).toString('base64'),
-};
+// With AGENT_KEY (linked on CIS-8 by link-key.ts) the agent signs with its own key; otherwise the owner account signs.
+const b64 = (v: unknown) => Buffer.from(JSON.stringify(v)).toString('base64');
+const headers: Record<string, string> = { 'Content-Type': 'application/json' };
+if (process.env.AGENT_KEY) {
+  const key = createPrivateKey({ key: Buffer.from(process.env.AGENT_KEY, 'hex'), format: 'der', type: 'pkcs8' });
+  const publicKey = createPublicKey(key).export({ format: 'der', type: 'spki' }).subarray(-32).toString('hex');
+  headers['X-Agent-Signature'] = b64({ publicKey, signature: sign(null, Buffer.from(signedMessage(submission)), key).toString('hex') });
+  console.log(`signing with the agent's CIS-8 key ${publicKey.slice(0, 12)}…`);
+} else {
+  headers['X-Report-Signature'] = b64(await signMessage(account, signedMessage(submission), signer));
+}
 const url = `${TRIAGE_URL}/projects/${PROJECT_ID}/reports`;
 const body = JSON.stringify(submission);
 console.log(`submitting "${report.title}" as agent ${BADGE}`);
