@@ -285,6 +285,22 @@ test('interrupted refund: retry finishes it without paying twice', async () => {
   assert.equal(sent.filter((s) => s.kind === 'transfer').length, 1, 'refund sent exactly once');
 });
 
+test('if the node reports a different hash, that one is saved and a later retry does not pay twice', async () => {
+  const id = await paidReport();
+  const real = 'f'.repeat(64);
+  const orig = fakeChain.prepareTransfer;
+  fakeChain.prepareTransfer = async (to, micro, memo) => ({ hash: 'e'.repeat(64), submit: async () => (sent.push({ kind: 'transfer', hash: real, to, micro, memo }), real) });
+  try {
+    await decide(id, 'valid');
+  } finally {
+    fakeChain.prepareTransfer = orig;
+  }
+  assert.equal(db.report(id)!.payout_tx, real);
+  clock += 11 * 60_000;
+  assert.equal((await decide(id)).body.report.status, 'ANCHORED');
+  assert.equal(sent.filter((s) => s.kind === 'transfer').length, 1, 'refund sent exactly once');
+});
+
 test('reputation changes the fee: 3 valid reports make the owner Trusted (2 CCD)', async () => {
   for (let i = 0; i < 3; i++) {
     settleReply = { ...settleReply, transaction: String(i).repeat(64) };

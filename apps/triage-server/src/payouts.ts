@@ -53,8 +53,9 @@ async function step(
   }
   const tx = await prepare();
   save(tx.hash);
-  await tx.submit();
-  return (await waitFinal(chain, tx.hash, waitMs)) === 'finalized';
+  const sent = (await tx.submit()) || tx.hash;
+  if (sent !== tx.hash) save(sent); // trust the node's hash, or a retry would look for the wrong one and pay twice
+  return (await waitFinal(chain, sent, waitMs)) === 'finalized';
 }
 
 // Returns the report after doing as much as possible. Status ANCHORED means fully done.

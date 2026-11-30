@@ -2,5 +2,5 @@
   "kind": "security",
   "severity": "high",
   "title": "Out-of-bounds read in parseHeader() with a truncated length field",
-  "description": "DEMO REPORT (fake, for the hackathon demo).\n\nAffected: demo-lib 2.3.0 to 2.4.1, src/parse.c, parseHeader().\n\nThe 2-byte length field is trusted without checking it against the remaining buffer. A 3-byte input (0x01 0xFF 0xFF) makes memcpy read 65535 bytes past the end of the buffer.\n\nReproduce: echo -ne '\x01\xff\xff' | ./demo-cli --parse -\nAddressSanitizer: heap-buffer-overflow READ of size 65535.\n\nFix: check len <= remaining before memcpy. Patch attached."
+  "description": "DEMO REPORT (fake, for the hackathon demo).\n\nAffected: demo-lib 2.3.0 to 2.4.1, src/parse.c, parseHeader().\n\nThe 2-byte length field is trusted without checking it against the remaining buffer. A 3-byte input (0x01 0xFF 0xFF) makes memcpy read 65535 bytes past the end of the buffer.\n\nReproduce: printf '\\001\\377\\377' | ./demo-cli --parse -\nAddressSanitizer: heap-buffer-overflow READ of size 65535.\n\nFix: check len <= remaining before memcpy. Patch attached."
 }

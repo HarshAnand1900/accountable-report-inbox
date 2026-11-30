@@ -12,6 +12,7 @@ import {
 } from '@concordium/web-sdk';
 import { ConcordiumGRPCNodeClient } from '@concordium/web-sdk/nodejs';
 import { credentials } from '@grpc/grpc-js';
+import { createHash } from 'node:crypto';
 
 export type TxState = 'finalized' | 'failed' | 'pending' | 'unknown';
 
@@ -19,7 +20,7 @@ export type TxState = 'finalized' | 'failed' | 'pending' | 'unknown';
 // That is what makes refunds idempotent: if we crash after sending, the saved hash shows it was sent.
 export interface PreparedTx {
   hash: string;
-  submit(): Promise<void>;
+  submit(): Promise<string | void>; // the hash the node reports, if it gives one
 }
 
 export interface Chain {
@@ -39,12 +40,12 @@ export function concordiumChain(opts: { host: string; port: number; sender?: str
     const { nonce } = await client.getNextAccountNonce(sender);
     const signable = (build() as any).addMetadata({ sender, nonce }).build();
     const finalized = await Transaction.signAndFinalize(signable, buildBasicAccountSigner(opts.senderKey));
-    const hash = Buffer.from(Transaction.getAccountTransactionHash(finalized)).toString('hex');
+    // The node hashes the whole block item (kind byte + transaction). web-sdk 12.1's getAccountTransactionHash
+    // leaves out the kind byte for v0 transactions, so its hash never shows up on-chain.
+    const hash = createHash('sha256').update(Transaction.serializeBlockItem(finalized)).digest('hex');
     return {
       hash,
-      submit: async () => {
-        await client.sendTransaction(finalized);
-      },
+      submit: async () => TransactionHash.toHexString(await client.sendTransaction(finalized)),
     };
   }
 
