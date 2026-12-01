@@ -292,6 +292,8 @@ function renderQueue() {
             h('a', { class: 'ownbtn', style: 'display:inline-block;margin-top:4px', href: '#owner/' + r.owner_account }, short(r.owner_account) + ' ↗'),
             h('div', { style: 'display:flex;gap:6px;align-items:center;margin-top:8px;flex-wrap:wrap' }, h('span', { class: 'chip ' + tierCls[r.ownerTier] }, r.ownerTier),
               r.ownerIdentity?.verified ? h('span', { class: 'chip ok', title: 'Concordium ID proof: ' + r.ownerIdentity.proves }, 'ID ✓') : null,
+              r.ownerCredential?.issued ? h('span', { class: 'chip lav', title: 'Holds a Verified Reporter credential (Concordium Web3 ID)' }, 'Credential') : null,
+              r.badgeNow?.checked && !r.badgeNow.valid ? h('span', { class: 'chip bad', title: (r.badgeNow.issues || []).join('; ') }, 'Badge revoked') : null,
               h('span', { class: 'muted', style: 'font-size:12px' }, `${r.ownerRecord.validCount} valid · ${r.ownerRecord.junkCount} junk`))),
           h('div', null, h('div', { class: 'mono', style: 'font-size:14px' }, ccd(r.fee_micro)), h('div', { class: 'muted', style: 'font-size:12px;margin-top:4px' }, r.fee_micro ? 'Refundable' : 'Proven: free')),
           h('div', null, statusChip(r)),
@@ -407,6 +409,8 @@ function renderReview(id) {
           h('div', { style: 'display:flex;flex-direction:column;gap:12px' },
             h('h2', { class: 'serif', style: 'margin:0;font-size:30px;line-height:1.05;color:#fff' }, 'Why trust this submission?'),
             h('span', { class: 'chip', style: 'align-self:start;background:rgba(255,255,255,.92);color:#1C6B33' }, `${checks} accountability checks passed`),
+            r.badgeNow?.checked && !r.badgeNow.valid ? h('div', { class: 'float', role: 'alert', style: 'padding:16px;background:var(--badSoft)' }, h('div', { style: 'font-size:14px;font-weight:600;color:var(--bad)' }, 'Badge no longer valid'),
+              h('div', { class: 'body', style: 'font-size:12px;margin-top:4px' }, 'The agent was badged when it submitted, but the registry no longer confirms it' + (r.badgeNow.issues?.length ? ': ' + r.badgeNow.issues.join('; ') : '') + '. Your decision and the refund rules are unchanged.')) : null,
             h('div', { class: 'float check' }, h('span', { class: 'dot ok' }, icon('check')), h('div', { style: 'min-width:0;flex:1' },
               h('div', { style: 'font-size:14px;font-weight:600' }, 'Verified by Concordium'), h('div', { class: 'muted', style: 'font-size:12px;margin-top:2px' }, 'Badge was valid and owned by the signer when submitted'),
               h('div', { style: 'display:flex;gap:8px;align-items:center;margin-top:8px;flex-wrap:wrap' }, h('span', { class: 'mono muted', style: 'font-size:11px;word-break:break-all' }, r.badge),
@@ -473,7 +477,8 @@ function renderExplore(lookup) {
       h('span', { class: o.tier === 'Blocked' ? 'bad' : o.idVerified ? 'ok' : 'neu', style: 'width:44px;height:44px;border-radius:13px;display:grid;place-items:center;flex:none' }, icon('shield')),
       h('div', { style: 'flex:1;min-width:0' }, h('div', { class: 'mono', style: 'font-size:14px;font-weight:500' }, short(o.account)),
         h('div', { style: 'display:flex;gap:6px;flex-wrap:wrap;margin-top:6px' }, h('span', { class: 'chip ' + tierCls[o.tier] }, o.tier),
-          o.idVerified ? h('span', { class: 'chip ok', title: 'Proved a verified human with Concordium ID' }, 'ID ✓') : null)),
+          o.idVerified ? h('span', { class: 'chip ok', title: 'Proved a verified human with Concordium ID' }, 'ID ✓') : null,
+          o.credential ? h('span', { class: 'chip lav', title: 'Holds a Verified Reporter credential in their wallet' }, 'Credential') : null)),
       h('span', { class: 'mono', style: 'font-size:13px;text-align:right' }, o.nextFeeCcd == null ? 'blocked' : o.nextFeeCcd + ' CCD', h('div', { class: 'muted', style: 'font-size:11px;font-family:Inter,sans-serif' }, 'next fee'))),
     h('div', { style: 'display:flex;gap:6px;flex-wrap:wrap' }, o.agents.map((a) => h('span', { class: 'chip lav mono' }, 'Agent #' + a))),
     h('div', { style: 'display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:6px;text-align:center' },
@@ -483,7 +488,8 @@ function renderExplore(lookup) {
   const repoRow = (p) => h('div', { style: 'display:grid;grid-template-columns:2fr .6fr .6fr .6fr .6fr 1.2fr 1.3fr;gap:16px;padding:16px 24px;border-top:1px solid var(--line2);align-items:center;font-size:14px' },
     h('div', { style: 'min-width:0' }, p.repo ? h('a', { href: 'https://github.com/' + p.repo, target: '_blank', rel: 'noopener', class: 'ext', style: 'font-weight:500;overflow-wrap:anywhere' }, p.repo) : h('span', { style: 'font-weight:500' }, p.name),
       h('div', { style: 'display:flex;gap:6px;margin-top:6px;flex-wrap:wrap' }, h('span', { class: 'mono muted', style: 'font-size:11px' }, p.id),
-        p.trusted ? h('span', { class: 'chip ok', title: 'Its decisions count toward reputation everywhere' }, 'Trusted') : h('span', { class: 'chip neu', title: 'Its decisions count only inside this project' }, 'Not yet trusted'))),
+        p.trusted ? h('span', { class: 'chip ok', title: 'Its decisions count toward reputation everywhere' }, 'Trusted') : h('span', { class: 'chip neu', title: 'Its decisions count only inside this project' }, 'Not yet trusted'),
+        p.maintainerId?.verified ? h('span', { class: 'chip ok', title: 'A maintainer proved a verified human (Concordium ID)' }, 'Maintainer ID ✓') : null)),
     h('div', null, p.open), h('div', null, p.valid), h('div', { style: p.junk ? 'color:var(--bad)' : '' }, p.junk), h('div', null, p.duplicate),
     h('div', null, p.junkRate == null ? h('span', { class: 'muted' }, '—') : [h('div', null, Math.round(p.junkRate * 100) + '%'), h('div', { style: 'height:6px;border-radius:4px;background:var(--neuBg);margin-top:6px' }, h('div', { style: `width:${Math.round(p.junkRate * 100)}%;height:6px;border-radius:4px;background:#F79A3B` }))]),
     h('div', null, h('div', { class: 'mono', style: 'font-size:12px' }, `${p.fees.New} / ${p.fees.Trusted} / ${p.fees.Proven} CCD`),
@@ -552,7 +558,9 @@ function renderOwner(account) {
                 h('button', { type: 'button', class: 'copy', onclick: (e) => copy(rec.ownerAccount, e.target, 'Copy') }, 'Copy')),
               h('div', { style: 'display:flex;gap:6px;flex-wrap:wrap;margin-top:14px' },
                 rec.identity?.verified ? h('span', { class: 'chip ok', title: rec.identity.proves + ', valid until ' + new Date(rec.identity.validUntil).toLocaleDateString() }, 'Verified human · Concordium ID') : h('a', { class: 'chip neu', href: '/verify-owner' }, rec.identity?.expiredAt ? 'ID proof expired · renew ↗' : 'ID not proved yet · verify ↗'),
-                h('span', { class: 'chip neu' }, `${rec.onChain?.valid ?? 0} valid confirmed on-chain`)))),
+                h('span', { class: 'chip neu' }, `${rec.onChain?.valid ?? 0} valid confirmed on-chain`),
+                rec.credential?.issued ? h('a', { class: 'chip lav', href: rec.credential.transaction, target: '_blank', rel: 'noopener', title: 'Verified Reporter credential (Concordium Web3 ID), valid until ' + new Date(rec.credential.validUntil).toLocaleDateString() }, `Credential: ${rec.credential.validReports} valid ↗`)
+                  : rec.validCount > 0 && rec.tier !== 'Blocked' ? h('a', { class: 'chip neu', href: '/claim-credential' }, 'Claim Verified Reporter credential ↗') : null))),
           h('div', { class: 'float', style: 'flex:1 1 300px;min-width:0;padding:24px' },
             h('div', { style: 'display:flex;justify-content:space-between;align-items:center' }, h('span', { class: 'mono muted', style: 'font-size:11px;letter-spacing:.06em' }, 'CURRENT TIER'), h('span', { class: 'chip neu mono' }, 'POLICY v3')),
             h('div', { style: 'display:flex;justify-content:space-between;align-items:baseline;margin-top:10px' }, h('span', { class: 'serif', style: 'font-size:48px;line-height:1' + (rec.tier === 'Blocked' ? ';color:var(--bad)' : '') }, rec.tier),
@@ -642,6 +650,14 @@ function renderSettings() {
       S.me?.installUrl ? h('a', { class: 'pill pill-line', href: S.me.installUrl, target: '_blank', rel: 'noopener' }, 'Add another repository') : null)));
   const fees = h('section', { class: 'card', style: 'padding:28px;display:flex;flex-direction:column;gap:14px' }, h('h2', { style: 'margin:0;font-size:18px;font-weight:600' }, 'Fees'), h('div', { class: 'muted' }, 'Loading…'));
   page.append(fees);
+  // Maintainer ID: the people deciding prove a verified human too (Concordium ID), shown on the public stats.
+  const mid = h('section', { class: 'card', style: 'padding:28px;display:flex;flex-direction:column;gap:12px' }, h('h2', { style: 'margin:0;font-size:18px;font-weight:600' }, 'Maintainer ID'));
+  page.append(mid);
+  const m = S.stats?.maintainerId;
+  mid.append(m?.verified
+    ? h('p', { class: 'body', style: 'margin:0;font-size:14px' }, '✓ A maintainer proved a verified human: ' + m.proves + '. Valid until ' + new Date(m.validUntil).toLocaleDateString() + '.')
+    : h('p', { class: 'muted', style: 'margin:0;font-size:14px;line-height:1.55' }, 'Agents prove who stands behind them; you can too. Prove with your Concordium Wallet that a verified human maintains this project (zero-knowledge, nothing else revealed). It shows as "Maintainer ID ✓" on your public stats.'),
+    h('div', null, h('a', { class: 'pill pill-line', href: '/verify-owner?project=' + encodeURIComponent(S.project) }, m?.verified ? 'Renew the proof' : 'Prove with my wallet')));
   // Gate mode: a real gate for pull requests, built on GitHub's own close/reopen.
   const gate = h('section', { class: 'card', style: 'padding:28px;display:flex;flex-direction:column;gap:14px' }, h('h2', { style: 'margin:0;font-size:18px;font-weight:600' }, 'Pull request gate'), h('div', { class: 'muted' }, 'Loading…'));
   page.append(gate);
@@ -694,7 +710,7 @@ function renderHow() {
     h('div', { style: 'display:grid;grid-template-columns:repeat(auto-fit,minmax(260px,1fr));gap:16px' },
       [['Valid', 'Fee refunded. Owner +1 valid. Counts toward Trusted and Proven.', ''], ['Duplicate', 'Fee refunded, no points. Counts as half a bad decision.', ''], ['Junk', 'Fee goes to a public-good account. Owner +1 junk. Three bad can block the owner.', 'var(--bad)']]
         .map(([t, p, c]) => h('div', { class: 'card', style: 'padding:22px' }, h('div', { style: 'font-size:15px;font-weight:600;color:' + (c || 'inherit') }, t), h('p', { class: 'muted', style: 'font-size:13px;line-height:1.55;margin:6px 0 0' }, p)))),
-    h('div', { style: 'display:flex;gap:10px;flex-wrap:wrap' }, h('a', { class: 'pill pill-dark', href: '#queue' }, 'Open the queue →'), h('a', { class: 'pill pill-line', href: '/verify-owner' }, 'Verify an owner account')));
+    h('div', { style: 'display:flex;gap:10px;flex-wrap:wrap' }, h('a', { class: 'pill pill-dark', href: '/docs' }, 'Read the full docs →'), h('a', { class: 'pill pill-line', href: '#queue' }, 'Open the queue'), h('a', { class: 'pill pill-line', href: '/verify-owner' }, 'Verify an owner account')));
 }
 
 // ---- render --------------------------------------------------------------------------------------------------

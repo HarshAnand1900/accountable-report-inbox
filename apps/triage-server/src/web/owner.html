@@ -52,6 +52,12 @@
 <script>
 const $ = (id) => document.getElementById(id);
 let wallet = null;
+// ?project=ID: a maintainer proving for their project (needs their GitHub login), not an agent owner.
+const project = new URLSearchParams(location.search).get('project');
+if (project) {
+  document.querySelector('h1').textContent = 'Prove a verified human maintains this project';
+  document.querySelector('.chip.lav').textContent = 'For maintainers · project ' + project;
+}
 const say = (text, cls = '') => { $('status').style.color = cls === 'bad' ? 'var(--bad)' : cls === 'ok' ? 'var(--ok)' : ''; $('status').textContent = text; };
 
 async function post(path, body) {
@@ -83,15 +89,17 @@ $('prove').onclick = async () => {
   try {
     say('Asking the inbox what to prove…');
     const claim = new URLSearchParams(location.search).get('claim') === 'age' ? '?claim=age' : '';
-    const { challenge, statements } = await post(`/owners/${encodeURIComponent(account)}/identity/challenge${claim}`);
+    const base = project ? `/projects/${encodeURIComponent(project)}/identity` : `/owners/${encodeURIComponent(account)}/identity`;
+    const { challenge, statements } = await post(`${base}/challenge${claim}`);
     say('Approve the proof in your wallet…');
     const presentation = await wallet.requestVerifiablePresentation(challenge, statements);
     say('Checking the proof against the chain…');
     const text = typeof presentation?.toString === 'function' && presentation.toString() !== '[object Object]' ? presentation.toString() : JSON.stringify(presentation);
-    const r = await post(`/owners/${encodeURIComponent(account)}/identity`, { challenge, presentation: text });
+    const r = await post(base, { challenge, presentation: text, account });
+    const proved = project ? r.maintainerId : r.identity;
     $('status').replaceChildren(
-      Object.assign(document.createElement('span'), { textContent: `✓ Verified: ${r.identity.proves}. ` }),
-      Object.assign(document.createElement('a'), { href: `/app#owner/${encodeURIComponent(account)}`, textContent: 'See your public record' }),
+      Object.assign(document.createElement('span'), { textContent: `✓ Verified: ${proved.proves}. ` }),
+      Object.assign(document.createElement('a'), { href: project ? '/app#settings' : `/app#owner/${encodeURIComponent(account)}`, textContent: project ? 'Back to project settings' : 'See your public record' }),
     );
     $('status').style.color = 'var(--ok)';
   } catch (e) {

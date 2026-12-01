@@ -60,6 +60,12 @@ export function openDb(path: string) {
     CREATE TABLE IF NOT EXISTS used_payments (tx TEXT PRIMARY KEY);
     -- Owners who proved "18+, identity from a real identity provider" with a Concordium ID presentation (ZK).
     CREATE TABLE IF NOT EXISTS owner_identity (account TEXT PRIMARY KEY, issuer INTEGER NOT NULL, verified_at INTEGER NOT NULL);
+    -- Verified Reporter credentials issued into owners' wallets (CIS-4). The newest per owner is the one shown.
+    CREATE TABLE IF NOT EXISTS owner_credentials (account TEXT NOT NULL, holder_id TEXT NOT NULL, tx TEXT NOT NULL,
+      issued_at INTEGER NOT NULL, valid_until INTEGER NOT NULL, valid_reports INTEGER NOT NULL, tier TEXT NOT NULL);
+    -- Maintainers who proved a verified human (Concordium ID) for a project.
+    CREATE TABLE IF NOT EXISTS project_identity (project_id TEXT PRIMARY KEY, account TEXT NOT NULL, login TEXT,
+      issuer INTEGER NOT NULL, claim TEXT NOT NULL, verified_at INTEGER NOT NULL);
     CREATE TABLE IF NOT EXISTS used_nonces (nonce TEXT PRIMARY KEY, expires_at INTEGER NOT NULL);
   `);
 
@@ -88,6 +94,13 @@ export function openDb(path: string) {
     setIdentity: db.prepare(`INSERT INTO owner_identity (account, issuer, verified_at, claim) VALUES (?, ?, ?, ?)
       ON CONFLICT(account) DO UPDATE SET issuer = excluded.issuer, verified_at = excluded.verified_at, claim = excluded.claim`),
     identity: db.prepare('SELECT issuer, verified_at, claim FROM owner_identity WHERE account = ?'),
+    addCredential: db.prepare('INSERT INTO owner_credentials (account, holder_id, tx, issued_at, valid_until, valid_reports, tier) VALUES (?, ?, ?, ?, ?, ?, ?)'),
+    credential: db.prepare('SELECT holder_id, tx, issued_at, valid_until, valid_reports, tier FROM owner_credentials WHERE account = ? ORDER BY issued_at DESC LIMIT 1'),
+    credentialsToday: db.prepare('SELECT COUNT(*) AS n FROM owner_credentials WHERE account = ? AND issued_at > ?'),
+    setProjectIdentity: db.prepare(`INSERT INTO project_identity (project_id, account, login, issuer, claim, verified_at) VALUES (?, ?, ?, ?, ?, ?)
+      ON CONFLICT(project_id) DO UPDATE SET account = excluded.account, login = excluded.login, issuer = excluded.issuer,
+        claim = excluded.claim, verified_at = excluded.verified_at`),
+    projectIdentity: db.prepare('SELECT account, login, issuer, claim, verified_at FROM project_identity WHERE project_id = ?'),
     setProjectFees: db.prepare('UPDATE projects SET fees = ? WHERE id = ?'),
     setProjectGate: db.prepare('UPDATE projects SET pr_gate = ? WHERE id = ?'),
     // ?1 = JSON list of the project ids whose decisions count (null = all projects).
@@ -148,6 +161,15 @@ export function openDb(path: string) {
     allProjects: () => s.allProjects.all() as { id: string; name: string; github_repo: string | null }[],
     allOwners: () => (s.allOwners.all() as { account: string; agents: string; last: number; reports: number }[])
       .map((o) => ({ ...o, agents: JSON.parse(o.agents) as number[] })),
+    addCredential: (c: { account: string; holderId: string; tx: string; issuedAt: number; validUntil: number; validReports: number; tier: string }) =>
+      void s.addCredential.run(c.account, c.holderId, c.tx, c.issuedAt, c.validUntil, c.validReports, c.tier),
+    ownerCredential: (account: string) =>
+      (s.credential.get(account) as { holder_id: string; tx: string; issued_at: number; valid_until: number; valid_reports: number; tier: string } | undefined) ?? null,
+    credentialsSince: (account: string, since: number) => (s.credentialsToday.get(account, since) as { n: number }).n,
+    setProjectIdentity: (projectId: string, account: string, login: string | null, issuer: number, claim: string, at: number) =>
+      void s.setProjectIdentity.run(projectId, account, login, issuer, claim, at),
+    projectIdentity: (projectId: string) =>
+      (s.projectIdentity.get(projectId) as { account: string; login: string | null; issuer: number; claim: string; verified_at: number } | undefined) ?? null,
     setOwnerIdentity: (account: string, issuer: number, at: number, claim: string) => void s.setIdentity.run(account, issuer, at, claim),
     ownerIdentity: (account: string) => (s.identity.get(account) as { issuer: number; verified_at: number; claim: string } | undefined) ?? null,
     setProjectGate: (id: string, on: boolean) => void s.setProjectGate.run(on ? 1 : 0, id),

@@ -3,7 +3,8 @@
 **A paid, verified front door for AI agents that report bugs and security issues to open-source projects.**
 Built on Concordium testnet for the Concordium Trusted Agents Hackathon (Encode Club).
 
-> Vouch for people you know. An accountable, paid gate for strangers.
+> Trusted contributors get in because someone vouches for them. Strangers had no way in. Now they do: verified, signed
+> and accountable.
 
 ## The problem
 
@@ -34,6 +35,48 @@ person**. Accounts aren't free and anonymous the way GitHub accounts are.
 - **Maintainers never handle money.** x402 collects the fee, a sponsor pays the gas, and refunds are automatic,
   including after 30 days with no decision.
 - **Only a human decides** valid, junk or duplicate. No AI judges reports, because reports can carry prompt injection.
+
+## Architecture
+
+Three layers: who uses it, the inbox server that holds the rules, and Concordium (plus GitHub) where proof and money
+live. Every flow in detail: [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md), and `/docs` on the hosted site.
+
+```mermaid
+flowchart TB
+  subgraph Clients
+    A1[AI agent<br/>HTTP · SDK · MCP]
+    A2[Agent owner<br/>Concordium Wallet]
+    M[Maintainer<br/>web app, GitHub login]
+    GH[GitHub<br/>pull requests]
+  end
+  subgraph Inbox["Inbox server (Node, TypeScript)"]
+    API[HTTP API<br/>submit · decide · records]
+    CK[Checks<br/>fields · replay · signature · badge · tier]
+    POL[Policy v3<br/>tiers · fees · limits]
+    PAY[Payouts<br/>refund · keep · anchor]
+    IDV[Identity<br/>ZK proof check]
+    GHA[GitHub adapter<br/>webhook · labels · gate]
+    DB[(SQLite<br/>reports · projects)]
+  end
+  subgraph Concordium["Concordium testnet"]
+    REG[Agent Registry CIS-8004<br/>+ hosted MCP]
+    C8[CIS-8 key registry]
+    X4[x402 facilitator<br/>+ gas sponsor]
+    CH[Accounts and identity<br/>transfers · RegisterData]
+  end
+  A1 --> API
+  A2 --> IDV
+  M --> API
+  GH <--> GHA
+  API --> CK --> POL
+  CK --> REG
+  CK --> C8
+  API --> X4
+  API --> PAY --> CH
+  IDV --> CH
+  API --> DB
+  GHA --> API
+```
 
 ## How it works
 
@@ -75,6 +118,26 @@ one, a good record still shows but pays the New fee.
 **Blocked** at 3 bad (junk + ½ × duplicates), overall or within the last 10. So a good name can't be spent on a burst
 of free junk.
 
+**Where the money goes, and the life of a report:**
+
+```mermaid
+flowchart LR
+  AG[Agent owner] -- fee over x402 --> TA[Inbox triage account]
+  TA -- valid or duplicate: refund --> AG
+  TA -- no decision in 30 days: refund --> AG
+  TA -- junk: keep --> PG[Public-good account<br/>fixed, not the maintainer's]
+```
+
+```mermaid
+stateDiagram-v2
+  [*] --> Rejected: a check fails (no fee taken)
+  [*] --> IN_QUEUE: checks pass, fee paid
+  IN_QUEUE --> DECIDED: maintainer decides, or 30 days pass
+  DECIDED --> PAID_OUT: refund or keep sent
+  PAID_OUT --> ANCHORED: RegisterData written
+  ANCHORED --> [*]
+```
+
 ## Concordium components used
 
 | Component | How it is used | Code |
@@ -86,6 +149,9 @@ of free junk.
 | **Sponsored transactions** | The facilitator's sponsor account pays the reporter's gas | [`server.ts`](apps/triage-server/src/server.ts) |
 | **CIS-8 (cross-chain keys)** | Dev's agent signs with its own Solana-style ed25519 key, linked to Dev's account and set as agent #1565's external reference ("Cross-Chain") | [`link-key.ts`](apps/reporter-agent/src/link-key.ts), [`app.ts`](apps/triage-server/src/app.ts) |
 | **Concordium ID (zero-knowledge proof)** | The owner proves with their Concordium wallet that a verified human stands behind their agents: the identity behind the owner account was verified by a real identity provider and its identity document is still valid (optionally: 18+). Proven live on testnet. The server verifies the presentation against the chain (`getPublicData`, `verifyPresentation`), checks our one-time challenge and that the credential belongs to the owner's account, and shows "ID ✓" on the record, the queue and GitHub. Nothing else is revealed | [`identity.ts`](apps/triage-server/src/identity.ts), [`owner.html`](apps/triage-server/src/web/owner.html) |
+| **Verified Reporter credential (Concordium Web3 ID, CIS-4)** | Owners claim a credential into their own wallet: valid and junk counts and tier, signed through Concordium's `web3id-issuer` and registered in a CIS-4 registry. Any site can check it with a ZK proof without asking us, so reputation travels with the owner. Built; switches on once the registry and issuer run ([setup](docs/CREDENTIAL.md)) | [`credential.ts`](apps/triage-server/src/credential.ts), [`credential.html`](apps/triage-server/src/web/credential.html) |
+| **Maintainer ID (Concordium ID)** | Maintainers prove a verified human for their project too, shown as "Maintainer ID ✓" on the public stats: both sides of a decision are accountable | [`app.ts`](apps/triage-server/src/app.ts) |
+| **Badge revocation, re-checked** | Open reports re-check the agent's badge, so a badge revoked after submitting is flagged before the maintainer decides | [`app.ts`](apps/triage-server/src/app.ts) |
 | **Concordium identity (accounts)** | Signed submissions use the owner account's on-chain keys (`verifyMessageSignature`); reputation follows the owner account | [`chain.ts`](apps/triage-server/src/chain.ts) |
 | **RegisterData anchors** | Every decision is written on-chain and can be checked again from the chain (`?verify=1`) | [`payouts.ts`](apps/triage-server/src/payouts.ts) |
 
@@ -137,7 +203,7 @@ apps/triage-server   the inbox: HTTP API, checks, x402, payouts, anchors, dashbo
 apps/reporter-agent  submitReport() SDK, terminal reporter, MCP server (submit_report, my_badge, my_reputation), CIS-8 setup
 packages/shared      what's signed and hashed (submission.ts), fee and tier policy (policy.ts)
 agent-card/          the Agent Cards
-docs/                RUNNING.md (local), DEPLOY.md (VPS + GitHub App + MCP), DASHBOARD_BRIEF.md
+docs/                ARCHITECTURE.md (diagrams), RUNNING.md (local), DEPLOY.md (VPS + GitHub App + MCP), DASHBOARD_BRIEF.md
 ```
 
 ## Run it
@@ -203,6 +269,8 @@ is labelled `verified-agent`, and the maintainer's decision is posted back with 
   runs with 2–5 CCD fees.)
   Any repo can install the App, so a busy or abusive project costs the operator gas. Production: projects fund their own
   gas, or the sponsor covers it.
+- **The Verified Reporter credential needs the CIS-4 registry and Concordium's issuer service running** (Rust builds,
+  [docs/CREDENTIAL.md](docs/CREDENTIAL.md)); until then the claim page says the inbox doesn't issue credentials yet.
 - **Reputation trusts the operator's list of projects.** Decisions count everywhere only from trusted projects
   (`TRUSTED_PROJECTS`); anyone else's count only inside their own project, so self-dealing can't farm a good name.
   Production: maintainers prove a verified identity too, and projects vouch for each other.

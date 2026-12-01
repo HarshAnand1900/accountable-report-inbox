@@ -8,6 +8,7 @@ import { concordiumChain } from './chain.ts';
 import { openDb } from './db.ts';
 import { githubAdapter } from './github.ts';
 import { identityProofs } from './identity.ts';
+import { web3idIssuer } from './credential.ts';
 import { ConcordiumGRPCNodeClient, credentials } from '@concordium/web-sdk/nodejs';
 import { keyRegistryClient, registryClient } from './registry.ts';
 
@@ -45,6 +46,12 @@ const chain = concordiumChain({
 const grpc = new ConcordiumGRPCNodeClient(env('CCD_GRPC_HOST', 'grpc.testnet.concordium.com'), Number(env('CCD_GRPC_PORT', '20000')), credentials.createSsl());
 const identity = identityProofs(grpc, 'Testnet');
 
+// Optional: Verified Reporter credentials. Needs Concordium's web3id-issuer running and a CIS-4 registry (docs/CREDENTIAL.md).
+const registry = process.env.CREDENTIAL_REGISTRY?.match(/^<?(\d+),\s*(\d+)>?$/);
+const credentials = process.env.CREDENTIAL_ISSUER_URL && registry
+  ? web3idIssuer(process.env.CREDENTIAL_ISSUER_URL, { index: Number(registry[1]), subindex: Number(registry[2]) }, 'testnet')
+  : undefined;
+
 const post = (path: string, body: unknown) =>
   fetch(new URL(path, FACILITATOR_URL), {
     method: 'POST',
@@ -78,6 +85,7 @@ const { app, expireOld } = createApp({
   mountRaw: github?.mount,
   sessionProjects: github?.sessionProjects,
   identity,
+  credentials,
   db,
   chain,
   checkBadge: registryClient(env('REGISTRY_URL', 'https://agent-registry-mcp.concordium.com/'), 'testnet'),
@@ -97,6 +105,7 @@ const { app, expireOld } = createApp({
     trustedAnchorers: process.env.TRUSTED_ANCHORERS?.split(',').map((s) => s.trim()).filter(Boolean),
     // Projects whose decisions count toward reputation everywhere: this server's own project plus TRUSTED_PROJECTS.
     // GitHub-installed projects count only inside themselves until the operator adds them here.
+    publicUrl: process.env.PUBLIC_URL || undefined,
     trustedProjects: [env('PROJECT_ID', 'demo'), ...(process.env.TRUSTED_PROJECTS ?? '').split(',').map((s) => s.trim()).filter(Boolean)],
     submitsPerMinute: Number(process.env.SUBMITS_PER_MINUTE ?? 30),
   },

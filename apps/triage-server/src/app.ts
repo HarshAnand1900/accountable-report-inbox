@@ -10,6 +10,7 @@ import type { Db, Decision, ReportRow } from './db.ts';
 import type { CheckBadge, OwnerOfKey } from './registry.ts';
 import { finishReport, verifyAnchor } from './payouts.ts';
 import { MIN_AGE, type Claim, type IdentityProofs } from './identity.ts';
+import { CREDENTIAL_TYPE, credentialDocs, type CredentialIssuer, type ReporterAttributes } from './credential.ts';
 
 export interface Facilitator {
   verify(paymentPayload: unknown, requirements: unknown): Promise<any>;
@@ -34,6 +35,7 @@ export interface Deps {
     // Projects whose decisions count toward reputation everywhere. Any other project's decisions count only inside
     // that project, so nobody can farm a reputation by marking their own agent valid in their own repo. Default: none.
     trustedProjects?: string[];
+    publicUrl?: string; // this inbox's public address (credential documents point here); default: the request's host
     submitsPerMinute?: number; // per IP, on the submit routes; default: no limit
   };
   now?: () => number;
@@ -45,6 +47,8 @@ export interface Deps {
   sessionProjects?: (req: Request) => string[];
   // Concordium ID proofs for owners (zero-knowledge "18+ from a real identity provider"). Off when not given.
   identity?: IdentityProofs;
+  // Verified Reporter credentials (Concordium Web3 ID, CIS-4) through Concordium's web3id-issuer. Off when not given.
+  credentials?: CredentialIssuer;
 }
 
 export type InboxEvent = { type: 'accepted' | 'decided'; report: ReportRow; ownerIdVerified: boolean; links: { payment: string | null; payout: string | null; anchor: string | null } };
@@ -317,13 +321,17 @@ export function createApp(deps: Deps) {
   });
 
   // Maintainer queue: open reports first, sorted by the owner's tier (proven owners on top), then oldest first.
-  app.get('/projects/:id/reports', (req, res) => {
+  app.get('/projects/:id/reports', async (req, res) => {
     if (!db.project(String(req.params.id))) return void fail(res, 404, 'Unknown project');
     if (!isAdmin(req, String(req.params.id))) return void fail(res, 401, "This project's maintainer token is required");
-    const rows = db.projectReports(String(req.params.id)).map((r) => {
+    const rows = await Promise.all(db.projectReports(String(req.params.id)).map(async (r) => {
       const { record, tier } = feeFor(r.owner_account, r.project_id);
-      return { ...r, ownerRecord: record, ownerTier: tier, ownerIdentity: identityOf(r.owner_account), links: { payment: txLink(r.payment_tx), payout: txLink(r.payout_tx), anchor: txLink(r.anchor_tx) } };
-    });
+      // Badges can be revoked after a report arrives: re-check open reports so the maintainer sees it before deciding.
+      // It never changes the refund: the owner paid while the badge was valid.
+      const b = r.status === 'IN_QUEUE' ? await checkBadge(r.badge).catch(() => null) : undefined;
+      const badgeNow = b === undefined ? undefined : b === null ? { checked: false } : { checked: true, valid: b.valid && b.ownerAccount === r.owner_account, issues: b.issues };
+      return { ...r, ownerRecord: record, ownerTier: tier, ownerIdentity: identityOf(r.owner_account), ownerCredential: credentialOf(r.owner_account), badgeNow, links: { payment: txLink(r.payment_tx), payout: txLink(r.payout_tx), anchor: txLink(r.anchor_tx) } };
+    }));
     rows.sort((x, y) => Number(x.status !== 'IN_QUEUE') - Number(y.status !== 'IN_QUEUE') || TIER_ORDER[x.ownerTier] - TIER_ORDER[y.ownerTier] || x.created_at - y.created_at);
     res.json({ reports: rows });
   });
@@ -381,20 +389,113 @@ export function createApp(deps: Deps) {
     return id ? { verified: true, claim: id.claim, proves: `${what}, verified by Concordium identity provider ${id.issuer}`, verifiedAt: id.verified_at, validUntil: id.verified_at + ID_PROOF_VALID_MS } : { verified: false };
   }
   // shortcut: challenges live in memory for 10 minutes (a restart drops pending ones; the owner just tries again).
-  const challenges = new Map<string, { account: string; claim: Claim; statements: Awaited<ReturnType<IdentityProofs['statements']>>; until: number }>();
+  // `project` is set when a maintainer proves for a project instead of an owner for an account.
+  const challenges = new Map<string, { account: string; project?: string; claim: Claim; statements: Awaited<ReturnType<IdentityProofs['statements']>>; until: number }>();
+  const freshChallenge = async (account: string, claim: Claim, project?: string) => {
+    const t = now();
+    for (const [c, v] of challenges) if (v.until < t) challenges.delete(c);
+    if (challenges.size > 10_000) return null;
+    const challenge = randomBytes(32).toString('hex');
+    const statements = await deps.identity!.statements(claim);
+    challenges.set(challenge, { account, project, claim, statements, until: t + 10 * 60_000 });
+    return { challenge, statements };
+  };
+
+  // Maintainers prove a verified human too, per project, so both sides of a decision are accountable.
+  function maintainerIdOf(projectId: string) {
+    const id = db.projectIdentity(projectId);
+    if (!id || now() - id.verified_at > ID_PROOF_VALID_MS) return { verified: false };
+    return { verified: true, proves: `${id.claim === 'doc' ? 'a valid identity document' : `age ${MIN_AGE}+`}, verified by Concordium identity provider ${id.issuer}`, verifiedAt: id.verified_at, validUntil: id.verified_at + ID_PROOF_VALID_MS };
+  }
+  app.post('/projects/:id/identity/challenge', async (req, res) => {
+    const id = String(req.params.id);
+    if (!deps.identity) return void fail(res, 404, 'ID proofs are not enabled on this inbox');
+    if (!db.project(id) || !isAdmin(req, id)) return void fail(res, 401, "This project's maintainer login is required");
+    const c = await freshChallenge('', req.query.claim === 'age' ? 'age' : 'doc', id);
+    if (!c) return void fail(res, 503, 'Too many pending proofs, try again shortly');
+    res.json(c);
+  });
+  app.post('/projects/:id/identity', async (req, res) => {
+    const id = String(req.params.id);
+    if (!deps.identity) return void fail(res, 404, 'ID proofs are not enabled on this inbox');
+    if (!db.project(id) || !isAdmin(req, id)) return void fail(res, 401, "This project's maintainer login is required");
+    const { challenge, presentation, account } = req.body ?? {};
+    const issued = typeof challenge === 'string' ? challenges.get(challenge) : undefined;
+    if (!issued || issued.until < now() || issued.project !== id) return void fail(res, 400, 'Unknown or expired challenge; start again');
+    challenges.delete(challenge);
+    if (typeof account !== 'string' || typeof presentation !== 'string' || presentation.length > 200_000) return void fail(res, 400, 'account and presentation are required');
+    const r = await deps.identity.verify(account, challenge, issued.statements, presentation);
+    if ('error' in r) return void fail(res, 403, r.error);
+    db.setProjectIdentity(id, account, null, r.issuer, issued.claim, now());
+    res.json({ project: id, maintainerId: maintainerIdOf(id) });
+  });
+
+  // ---- Verified Reporter credential (Concordium Web3 ID, CIS-4) --------------------------------------------------
+  // Shown on the record: the newest credential issued into the owner's wallet, while it is still valid.
+  function credentialOf(account: string) {
+    const c = db.ownerCredential(account);
+    if (!c || c.valid_until < now()) return { issued: false };
+    return { issued: true, validReports: c.valid_reports, tier: c.tier, issuedAt: c.issued_at, validUntil: c.valid_until, transaction: txLink(c.tx) };
+  }
+  const siteOf = (req: Request) => config.publicUrl ?? `${req.protocol}://${req.get('host')}`;
+  const claimChallenges = new Map<string, { account: string; attributes: ReporterAttributes; until: number }>();
+  // The documents wallets and verifiers read; the same URLs go into the CIS-4 contract at setup.
+  app.get('/credential/:doc', (req, res) => {
+    const d = credentialDocs(siteOf(req));
+    const body = { 'JsonSchema2023-verified-reporter.json': d.schema, 'credential-metadata.json': d.metadata, 'issuer-metadata.json': d.issuerMetadata }[String(req.params.doc)];
+    if (!body) return void fail(res, 404, 'Unknown credential document');
+    res.json(body);
+  });
+  app.get('/credentials/info', (req, res) => {
+    const c = deps.credentials;
+    const d = credentialDocs(siteOf(req));
+    res.json(c ? { enabled: true, credentialType: CREDENTIAL_TYPE, issuer: `did:ccd:${c.network}:sci:${c.registry.index}:${c.registry.subindex}/issuer`, schemaUrl: d.schemaUrl, metadataUrl: d.metadataUrl } : { enabled: false });
+  });
+  // Step 1: a message the owner signs with their account in the wallet. Only the account's owner can claim its record.
+  app.post('/owners/:account/credential/challenge', (req, res) => {
+    if (!deps.credentials) return void fail(res, 404, 'Credentials are not enabled on this inbox');
+    if (tooMany(req)) return void fail(res, 429, 'Too many requests from this address; wait a minute');
+    const t = now();
+    for (const [c, v] of claimChallenges) if (v.until < t) claimChallenges.delete(c);
+    if (claimChallenges.size > 10_000) return void fail(res, 503, 'Too many pending claims, try again shortly');
+    const account = String(req.params.account);
+    const { record, tier } = feeFor(account);
+    if (tier === 'Blocked' || record.validCount < 1) return void fail(res, 403, 'A Verified Reporter credential needs at least one valid report and an owner who is not blocked');
+    // The values are fixed now: the wallet shows exactly these, and the issuer signs exactly these.
+    const attributes = { ownerAccount: account, validReports: record.validCount, junkReports: record.junkCount, tier, inbox: siteOf(req) };
+    const message = `Claim my Verified Reporter credential from ${siteOf(req)} for ${account}. Nonce ${randomBytes(16).toString('hex')}.`;
+    claimChallenges.set(message, { account, attributes, until: t + 10 * 60_000 });
+    res.json({ message, attributes });
+  });
+  // Step 2: the wallet's holder key + the signed message. The issuer signs the credential and registers it on chain.
+  app.post('/owners/:account/credential', async (req, res) => {
+    const issuer = deps.credentials;
+    if (!issuer) return void fail(res, 404, 'Credentials are not enabled on this inbox');
+    const account = String(req.params.account);
+    const { message, signature, holderId } = req.body ?? {};
+    const c = typeof message === 'string' ? claimChallenges.get(message) : undefined;
+    if (!c || c.until < now() || c.account !== account) return void fail(res, 400, 'Unknown or expired claim; start again');
+    claimChallenges.delete(message);
+    if (typeof holderId !== 'string' || !/^[0-9a-f]{64}$/.test(holderId)) return void fail(res, 400, 'holderId (the wallet key, 64 hex) is required');
+    if (!(await chain.verifySignature(account, message, signature))) return void fail(res, 403, 'The signature does not match this account');
+    if (db.credentialsSince(account, now() - 24 * 60 * 60_000) >= 3) return void fail(res, 429, 'At most 3 credentials a day per owner');
+    const validUntil = now() + ID_PROOF_VALID_MS; // a snapshot of the record: renew to refresh it
+    try {
+      const out = await issuer.issue(holderId, c.attributes, new Date(validUntil), credentialDocs(siteOf(req)).metadataUrl);
+      db.addCredential({ account, holderId, tx: out.txHash, issuedAt: now(), validUntil, validReports: c.attributes.validReports, tier: c.attributes.tier });
+      res.json({ txHash: out.txHash, explorer: txLink(out.txHash), credential: out.credential });
+    } catch (e) {
+      fail(res, 502, (e as Error).message);
+    }
+  });
 
   // Step 1: the owner's page asks what to prove. The challenge ties the proof to this request, once.
   app.post('/owners/:account/identity/challenge', async (req, res) => {
     if (!deps.identity) return void fail(res, 404, 'ID proofs are not enabled on this inbox');
     if (tooMany(req)) return void fail(res, 429, 'Too many requests from this address; wait a minute');
-    const t = now();
-    for (const [c, v] of challenges) if (v.until < t) challenges.delete(c);
-    if (challenges.size > 10_000) return void fail(res, 503, 'Too many pending proofs, try again shortly');
-    const challenge = randomBytes(32).toString('hex');
-    const claim: Claim = req.query.claim === 'age' ? 'age' : 'doc';
-    const statements = await deps.identity.statements(claim);
-    challenges.set(challenge, { account: String(req.params.account), claim, statements, until: t + 10 * 60_000 });
-    res.json({ challenge, statements });
+    const c = await freshChallenge(String(req.params.account), req.query.claim === 'age' ? 'age' : 'doc');
+    if (!c) return void fail(res, 503, 'Too many pending proofs, try again shortly');
+    res.json(c);
   });
 
   // Step 2: the wallet's presentation. Verified against the chain; recorded on the owner's public record.
@@ -431,7 +532,7 @@ export function createApp(deps: Deps) {
       reportId: r.id, project: r.project_id, counts: trusted.includes(r.project_id), agentId: r.agent_id, kind: r.kind,
       status: r.status, decision: r.decision, contentHash: r.content_hash, anchor: txLink(r.anchor_tx), payout: txLink(r.payout_tx),
     }));
-    if (req.query.verify !== '1') return void res.json({ ownerAccount: account, identity: identityOf(account), ...record, tier, earnedTier, idNeeded, nextFeeCcd: fee, trustedProjects: trusted, decisions });
+    if (req.query.verify !== '1') return void res.json({ ownerAccount: account, identity: identityOf(account), credential: credentialOf(account), ...record, tier, earnedTier, idNeeded, nextFeeCcd: fee, trustedProjects: trusted, decisions });
 
     const onChain = { valid: 0, junk: 0, duplicate: 0, expired: 0, unverified: 0 };
     for (const [i, r] of rows.entries()) {
@@ -441,7 +542,7 @@ export function createApp(deps: Deps) {
       if (verified) onChain[r.decision as keyof typeof onChain]++;
       else if (verified === false) onChain.unverified++;
     }
-    res.json({ ownerAccount: account, identity: identityOf(account), ...record, tier, earnedTier, idNeeded, nextFeeCcd: fee, trustedProjects: trusted, trustedAnchorers, onChain, decisions });
+    res.json({ ownerAccount: account, identity: identityOf(account), credential: credentialOf(account), ...record, tier, earnedTier, idNeeded, nextFeeCcd: fee, trustedProjects: trusted, trustedAnchorers, onChain, decisions });
   });
 
   // Public stats for a project, so a maintainer's junk rate is visible too.
@@ -449,7 +550,7 @@ export function createApp(deps: Deps) {
     const counts: Record<string, number> = { open: 0, valid: 0, junk: 0, duplicate: 0, expired: 0 };
     for (const r of db.projectReports(projectId)) counts[r.decision ?? 'open']++;
     const decided = counts.valid + counts.junk + counts.duplicate;
-    return { project: projectId, ...counts, junkRate: decided ? counts.junk / decided : null, fees: feesOf(policyFor(projectId)) };
+    return { project: projectId, ...counts, junkRate: decided ? counts.junk / decided : null, fees: feesOf(policyFor(projectId)), maintainerId: maintainerIdOf(projectId) };
   }
   app.get('/projects/:id/stats', (req, res) => {
     if (!db.project(String(req.params.id))) return void fail(res, 404, 'Unknown project');
@@ -464,7 +565,7 @@ export function createApp(deps: Deps) {
     if (dirCache && now() - dirCache.at < 30_000) return void res.json(dirCache.body);
     const owners = db.allOwners().map((o) => {
       const { record, tier, earnedTier, fee } = feeFor(o.account);
-      return { account: o.account, agents: o.agents, reports: o.reports, lastActivity: o.last, ...record, tier, earnedTier, nextFeeCcd: fee, idVerified: identityOf(o.account).verified };
+      return { account: o.account, agents: o.agents, reports: o.reports, lastActivity: o.last, ...record, tier, earnedTier, nextFeeCcd: fee, idVerified: identityOf(o.account).verified, credential: credentialOf(o.account).issued };
     });
     const projects = db.allProjects().map((p) => ({ id: p.id, name: p.name, repo: p.github_repo, trusted: trusted.includes(p.id), ...statsOf(p.id) }));
     dirCache = { at: now(), body: { owners, projects, trustedProjects: trusted } };
@@ -499,6 +600,8 @@ export function createApp(deps: Deps) {
   app.get('/', page('landing.html'));
   app.get(['/app', '/dashboard'], page('app.html'));
   app.get('/verify-owner', page('owner.html'));
+  app.get('/docs', page('docs.html'));
+  app.get('/claim-credential', page('credential.html'));
   app.use(express.static(fileURLToPath(new URL('./web/', import.meta.url)), { index: false }));
 
   return { app, expireOld };

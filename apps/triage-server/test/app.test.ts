@@ -27,6 +27,7 @@ const keyOwners: Record<string, { owner: string; agentId: number | null }> = {};
 let keyRegistryDown = false;
 let txCounter = 0;
 let lastDeps: Parameters<typeof createApp>[0];
+let issued: { holderId: string; attrs: any }[] = []; // credentials the fake web3id-issuer signed
 
 const fakeChain: Chain = {
   findPayment: async (_h, want) => (onChainPayer ? { payer: onChainPayer, microCcd: onChainMicro ?? Number(want.amount) } : null),
@@ -68,6 +69,7 @@ beforeEach(async () => {
   onChainPayer = DEV;
   onChainMicro = null;
   sent = [];
+  issued = [];
   failNextSubmit = false;
   clock = Date.now();
   const made = createApp(lastDeps = {
@@ -84,6 +86,11 @@ beforeEach(async () => {
     onEvent: (e) => void events.push(`${e.type}:${e.report.id}:${e.report.status}`),
     sessionProjects: (req) => (req.header('Cookie') === 'session=demo-maintainer' ? ['demo'] : []),
     // Fake ID proofs: a "presentation" is valid when it says `proof-of:<account>:<challenge>`.
+    credentials: {
+      registry: { index: 9, subindex: 0 },
+      network: 'testnet',
+      issue: async (holderId, attrs) => (issued.push({ holderId, attrs }), { txHash: 'f'.repeat(64), credential: { proof: { sig: 'x' }, randomness: { validReports: 'r' } } }),
+    },
     identity: {
       statements: async () => [{ idQualifier: { type: 'cred', issuers: [0] }, statement: [{ type: 'AttributeInRange', attributeTag: 'dob', lower: '18000101', upper: '20081202' }] }] as any,
       verify: async (account, challenge, _expected, p) => (p === `proof-of:${account}:${challenge}` ? { issuer: 0 } : { error: 'The proof did not verify' }),
@@ -717,10 +724,62 @@ test('public directory lists owners (trusted-project counts, ID status) and proj
 });
 
 test('web pages and their assets are served: landing, app (also at /dashboard), owner ID page', async () => {
-  for (const [path, want] of [['/', /Let AI agents in/], ['/app', /app\.js/], ['/dashboard', /app\.js/], ['/verify-owner', /Concordium Wallet/], ['/app.js', /function h\(/], ['/app.css', /--surface/], ['/theme.js', /setTheme/]] as const) {
+  for (const [path, want] of [['/', /Let AI agents in/], ['/app', /app\.js/], ['/dashboard', /app\.js/], ['/verify-owner', /Concordium Wallet/], ['/docs', /How the inbox works/], ['/app.js', /function h\(/], ['/app.css', /--surface/], ['/theme.js', /setTheme/]] as const) {
     const res = await fetch(base + path);
     assert.equal(res.status, 200, path);
     assert.match(await res.text(), want, path);
   }
   assert.equal((await fetch(`${base}/../src/app.ts`)).status, 404, 'only the web folder is served');
+});
+
+// ---- Verified Reporter credential (CIS-4) ------------------------------------------------------------------
+test('credential: documents and issuer info are public', async () => {
+  const info = await (await fetch(`${base}/credentials/info`)).json();
+  assert.equal(info.enabled, true);
+  assert.match(info.issuer, /^did:ccd:testnet:sci:9:0\/issuer$/);
+  const schema = await (await fetch(`${base}/credential/JsonSchema2023-verified-reporter.json`)).json();
+  assert.equal(schema.properties.credentialSubject.properties.attributes.properties.validReports.type, 'integer');
+  assert.equal((await fetch(`${base}/credential/nope.json`)).status, 404);
+});
+
+test('credential: only the account owner can claim it, once per signed message, and only with a valid report', async () => {
+  const post = (path: string, body?: object) => fetch(base + path, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body ?? {}) });
+  const claim = async (holderId = 'a'.repeat(64), signer = DEV) => {
+    const { message } = await (await post(`/owners/${DEV}/credential/challenge`)).json();
+    const signature = { by: signer, msg: message };
+    return { message, res: await post(`/owners/${DEV}/credential`, { message, signature, holderId }) };
+  };
+  assert.equal((await post(`/owners/${DEV}/credential/challenge`)).status, 403, 'no valid report yet');
+  await decide(await paidReport(), 'valid');
+  assert.equal((await claim('a'.repeat(64), SPAMMER)).res.status, 403, "someone else's signature");
+  assert.equal((await claim('not-a-key')).res.status, 400);
+  const ok = await claim();
+  assert.equal(ok.res.status, 200);
+  const body = await ok.res.json();
+  assert.deepEqual([body.credential.proof, body.credential.randomness], [{ sig: 'x' }, { validReports: 'r' }], 'what the wallet needs');
+  assert.deepEqual([issued[0].holderId, issued[0].attrs.validReports, issued[0].attrs.tier, issued[0].attrs.ownerAccount], ['a'.repeat(64), 1, 'New', DEV]);
+  const again = await post(`/owners/${DEV}/credential`, { message: ok.message, signature: { by: DEV, msg: ok.message }, holderId: 'a'.repeat(64) });
+  assert.equal(again.status, 400, 'a signed claim works once');
+  const rec = await (await fetch(`${base}/owners/${DEV}/record`)).json();
+  assert.deepEqual([rec.credential.issued, rec.credential.validReports], [true, 1]);
+});
+
+// ---- maintainer ID and badge re-check ----------------------------------------------------------------------
+test('maintainer ID: a project maintainer proves a verified human; it shows on public stats', async () => {
+  const post = (path: string, body: object, headers: object = admin) => fetch(base + path, { method: 'POST', headers: { 'Content-Type': 'application/json', ...headers }, body: JSON.stringify(body) });
+  assert.equal((await post('/projects/demo/identity/challenge', {}, {})).status, 401, 'maintainers only');
+  const { challenge } = await (await post('/projects/demo/identity/challenge', {})).json();
+  const maria = '3mariaAccount';
+  assert.equal((await post('/projects/demo/identity', { challenge, account: maria, presentation: 'forged' })).status, 403);
+  const c2 = (await (await post('/projects/demo/identity/challenge', {})).json()).challenge;
+  assert.equal((await post('/projects/demo/identity', { challenge: c2, account: maria, presentation: `proof-of:${maria}:${c2}` })).status, 200);
+  const stats = await (await fetch(`${base}/projects/demo/stats`)).json();
+  assert.equal(stats.maintainerId.verified, true);
+});
+
+test('badge re-check: an open report whose badge was revoked since is flagged for the maintainer', async () => {
+  await paidReport();
+  badges.devBadge = { ...badges.devBadge!, valid: false, issues: ['badge revoked'] };
+  const q = await (await fetch(`${base}/projects/demo/reports`, { headers: admin })).json();
+  assert.deepEqual([q.reports[0].badgeNow.checked, q.reports[0].badgeNow.valid], [true, false]);
 });
