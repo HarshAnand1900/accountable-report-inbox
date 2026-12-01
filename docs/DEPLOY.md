@@ -62,7 +62,7 @@ echo '<your-ip-with-dashes>.sslip.io {
 ```
 
 Caddy gets a Let's Encrypt certificate by itself. Check with `curl https://<host>/health` → `{"status":"ok"}`.
-Set `PUBLIC_URL=https://<host>` in `.env`. The dashboard is then at `https://<host>/dashboard`.
+Set `PUBLIC_URL=https://<host>` in `.env`. The site is then at `https://<host>/` (maintainer app: `/app`).
 
 ## 3. GitHub App
 

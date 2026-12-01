@@ -188,7 +188,7 @@ test('a maintainer logs in with GitHub and gets every project they admin or main
   assert.equal(to.searchParams.get('client_id'), 'cid');
   assert.equal(to.searchParams.get('redirect_uri'), 'https://inbox.example/auth/github/callback');
   assert.equal(cb.status, 302);
-  assert.equal(cb.headers.get('location'), '/dashboard');
+  assert.equal(cb.headers.get('location'), '/app');
   assert.match(session!, /HttpOnly; SameSite=Strict/);
   assert.deepEqual(await (await me(cookie)).json(), {
     login: 'maria',

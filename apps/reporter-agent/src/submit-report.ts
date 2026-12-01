@@ -63,6 +63,9 @@ export async function submitReport(report: Report, o: SubmitOptions): Promise<Su
   // 2. First try. Anything but 402 is the final answer (accepted for free, or rejected before any fee).
   const first = await fetch(url, { method: 'POST', headers, body });
   const firstBody = await first.json();
+  // The inbox says when the owner hasn't proved a verified human yet: pass it on, so the agent's human sees it.
+  if (firstBody?.owner?.idVerified === false && firstBody.owner.verifyAt)
+    log(`tip: the owner account isn't ID-verified yet. Its human can prove it once (Concordium wallet, zero-knowledge) at ${firstBody.owner.verifyAt}`);
   if (first.status !== 402) return { ok: first.status === 201, status: first.status, body: firstBody };
 
   // 3. The inbox wants a fee. Check it before paying: an agent should never pay an unknown or greedy inbox.

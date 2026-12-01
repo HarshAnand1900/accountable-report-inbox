@@ -112,7 +112,7 @@ Refunds reports with no decision after 30 days. Returns `{ "expired": [ids] }`.
 - Stack: your call. Next.js (App Router) + Tailwind was the plan. A Vite + React app works too.
 - **Avoid CORS work**: use a Next.js `rewrites()` (or a Vite `server.proxy`) that forwards `/api/*` to `http://localhost:3000/*`.
   The server sends no CORS headers.
-- Put it in `apps/dashboard/`. The current plain page (`apps/triage-server/src/dashboard.html`, served at `/dashboard`)
+- **Built (Dec 1):** the design canvas is implemented in `apps/triage-server/src/web/` (landing `/`, app `/app`, owner ID page `/verify-owner`; plain HTML/CSS/JS, no build). Earlier note: put it in `apps/dashboard/`. The old plain page (`dashboard.html`, served at `/dashboard`)
   shows the same API in use and can stay as a fallback.
 - Live data: run the server (`docs/RUNNING.md`). Report 1 is Dev's (valid), reports 2–4 are the spammer's (junk), and
   report 5 is Dev's CIS-8 submission. Or build against a copy of the JSON above first.

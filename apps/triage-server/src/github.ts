@@ -195,7 +195,7 @@ export function githubAdapter(cfg: GithubConfig) {
     });
     app.get('/auth/github/callback', async (req, res) => {
       const state = String(req.query.state ?? '');
-      if (!state || state !== cookie(req, 'gh_state')) return void res.status(400).send('Login expired or not started here. Try again from /dashboard.');
+      if (!state || state !== cookie(req, 'gh_state')) return void res.status(400).send('Login expired or not started here. Try again from /app.');
       try {
         const t = await fetch(`${web}/login/oauth/access_token`, {
           method: 'POST',
@@ -210,7 +210,7 @@ export function githubAdapter(cfg: GithubConfig) {
         sessions.set(hash(sid), { login, until: Date.now() + SESSION_MS, projects });
         // SameSite=Strict: other sites can't make the browser send decisions with this cookie (CSRF).
         res.setHeader('Set-Cookie', [`gh_state=; Path=/auth; Max-Age=0`, `inbox_session=${sid}; HttpOnly; SameSite=Strict; Path=/; Max-Age=${SESSION_MS / 1000}${secure}`]);
-        res.redirect('/dashboard');
+        res.redirect('/app');
       } catch (e) {
         console.error('GitHub login failed:', e);
         res.status(502).send('GitHub login failed. Try again.');
@@ -225,7 +225,7 @@ export function githubAdapter(cfg: GithubConfig) {
       const sid = cookie(req, 'inbox_session');
       if (sid) sessions.delete(hash(sid));
       res.setHeader('Set-Cookie', `inbox_session=; Path=/; Max-Age=0`);
-      res.redirect('/dashboard');
+      res.redirect('/app');
     });
   }
 

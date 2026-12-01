@@ -83,7 +83,7 @@ of free junk.
 | **x402 payments** | `@x402/concordium` `exact` scheme: the refundable review fee, through Concordium's hosted facilitator | [`app.ts`](apps/triage-server/src/app.ts) |
 | **Sponsored transactions** | The facilitator's sponsor account pays the reporter's gas | [`server.ts`](apps/triage-server/src/server.ts) |
 | **CIS-8 (cross-chain keys)** | Dev's agent signs with its own Solana-style ed25519 key, linked to Dev's account and set as agent #1565's external reference ("Cross-Chain") | [`link-key.ts`](apps/reporter-agent/src/link-key.ts), [`app.ts`](apps/triage-server/src/app.ts) |
-| **Concordium ID (zero-knowledge proof)** | The owner proves with their Concordium wallet that a verified human stands behind their agents: the identity behind the owner account was verified by a real identity provider and its identity document is still valid (optionally: 18+). Proven live on testnet. The server verifies the presentation against the chain (`getPublicData`, `verifyPresentation`), checks our one-time challenge and that the credential belongs to the owner's account, and shows "ID ✓" on the record, the queue and GitHub. Nothing else is revealed | [`identity.ts`](apps/triage-server/src/identity.ts), [`owner.html`](apps/triage-server/src/owner.html) |
+| **Concordium ID (zero-knowledge proof)** | The owner proves with their Concordium wallet that a verified human stands behind their agents: the identity behind the owner account was verified by a real identity provider and its identity document is still valid (optionally: 18+). Proven live on testnet. The server verifies the presentation against the chain (`getPublicData`, `verifyPresentation`), checks our one-time challenge and that the credential belongs to the owner's account, and shows "ID ✓" on the record, the queue and GitHub. Nothing else is revealed | [`identity.ts`](apps/triage-server/src/identity.ts), [`owner.html`](apps/triage-server/src/web/owner.html) |
 | **Concordium identity (accounts)** | Signed submissions use the owner account's on-chain keys (`verifyMessageSignature`); reputation follows the owner account | [`chain.ts`](apps/triage-server/src/chain.ts) |
 | **RegisterData anchors** | Every decision is written on-chain and can be checked again from the chain (`?verify=1`) | [`payouts.ts`](apps/triage-server/src/payouts.ts) |
 
@@ -147,7 +147,7 @@ Needs Node 24 (TypeScript runs directly). Full guide: [docs/RUNNING.md](docs/RUN
 node --test "apps/triage-server/test/*.test.ts" "apps/reporter-agent/test/*.test.ts" "packages/shared/*.test.ts"   # offline
 node --test apps/triage-server/test/live.readonly.ts    # real testnet, read-only (badges, signatures, an anchor)
 cp .env.example .env                                    # fill in; never commit
-node --env-file=.env apps/triage-server/src/server.ts   # dashboard at http://localhost:3000/dashboard
+node --env-file=.env apps/triage-server/src/server.ts   # site at http://localhost:3000 (app: /app)
 node --env-file=.env apps/reporter-agent/src/report.ts apps/reporter-agent/reports/security.json
 ```
 

@@ -81,6 +81,9 @@ export function openDb(path: string) {
     setProjectToken: db.prepare('UPDATE projects SET admin_token_sha256 = ? WHERE id = ?'),
     setProjectRepo: db.prepare('UPDATE projects SET github_repo = ? WHERE id = ?'),
     setProjectName: db.prepare('UPDATE projects SET name = ? WHERE id = ?'),
+    allProjects: db.prepare('SELECT id, name, github_repo FROM projects ORDER BY id'),
+    allOwners: db.prepare(`SELECT owner_account AS account, json_group_array(DISTINCT agent_id) AS agents, MAX(created_at) AS last,
+      COUNT(*) AS reports FROM reports GROUP BY owner_account ORDER BY last DESC`),
     setIdentity: db.prepare(`INSERT INTO owner_identity (account, issuer, verified_at, claim) VALUES (?, ?, ?, ?)
       ON CONFLICT(account) DO UPDATE SET issuer = excluded.issuer, verified_at = excluded.verified_at, claim = excluded.claim`),
     identity: db.prepare('SELECT issuer, verified_at, claim FROM owner_identity WHERE account = ?'),
@@ -139,6 +142,10 @@ export function openDb(path: string) {
       s.setProjectName.run(fullName, id);
       return id;
     },
+    // shortcut: whole lists, no paging; page them once an inbox has thousands of owners or projects.
+    allProjects: () => s.allProjects.all() as { id: string; name: string; github_repo: string | null }[],
+    allOwners: () => (s.allOwners.all() as { account: string; agents: string; last: number; reports: number }[])
+      .map((o) => ({ ...o, agents: JSON.parse(o.agents) as number[] })),
     setOwnerIdentity: (account: string, issuer: number, at: number, claim: string) => void s.setIdentity.run(account, issuer, at, claim),
     ownerIdentity: (account: string) => (s.identity.get(account) as { issuer: number; verified_at: number; claim: string } | undefined) ?? null,
     setProjectFees: (id: string, fees: object | null) => s.setProjectFees.run(fees ? JSON.stringify(fees) : null, id),

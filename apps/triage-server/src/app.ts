@@ -2,6 +2,7 @@
 import express, { type Request, type Response } from 'express';
 import { createHash, randomBytes, timingSafeEqual } from 'node:crypto';
 import { readFile } from 'node:fs/promises';
+import { fileURLToPath } from 'node:url';
 import { effectivePolicy, LIMITS as FEE_LIMITS, policyWithFees, tierFor, type FeeSettings, type Tier } from '../../../packages/shared/policy.ts';
 import { AGENT_KEY, LIMITS, reportHash, reportProblem, signedMessage, verifyAgentSignature, type Submission } from '../../../packages/shared/submission.ts';
 import type { Chain } from './chain.ts';
@@ -235,9 +236,12 @@ export function createApp(deps: Deps) {
     void Promise.resolve()
       .then(() => deps.onEvent?.({ type, report: r, ownerIdVerified: !!db.ownerIdentity(r.owner_account), links: { payment: txLink(r.payment_tx), payout: txLink(r.payout_tx), anchor: txLink(r.anchor_tx) } }))
       .catch((e) => console.error(`${type} event handler failed:`, e));
+  // Tells an agent (and so its human) whether its owner has proved a verified human with Concordium ID, and where.
+  const ownerHint = (req: Request, account: string) =>
+    db.ownerIdentity(account) ? { idVerified: true } : { idVerified: false, ...(deps.identity ? { verifyAt: `${req.protocol}://${req.get('host')}/verify-owner` } : {}) };
   const accepted = (res: Response, r: ReportRow, how: string) => {
     emit('accepted', r);
-    res.status(201).json({ status: 'report accepted', how, reportId: r.id, fee: r.fee_micro / 1e6, payer: r.payer, transaction: r.payment_tx, explorer: txLink(r.payment_tx), network: config.network });
+    res.status(201).json({ status: 'report accepted', how, reportId: r.id, fee: r.fee_micro / 1e6, payer: r.payer, transaction: r.payment_tx, explorer: txLink(r.payment_tx), network: config.network, owner: ownerHint(res.req, r.owner_account) });
   };
 
   app.get('/health', (_req, res) => {
@@ -259,6 +263,7 @@ export function createApp(deps: Deps) {
         error: 'Payment required to submit a report',
         tier: a.tier,
         resource: { url: req.originalUrl, description: `Refundable review fee (${a.fee} CCD)` },
+        owner: ownerHint(req, a.sub.ownerAccount),
         accepts: [requirements],
       });
     }
@@ -432,12 +437,26 @@ export function createApp(deps: Deps) {
   });
 
   // Public stats for a project, so a maintainer's junk rate is visible too.
+  function statsOf(projectId: string) {
+    const counts: Record<string, number> = { open: 0, valid: 0, junk: 0, duplicate: 0, expired: 0 };
+    for (const r of db.projectReports(projectId)) counts[r.decision ?? 'open']++;
+    const decided = counts.valid + counts.junk + counts.duplicate;
+    return { project: projectId, ...counts, junkRate: decided ? counts.junk / decided : null, fees: feesOf(policyFor(projectId)) };
+  }
   app.get('/projects/:id/stats', (req, res) => {
     if (!db.project(String(req.params.id))) return void fail(res, 404, 'Unknown project');
-    const counts: Record<string, number> = { open: 0, valid: 0, junk: 0, duplicate: 0, expired: 0 };
-    for (const r of db.projectReports(String(req.params.id))) counts[r.decision ?? 'open']++;
-    const decided = counts.valid + counts.junk + counts.duplicate;
-    res.json({ project: req.params.id, ...counts, junkRate: decided ? counts.junk / decided : null, fees: feesOf(policyFor(String(req.params.id))) });
+    res.json(statsOf(String(req.params.id)));
+  });
+
+  // Public directory: every owner whose agents have used this inbox, and every project, with what is already public
+  // per record (tiers and counts from trusted projects, stats, fees). No report content, no maintainer details.
+  app.get('/directory', (_req, res) => {
+    const owners = db.allOwners().map((o) => {
+      const { record, tier, fee } = feeFor(o.account);
+      return { account: o.account, agents: o.agents, reports: o.reports, lastActivity: o.last, ...record, tier, nextFeeCcd: fee, idVerified: !!db.ownerIdentity(o.account) };
+    });
+    const projects = db.allProjects().map((p) => ({ id: p.id, name: p.name, repo: p.github_repo, trusted: trusted.includes(p.id), ...statsOf(p.id) }));
+    res.json({ owners, projects, trustedProjects: trusted });
   });
 
   // Fee settings for a project's maintainer. The fund that receives junk fees is shown but can't be changed here, so
@@ -459,13 +478,13 @@ export function createApp(deps: Deps) {
     res.json({ fees });
   });
 
-  app.get('/', (_req, res) => res.redirect('/dashboard'));
-  app.get('/verify-owner', async (_req, res) => {
-    res.type('html').send(await readFile(new URL('./owner.html', import.meta.url), 'utf8'));
-  });
-  app.get('/dashboard', async (_req, res) => {
-    res.type('html').send(await readFile(new URL('./dashboard.html', import.meta.url), 'utf8'));
-  });
+  // The web pages (plain HTML/CSS/JS in ./web): landing, the maintainer app, and the owner's ID proof page.
+  const page = (file: string) => async (_req: Request, res: Response) =>
+    void res.type('html').send(await readFile(new URL(`./web/${file}`, import.meta.url), 'utf8'));
+  app.get('/', page('landing.html'));
+  app.get(['/app', '/dashboard'], page('app.html'));
+  app.get('/verify-owner', page('owner.html'));
+  app.use(express.static(fileURLToPath(new URL('./web/', import.meta.url)), { index: false }));
 
   return { app, expireOld };
 }

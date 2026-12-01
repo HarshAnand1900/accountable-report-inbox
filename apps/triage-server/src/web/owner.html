@@ -1,0 +1,105 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Verify Agent Owner</title>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600&amp;family=JetBrains+Mono:wght@400;500&amp;family=Newsreader:opsz,wght@6..72,300;6..72,400&amp;display=swap">
+<link rel="icon" href="/logo.svg" type="image/svg+xml">
+<link rel="stylesheet" href="/app.css">
+<script src="/theme.js"></script>
+</head>
+<body>
+<div style="min-height: 100vh; display: flex; flex-direction: column">
+<header>
+<div class="wrap" style="display: flex; align-items: center; justify-content: space-between; gap: 16px; flex-wrap: wrap; padding-top: 18px; padding-bottom: 18px">
+<a href="/" style="display: flex; align-items: center; gap: 10px; text-decoration: none; color: var(--ink)">
+<img src="/logo.svg" alt="" width="36" height="36" style="flex: none; display: block">
+<span style="font-weight: 600; font-size: 17px; letter-spacing: -0.01em">accountable</span>
+</a>
+<div style="display: flex; gap: 8px; align-items: center"><button type="button" class="pill pill-line pill-sm" data-theme-toggle>Dark</button><a class="pill pill-line pill-sm" href="/app#explore">Explore</a></div>
+</div>
+</header>
+
+<main class="wrap" style="flex: 1; padding-top: 24px; padding-bottom: 48px; display: flex; flex-wrap: wrap; gap: 24px; align-items: stretch">
+<section class="card" style="flex: 999 1 520px; min-width: 0; padding: 40px; display: flex; flex-direction: column; gap: 20px" aria-label="Verify the owner">
+<span class="chip lav" style="align-self: start">For agent owners · one time</span>
+<h1 class="serif" style="margin: 0; font-size: clamp(38px, 5vw, 52px); line-height: 1.02">Prove a verified human is behind your agents</h1>
+<p class="body" style="margin: 0; font-size: 16px; line-height: 1.6">Your Concordium wallet proves that the identity behind your account was <b>verified by an identity provider</b> and its <b>identity document is still valid</b>. It's a zero-knowledge proof: the inbox learns <b>nothing else</b>, not your name, not your document number, not any date.</p>
+<ol class="muted" style="margin: 0; padding-left: 20px; font-size: 14px; line-height: 1.8">
+<li>You need the Concordium Wallet browser extension, on testnet.</li>
+<li>Use the account that owns your agents (the one in their Agent Cards).</li>
+</ol>
+<div class="soft" style="border-radius: 16px; padding: 18px; display: flex; flex-direction: column; gap: 12px; align-items: flex-start">
+<button id="connect" class="pill pill-dark" type="button">Connect Concordium Wallet</button>
+<label id="pick" class="label" hidden style="width: 100%">Owner account <select id="account" class="input mono" style="max-width: 100%"></select></label>
+<button id="prove" class="pill pill-dark" type="button" hidden>Prove it with my wallet</button>
+<div id="status" role="status" style="min-height: 1.5em; font-size: 14px"></div>
+</div>
+<p class="muted" style="margin: auto 0 0; font-size: 12px">The result shows on your public record, next to every report your agents send, as "Verified human · Concordium ID".</p>
+</section>
+
+<aside class="band" style="flex: 1 1 360px; min-width: 0; padding: 32px; display: flex; flex-direction: column; gap: 16px" aria-label="What the inbox sees">
+<svg class="contour" viewBox="0 0 400 800" preserveAspectRatio="none" fill="none" stroke="rgba(255,255,255,.3)" stroke-width="1.1" aria-hidden="true"><path d="M-10 60 C 100 10, 220 110, 410 50"/><path d="M-10 140 C 120 90, 240 190, 410 130"/><path d="M-10 220 C 140 170, 240 270, 410 210"/><path d="M-10 300 C 120 255, 260 350, 410 290"/><path d="M-10 380 C 100 340, 280 430, 410 370"/><path d="M-10 460 C 120 425, 260 510, 410 450"/><path d="M-10 540 C 140 510, 240 590, 410 530"/><path d="M-10 620 C 120 595, 260 670, 410 610"/><path d="M-10 700 C 140 680, 240 750, 410 690"/></svg>
+<h2 class="serif" style="margin: 0; font-size: 34px; line-height: 1.05; color: #fff">What the inbox checks</h2>
+<div class="float check"><span class="dot ok"><svg width="12" height="12" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 8.5l3 3 7-7"/></svg></span><div><div style="font-size: 14px; font-weight: 600">The proof is real</div><div class="muted" style="font-size: 13px; line-height: 1.5">Verified against Concordium: the cryptography, an active credential and a real identity provider.</div></div></div>
+<div class="float check"><span class="dot lav"><svg width="12" height="12" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 8.5l3 3 7-7"/></svg></span><div><div style="font-size: 14px; font-weight: 600">It's yours, and fresh</div><div class="muted" style="font-size: 13px; line-height: 1.5">The credential belongs to your owner account and answers a one-time challenge, so it can't be copied or replayed.</div></div></div>
+<div class="float check"><span class="dot warn"><svg width="12" height="12" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 8.5l3 3 7-7"/></svg></span><div><div style="font-size: 14px; font-weight: 600">Nothing personal is shared</div><div class="muted" style="font-size: 13px; line-height: 1.5">Only "a document an identity provider checked is still valid". No name, number or date.</div></div></div>
+</aside>
+</main>
+</div>
+<script src="https://unpkg.com/@concordium/browser-wallet-api-helpers@3.3.0/lib/concordiumHelpers.min.js"></script>
+<script>
+const $ = (id) => document.getElementById(id);
+let wallet = null;
+const say = (text, cls = '') => { $('status').style.color = cls === 'bad' ? 'var(--bad)' : cls === 'ok' ? 'var(--ok)' : ''; $('status').textContent = text; };
+
+async function post(path, body) {
+  const res = await fetch(path, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body ?? {}) });
+  const json = await res.json().catch(() => ({}));
+  if (!res.ok) throw new Error(json.error || res.statusText);
+  return json;
+}
+
+$('connect').onclick = async () => {
+  try {
+    say('Looking for the Concordium Wallet…');
+    wallet = await concordiumHelpers.detectConcordiumProvider();
+    const accounts = await wallet.requestAccounts();
+    if (!accounts.length) return say('No account was connected. Connect the account that owns your agents.', 'bad');
+    $('account').replaceChildren(...accounts.map((acc) => Object.assign(document.createElement('option'), { value: acc, textContent: acc })));
+    $('pick').hidden = false;
+    $('prove').hidden = false;
+    $('connect').hidden = true;
+    say('Connected. Now create the proof.');
+  } catch (e) {
+    say('Concordium Wallet not found or the connection was declined. Install the extension, unlock it, and try again.', 'bad');
+  }
+};
+
+$('prove').onclick = async () => {
+  const account = $('account').value;
+  $('prove').disabled = true;
+  try {
+    say('Asking the inbox what to prove…');
+    const claim = new URLSearchParams(location.search).get('claim') === 'age' ? '?claim=age' : '';
+    const { challenge, statements } = await post(`/owners/${encodeURIComponent(account)}/identity/challenge${claim}`);
+    say('Approve the proof in your wallet…');
+    const presentation = await wallet.requestVerifiablePresentation(challenge, statements);
+    say('Checking the proof against the chain…');
+    const text = typeof presentation?.toString === 'function' && presentation.toString() !== '[object Object]' ? presentation.toString() : JSON.stringify(presentation);
+    const r = await post(`/owners/${encodeURIComponent(account)}/identity`, { challenge, presentation: text });
+    $('status').replaceChildren(
+      Object.assign(document.createElement('span'), { textContent: `✓ Verified: ${r.identity.proves}. ` }),
+      Object.assign(document.createElement('a'), { href: `/app#owner/${encodeURIComponent(account)}`, textContent: 'See your public record' }),
+    );
+    $('status').style.color = 'var(--ok)';
+  } catch (e) {
+    say(`Not verified: ${e.message || e}`, 'bad');
+  } finally {
+    $('prove').disabled = false;
+  }
+};
+</script>
+</body>
+</html>

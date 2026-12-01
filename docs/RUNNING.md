@@ -26,7 +26,7 @@ node --test apps/triage-server/test/live.readonly.ts   # real testnet, read-only
 node --env-file=.env apps/triage-server/src/server.ts
 ```
 
-Dashboard: http://localhost:3000/dashboard (paste `ADMIN_TOKEN`).
+Site: http://localhost:3000 · maintainer app: http://localhost:3000/app (Log in with GitHub, or "Use a maintainer token instead" with `ADMIN_TOKEN`).
 
 ```bash
 # Dev's agent submits a good security report (pays the New-tier fee of 5 CCD via x402)

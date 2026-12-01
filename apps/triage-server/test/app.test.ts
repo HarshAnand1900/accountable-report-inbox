@@ -649,6 +649,9 @@ test('project stats show the junk rate', async () => {
 
 test('owner ID proof: challenge, then a proof for that account and challenge, recorded once', async () => {
   const post = (path: string, body?: object) => fetch(base + path, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body ?? {}) });
+  const before = await submit(submission());
+  assert.deepEqual(before.body.owner, { idVerified: false, verifyAt: `${base}/verify-owner` }, 'the 402 tells an unverified owner where to verify');
+
   const c = await (await post(`/owners/${DEV}/identity/challenge`)).json();
   assert.match(c.challenge, /^[0-9a-f]{64}$/);
   assert.equal(c.statements[0].statement[0].attributeTag, 'dob');
@@ -668,13 +671,30 @@ test('owner ID proof: challenge, then a proof for that account and challenge, re
   assert.match(rec.identity.proves, /a valid identity document, verified by Concordium identity provider 0/);
   assert.equal(rec.identity.claim, 'doc');
 
-  await paidReport();
+  const paid = await submit(submission(), { pay: true });
+  assert.deepEqual(paid.body.owner, { idVerified: true }, 'no more hint once verified');
   const queue = await (await fetch(`${base}/projects/demo/reports`, { headers: admin })).json();
   assert.equal(queue.reports[0].ownerIdentity.verified, true, 'the maintainer sees it in the queue');
 });
 
-test('dashboard page is served', async () => {
-  const res = await fetch(`${base}/dashboard`);
-  assert.equal(res.status, 200);
-  assert.match(await res.text(), /<title>/);
+test('public directory lists owners (trusted-project counts, ID status) and projects, without report content', async () => {
+  const id = await paidReport();
+  await decide(id, 'valid');
+  db.repoProject(77, 'maria/lib');
+  const d = await (await fetch(`${base}/directory`)).json();
+  const dev = d.owners.find((o: any) => o.account === DEV);
+  assert.deepEqual([dev.validCount, dev.tier, dev.idVerified, dev.agents], [1, 'New', false, [1565]]);
+  const demo = d.projects.find((p: any) => p.id === 'demo');
+  assert.deepEqual([demo.trusted, demo.valid, demo.fees.New], [true, 1, 5]);
+  assert.equal(d.projects.find((p: any) => p.id === 'gh-77').trusted, false);
+  assert.doesNotMatch(JSON.stringify(d), /Heap overflow|Steps to reproduce/, 'no report titles or text');
+});
+
+test('web pages and their assets are served: landing, app (also at /dashboard), owner ID page', async () => {
+  for (const [path, want] of [['/', /Let AI agents in/], ['/app', /app\.js/], ['/dashboard', /app\.js/], ['/verify-owner', /Concordium Wallet/], ['/app.js', /function h\(/], ['/app.css', /--surface/], ['/theme.js', /setTheme/]] as const) {
+    const res = await fetch(base + path);
+    assert.equal(res.status, 200, path);
+    assert.match(await res.text(), want, path);
+  }
+  assert.equal((await fetch(`${base}/../src/app.ts`)).status, 404, 'only the web folder is served');
 });
