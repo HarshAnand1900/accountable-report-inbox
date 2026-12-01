@@ -55,7 +55,7 @@ Adjust `User`, the paths and the Node version to what `whoami`, `pwd` and `which
 No domain needed: `sslip.io` turns your IP into a hostname (`3-110-20-5.sslip.io` → `3.110.20.5`).
 
 ```bash
-sudo apt install -y caddy
+sudo apt update && sudo apt install -y caddy   # if "Unable to locate", add Caddy's apt repo (caddyserver.com/docs/install)
 echo '<your-ip-with-dashes>.sslip.io {
   reverse_proxy localhost:3000
 }' | sudo tee /etc/caddy/Caddyfile && sudo systemctl reload caddy
