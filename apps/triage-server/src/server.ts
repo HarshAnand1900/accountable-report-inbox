@@ -59,7 +59,7 @@ const github = process.env.GITHUB_APP_ID
       // Optional allowlist; empty = every repo the App is installed on gets its own project.
       repos: (process.env.GITHUB_REPOS ?? '').split(',').map((s) => s.trim()).filter(Boolean),
       inboxUrl: env('PUBLIC_URL', 'http://localhost:3000'),
-      projectFor: (repo) => db.repoProject(repo),
+      projectFor: (repo) => db.repoProject(repo.id, repo.full_name),
       clientId: process.env.GITHUB_CLIENT_ID || undefined,
       clientSecret: process.env.GITHUB_CLIENT_SECRET || undefined,
     })
@@ -86,6 +86,10 @@ const { app, expireOld } = createApp({
     explorer: env('EXPLORER_URL', 'https://ccdexplorer.io/testnet'),
     // Triage accounts whose anchors count in ?verify=1 (comma-separated). Default: this server's own account.
     trustedAnchorers: process.env.TRUSTED_ANCHORERS?.split(',').map((s) => s.trim()).filter(Boolean),
+    // Projects whose decisions count toward reputation everywhere: this server's own project plus TRUSTED_PROJECTS.
+    // GitHub-installed projects count only inside themselves until the operator adds them here.
+    trustedProjects: [env('PROJECT_ID', 'demo'), ...(process.env.TRUSTED_PROJECTS ?? '').split(',').map((s) => s.trim()).filter(Boolean)],
+    submitsPerMinute: Number(process.env.SUBMITS_PER_MINUTE ?? 30),
   },
 });
 

@@ -77,10 +77,14 @@ export function openDb(path: string) {
     addProject: db.prepare('INSERT OR IGNORE INTO projects (id, name, keep_account) VALUES (?, ?, ?)'),
     setProjectToken: db.prepare('UPDATE projects SET admin_token_sha256 = ? WHERE id = ?'),
     setProjectRepo: db.prepare('UPDATE projects SET github_repo = ? WHERE id = ?'),
+    setProjectName: db.prepare('UPDATE projects SET name = ? WHERE id = ?'),
     setProjectFees: db.prepare('UPDATE projects SET fees = ? WHERE id = ?'),
-    recentDecisions: db.prepare(`SELECT decision FROM reports WHERE owner_account = ? AND decision IN ('valid', 'junk', 'duplicate')
-      ORDER BY decided_at DESC, id DESC LIMIT ?`),
-    owner: db.prepare('SELECT valid_count, junk_count, duplicate_count FROM owners WHERE account = ?'),
+    // ?1 = JSON list of the project ids whose decisions count (null = all projects).
+    recentDecisions: db.prepare(`SELECT decision FROM reports WHERE owner_account = ?2 AND decision IN ('valid', 'junk', 'duplicate')
+      AND (?1 IS NULL OR project_id IN (SELECT value FROM json_each(?1))) ORDER BY decided_at DESC, id DESC LIMIT ?3`),
+    owner: db.prepare(`SELECT COUNT(*) FILTER (WHERE decision = 'valid') AS v, COUNT(*) FILTER (WHERE decision = 'junk') AS j,
+      COUNT(*) FILTER (WHERE decision = 'duplicate') AS d FROM reports
+      WHERE owner_account = ?2 AND (?1 IS NULL OR project_id IN (SELECT value FROM json_each(?1)))`),
     bumpOwner: db.prepare(`INSERT INTO owners (account, valid_count, junk_count, duplicate_count) VALUES (?, ?, ?, ?)
       ON CONFLICT(account) DO UPDATE SET valid_count = valid_count + excluded.valid_count,
         junk_count = junk_count + excluded.junk_count, duplicate_count = duplicate_count + excluded.duplicate_count`),
@@ -89,7 +93,7 @@ export function openDb(path: string) {
     nonceUsed: db.prepare('SELECT 1 FROM used_nonces WHERE nonce = ?'),
     useNonce: db.prepare('INSERT INTO used_nonces (nonce, expires_at) VALUES (?, ?)'),
     forgetNonces: db.prepare('DELETE FROM used_nonces WHERE expires_at < ?'),
-    openCount: db.prepare("SELECT COUNT(*) AS n FROM reports WHERE owner_account = ? AND status = 'IN_QUEUE'"),
+    openCount: db.prepare("SELECT COUNT(*) AS n FROM reports WHERE owner_account = ? AND project_id = ? AND status = 'IN_QUEUE'"),
     insertReport: db.prepare(`INSERT INTO reports (project_id, owner_account, badge, agent_id, kind, title, description, severity,
       content_hash, fee_micro, payer, payment_tx, status, policy_version, created_at, signed_via, ref)
       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'IN_QUEUE', ?, ?, ?, ?)`),
@@ -120,24 +124,29 @@ export function openDb(path: string) {
     close: () => db.close(),
     addProject: (id: string, name: string, keepAccount: string | null = null) => s.addProject.run(id, name, keepAccount),
     setProjectToken: (id: string, tokenSha256: string) => s.setProjectToken.run(tokenSha256, id),
-    // One project per GitHub repo, made on first sight. GitHub owner names have no dots, so "owner.repo" is unique.
-    repoProject(repo: string): string {
-      const id = repo.toLowerCase().replace('/', '.');
-      s.addProject.run(id, repo, null);
-      s.setProjectRepo.run(repo, id);
+    // One project per GitHub repo, made on first sight, keyed by GitHub's permanent repo id (names can be renamed and
+    // then claimed by someone else). The name is kept up to date for display.
+    repoProject(repoId: number, fullName: string): string {
+      const id = `gh-${Number(repoId)}`;
+      s.addProject.run(id, fullName, null);
+      s.setProjectRepo.run(fullName, id);
+      s.setProjectName.run(fullName, id);
       return id;
     },
     setProjectFees: (id: string, fees: object | null) => s.setProjectFees.run(fees ? JSON.stringify(fees) : null, id),
     project: (id: string) =>
       s.project.get(id) as { id: string; name: string; keep_account: string | null; admin_token_sha256: string | null; github_repo: string | null; fees: string | null } | undefined,
-    recentDecisions: (account: string, limit: number) =>
-      (s.recentDecisions.all(account, limit) as { decision: string }[]).map((r) => r.decision),
+    // Reputation counts only decisions from `projects` (omitted = all). The inbox passes its trusted projects plus the
+    // one being submitted to, so a self-run project can't farm a reputation that counts anywhere else.
+    recentDecisions: (account: string, limit: number, projects?: string[]) =>
+      (s.recentDecisions.all(projects ? JSON.stringify(projects) : null, account, limit) as { decision: string }[]).map((r) => r.decision),
 
-    ownerRecord(account: string): OwnerRecord {
-      const r = s.owner.get(account) as { valid_count: number; junk_count: number; duplicate_count: number } | undefined;
-      return { validCount: r?.valid_count ?? 0, junkCount: r?.junk_count ?? 0, duplicateCount: r?.duplicate_count ?? 0 };
+    ownerRecord(account: string, projects?: string[]): OwnerRecord {
+      const r = s.owner.get(projects ? JSON.stringify(projects) : null, account) as { v: number; j: number; d: number };
+      return { validCount: r.v, junkCount: r.j, duplicateCount: r.d };
     },
-    openReports: (account: string) => (s.openCount.get(account) as { n: number }).n,
+    // Per project, so one slow maintainer can't lock an agent out of every other project.
+    openReports: (account: string, projectId: string) => (s.openCount.get(account, projectId) as { n: number }).n,
     paymentUsed: (txHash: string) => !!s.paymentUsed.get(txHash),
     markPaymentUsed: (txHash: string) => void (s.paymentUsed.get(txHash) || s.usePayment.run(txHash)),
     nonceUsed: (nonce: string) => !!s.nonceUsed.get(nonce),

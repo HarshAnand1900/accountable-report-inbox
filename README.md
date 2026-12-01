@@ -172,6 +172,11 @@ is labelled `verified-agent`, and the maintainer's decision is posted back with 
   them without the owner's identity proofs. That's why reputation uses tiers, and why a fresh account starts at the
   most expensive one.
 - **Testnet identities are not real** (test identity providers issue them without real checks).
-- **Testnet gas is high:** about 10 CCD per decision (a transfer plus RegisterData).
+- **Testnet gas is high:** about 10 CCD per decision (a transfer plus RegisterData), paid by the inbox for every project.
+  Any repo can install the App, so a busy or abusive project costs the operator gas. Production: projects fund their own
+  gas, or the sponsor covers it.
+- **Reputation trusts the operator's list of projects.** Decisions count everywhere only from trusted projects
+  (`TRUSTED_PROJECTS`); anyone else's count only inside their own project, so self-dealing can't farm a good name.
+  Production: maintainers prove a verified identity too, and projects vouch for each other.
 - **The CIS-8 agent key proves who submits, not who pays.** The fee still comes from the owner's Concordium
   account. Proven agents pay 0, so they need only their agent key.

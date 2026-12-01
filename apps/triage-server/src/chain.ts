@@ -24,7 +24,8 @@ export interface PreparedTx {
 }
 
 export interface Chain {
-  findPayment(txHash: string, want: { payTo: string; amount: string }, waitMs?: number): Promise<string | null>;
+  // A finalized CCD transfer to want.payTo of at least want.amount (microCCD): its sender and the amount, else null.
+  findPayment(txHash: string, want: { payTo: string; amount: string }, waitMs?: number): Promise<{ payer: string; microCcd: number } | null>;
   verifySignature(account: string, message: string, signature: unknown): Promise<boolean>;
   prepareTransfer(to: string, microCcd: number, memo: string): Promise<PreparedTx>;
   prepareAnchor(data: Uint8Array): Promise<PreparedTx>;
@@ -68,8 +69,9 @@ export function concordiumChain(opts: { host: string; port: number; sender?: str
         const status = await client.getBlockItemStatus(hash).catch(() => undefined);
         if (status?.status === 'finalized') {
           const summary: any = status.outcome?.summary;
-          const ok = String(summary?.transfer?.to) === want.payTo && String(summary?.transfer?.amount?.microCcdAmount) === want.amount;
-          return ok ? String(summary?.sender) : null;
+          const paid = BigInt(summary?.transfer?.amount?.microCcdAmount ?? 0);
+          const ok = String(summary?.transfer?.to) === want.payTo && paid >= BigInt(want.amount);
+          return ok ? { payer: String(summary?.sender), microCcd: Number(paid) } : null;
         }
         if (Date.now() >= deadline) return null;
         await new Promise((r) => setTimeout(r, 3000));

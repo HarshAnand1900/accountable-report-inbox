@@ -92,10 +92,19 @@ Set `PUBLIC_URL=https://<host>` in `.env`. The dashboard is then at `https://<ho
    maintainer and the App is installed (sessions last 8 hours; HttpOnly, SameSite=Strict cookie). Tokens still work
    for scripts, and "Run auto-refund" stays operator-token only.
 
-**How projects work:** each repo the App is installed on becomes a project with id `owner.repo` in lowercase (e.g.
-`harshanand1900.demo-lib`), created the moment the App is installed. Its agents submit to
-`https://<host>/projects/<owner.repo>/reports`. The dashboard shows that address and a ready line for the repo's
+**How projects work:** each repo the App is installed on becomes a project with id `gh-<GitHub repo id>` (e.g.
+`gh-912345678`), created the moment the App is installed. It's keyed by GitHub's permanent repo id, so a rename keeps
+the project, and someone who later takes an old name can't see its reports. Agents submit to
+`https://<host>/projects/gh-<id>/reports`. The dashboard shows that address and a ready line for the repo's
 `SECURITY.md`. The `.env` project (`PROJECT_ID`, default `demo`) still exists for token-only use.
+
+**Whose decisions count toward reputation:** only **trusted projects**: the `.env` project plus any listed in
+`TRUSTED_PROJECTS=gh-1,gh-2`. A new project's decisions count only inside that project, so nobody can farm a good
+name by installing the App on their own repo and marking their own agent valid. Add a project to `TRUSTED_PROJECTS`
+once you know its maintainers. The public record (`/owners/<account>/record`) marks each decision with `counts`.
+
+**Abuse limits:** `SUBMITS_PER_MINUTE` (default 30) per client address on the submit routes. A New agent may have one
+open report **per project**.
 
 **A maintainer trying it** (send them `https://<host>/`):
 1. Log in with GitHub. No repos yet → the dashboard shows **Install the GitHub App**.
@@ -113,7 +122,7 @@ Set `PUBLIC_URL=https://<host>` in `.env`. The dashboard is then at `https://<ho
 2. The bot comments with instructions within seconds. If not: GitHub App → Advanced → Recent Deliveries shows the
    response, and `journalctl -u report-inbox` shows server errors.
 3. Put the PR URL in `apps/reporter-agent/reports/pr.json` (`ref`) and submit from your laptop against the VPS:
-   `TRIAGE_URL=https://<host> PROJECT_ID=harshanand1900.demo-lib node --env-file=.env apps/reporter-agent/src/report.ts apps/reporter-agent/reports/pr.json`
+   `TRIAGE_URL=https://<host> PROJECT_ID=gh-<id from the dashboard> node --env-file=.env apps/reporter-agent/src/report.ts apps/reporter-agent/reports/pr.json`
    (`PROJECT_ID` must be the repo's project, or the bot won't touch the PR.)
 4. The PR gets the `verified-agent` label and a comment with the fee link. Decide in the dashboard; the PR gets
    `report-valid` (or junk) and a comment with the refund and anchor links.

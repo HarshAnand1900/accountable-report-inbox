@@ -8,7 +8,7 @@ import { after, beforeEach, test } from 'node:test';
 import express from 'express';
 import type { InboxEvent } from '../src/app.ts';
 import type { ReportRow } from '../src/db.ts';
-import { githubAdapter } from '../src/github.ts';
+import { githubAdapter, type Repo } from '../src/github.ts';
 
 const REPO = 'maria/demo-lib';
 const BADGE = 'JyP9USAeM9wq5pCT1iDJi';
@@ -36,9 +36,9 @@ const fake = createServer((req, res) => {
     if (req.url!.startsWith('/user/installations/')) {
       const maria = auth === 'user-maria';
       return json(200, { repositories: req.url!.startsWith('/user/installations/42/') ? [
-        { full_name: REPO, permissions: maria ? { admin: true } : { push: true } },
-        { full_name: 'acme/big', permissions: { push: true } },
-      ] : [{ full_name: 'maria/tools', permissions: { maintain: true } }] });
+        { id: 101, full_name: REPO, permissions: maria ? { admin: true } : { push: true } },
+        { id: 300, full_name: 'acme/big', permissions: { push: true } },
+      ] : [{ id: 102, full_name: 'maria/tools', permissions: { maintain: true } }] });
     }
     if (req.url!.startsWith('/repos/') && req.url!.endsWith('/installation') || req.url!.startsWith('/app')) {
       const [h, p, s] = auth.split('.');
@@ -48,7 +48,7 @@ const fake = createServer((req, res) => {
       return req.url!.startsWith('/app/') ? json(201, { token: 'inst-token', expires_at: new Date(Date.now() + 3600_000).toISOString() }) : json(200, { id: 42 });
     }
     if (auth !== 'inst-token') return json(401, { message: 'bad token' });
-    if (req.url === `/repos/${REPO}/pulls/7`) return json(200, { number: 7, body: prBody });
+    if (req.url === `/repos/${REPO}/pulls/7`) return json(200, { number: 7, body: prBody, base: { repo: { id: 101, full_name: REPO } } });
     json(201, {});
   });
 }).listen(0);
@@ -58,8 +58,8 @@ after(() => servers.forEach((s) => s.close()));
 
 const fakeUrl = `http://127.0.0.1:${(fake.address() as AddressInfo).port}`;
 const created = new Set<string>(); // projects the adapter asked the inbox to create
-const projectFor = (repo: string) => { const id = repo.toLowerCase().replace('/', '.'); created.add(id); return id; };
-const PROJECT = 'maria.demo-lib';
+const projectFor = (repo: Repo) => { const id = `gh-${repo.id}`; created.add(id); return id; };
+const PROJECT = 'gh-101';
 // No allowlist: every repo the App is installed on is served (one server, many projects).
 const config = { appId: '123', privateKey: pem, webhookSecret: 'shh', inboxUrl: 'https://inbox.example', projectFor, api: fakeUrl, web: fakeUrl };
 const gh = githubAdapter({ ...config, clientId: 'cid', clientSecret: 'csecret' });
@@ -76,8 +76,8 @@ async function deliver(event: string, payload: unknown, secret = 'shh') {
   const res = await fetch(hookUrl, { method: 'POST', headers: { 'Content-Type': 'application/json', 'X-GitHub-Event': event, 'X-Hub-Signature-256': sig }, body });
   return { status: res.status, body: await res.json() };
 }
-const prOpened = (association: string, repo = REPO) => ({
-  action: 'opened', repository: { full_name: repo },
+const prOpened = (association: string, repo = REPO, action = 'opened') => ({
+  action, repository: { id: 101, full_name: repo },
   pull_request: { number: 7, html_url: `https://github.com/${repo}/pull/7`, author_association: association },
 });
 const report = (over: Partial<ReportRow> = {}) => ({
@@ -99,28 +99,40 @@ test('an outsider opening a PR gets instructions (authenticated as the App insta
   const [c] = posts();
   assert.equal(c.path, `/repos/${REPO}/issues/7/comments`);
   assert.match(c.body.body, /Accountable Report Inbox/);
-  assert.match(c.body.body, /https:\/\/inbox\.example\/projects\/maria\.demo-lib\/reports/);
+  assert.match(c.body.body, /https:\/\/inbox\.example\/projects\/gh-101\/reports/);
   assert.equal(c.auth, 'inst-token');
 });
 
-test('members and bad signatures are ignored', async () => {
+test('members, reopened PRs and bad signatures are ignored', async () => {
   await deliver('pull_request', prOpened('MEMBER'));
+  await deliver('pull_request', prOpened('NONE', REPO, 'reopened'));
   assert.equal(posts().length, 0);
   assert.equal((await deliver('pull_request', prOpened('NONE'), 'wrong-secret')).status, 401);
   assert.equal(posts().length, 0);
 });
 
 test('installing the App on repos creates their projects right away', async () => {
-  const r = await deliver('installation', { action: 'created', repositories: [{ full_name: REPO }, { full_name: 'Maria/Tools' }] });
-  assert.deepEqual(r.body.projects, ['maria.demo-lib', 'maria.tools']);
-  const added = await deliver('installation_repositories', { action: 'added', repositories_added: [{ full_name: 'maria/third' }] });
-  assert.deepEqual(added.body.projects, ['maria.third']);
-  assert.deepEqual([...created], ['maria.demo-lib', 'maria.tools', 'maria.third']);
+  const r = await deliver('installation', { action: 'created', repositories: [{ id: 101, full_name: REPO }, { id: 102, full_name: 'Maria/Tools' }] });
+  assert.deepEqual(r.body.projects, ['gh-101', 'gh-102']);
+  const added = await deliver('installation_repositories', { action: 'added', repositories_added: [{ id: 103, full_name: 'maria/third' }] });
+  assert.deepEqual(added.body.projects, ['gh-103']);
+  assert.deepEqual([...created], ['gh-101', 'gh-102', 'gh-103']);
+});
+
+test('new commits after the agent vouched remove the verified-agent label', async () => {
+  const pushed = (labels: string[]) => ({ action: 'synchronize', repository: { id: 101, full_name: REPO },
+    pull_request: { number: 7, html_url: `https://github.com/${REPO}/pull/7`, labels: labels.map((name) => ({ name })) } });
+  await deliver('pull_request', pushed(['bug']));
+  assert.equal(calls.length, 0, 'nothing to do without the label');
+  const r = await deliver('pull_request', pushed(['verified-agent']));
+  assert.equal(r.body.handled, 'removed verified-agent after new commits');
+  assert.ok(calls.some((c) => c.method === 'DELETE' && c.path === `/repos/${REPO}/issues/7/labels/verified-agent`));
+  assert.match(posts().at(-1)!.body.body, /must vouch for the new code/);
 });
 
 test('an allowlist (GITHUB_REPOS) limits which repos are served', async () => {
   const only = githubAdapter({ ...config, repos: [REPO] });
-  await only.onEvent(event('accepted', report({ ref: 'https://github.com/maria/tools/pull/7', project_id: 'maria.tools' })));
+  await only.onEvent(event('accepted', report({ ref: 'https://github.com/maria/tools/pull/7', project_id: 'gh-102' })));
   assert.equal(calls.length, 0);
 });
 
@@ -145,7 +157,7 @@ test('security reports, other repos and other projects never touch GitHub', asyn
   await gh.onEvent(event('accepted', report({ ref: 'https://github.com/someone/else/pull/7' })));
   await gh.onEvent(event('accepted', report({ project_id: 'other' })));
   await gh.onEvent(event('accepted', report({ ref: null })));
-  assert.equal(calls.length, 0);
+  assert.equal(calls.filter((c) => c.path.includes('/issues/')).length, 0, 'no comment or label anywhere');
 });
 
 test('decision: label report-<decision> and comment the verdict with refund and anchor links', async () => {
@@ -180,10 +192,10 @@ test('a maintainer logs in with GitHub and gets every project they admin or main
   assert.match(session!, /HttpOnly; SameSite=Strict/);
   assert.deepEqual(await (await me(cookie)).json(), {
     login: 'maria',
-    projects: [{ id: 'maria.demo-lib', repo: REPO }, { id: 'maria.tools', repo: 'maria/tools' }], // not acme/big: push only
+    projects: [{ id: 'gh-101', repo: REPO }, { id: 'gh-102', repo: 'maria/tools' }], // not acme/big: push only
     installUrl: `${fakeUrl}/apps/report-inbox/installations/new`,
   });
-  assert.deepEqual(gh.sessionProjects(reqWith(cookie)), ['maria.demo-lib', 'maria.tools']);
+  assert.deepEqual(gh.sessionProjects(reqWith(cookie)), ['gh-101', 'gh-102']);
 
   await fetch(`${site}/auth/logout`, { redirect: 'manual', headers: { Cookie: cookie } });
   assert.equal((await me(cookie)).status, 401);

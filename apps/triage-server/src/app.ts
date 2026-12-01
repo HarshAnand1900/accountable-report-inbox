@@ -29,6 +29,10 @@ export interface Deps {
     explorer: string;       // e.g. https://ccdexplorer.io/testnet
     payoutWaitMs?: number;
     trustedAnchorers?: string[]; // triage accounts whose anchors count; default: our own (payTo)
+    // Projects whose decisions count toward reputation everywhere. Any other project's decisions count only inside
+    // that project, so nobody can farm a reputation by marking their own agent valid in their own repo. Default: none.
+    trustedProjects?: string[];
+    submitsPerMinute?: number; // per IP, on the submit routes; default: no limit
   };
   now?: () => number;
   // Adapters (e.g. GitHub) hear about accepted reports and finished decisions. Errors there never affect the inbox.
@@ -51,12 +55,41 @@ export function createApp(deps: Deps) {
   const policy = effectivePolicy();
   const trustedAnchorers = config.trustedAnchorers ?? [config.payTo];
   const app = express();
+  app.set('trust proxy', 'loopback'); // behind Caddy or a tunnel on this machine, req.ip is the real client address
   deps.mountRaw?.(app);
   app.use(express.json({ limit: '64kb' }));
 
   const fail = (res: Response, status: number, error: string, extra: object = {}) => res.status(status).json({ error, ...extra });
   const stop = (res: Response, status: number, error: string, extra: object = {}): null => (fail(res, status, error, extra), null);
   const txLink = (hash: string | null) => (hash ? `${config.explorer}/transaction/${hash}` : null);
+
+  // Each submission costs a chain lookup and a registry call before any fee, so a flood could get our IP rate-limited
+  // by the registry, and then every honest agent gets 503. Cap requests per IP.
+  // shortcut: in memory, one process; use a shared store if the inbox ever runs on several servers.
+  const hits = new Map<string, { n: number; since: number }>();
+  function tooMany(req: Request): boolean {
+    if (!config.submitsPerMinute) return false;
+    const t = now();
+    if (hits.size > 10_000) hits.clear(); // bound memory under a spray of addresses
+    const h = hits.get(req.ip ?? '');
+    if (!h || t - h.since >= 60_000) {
+      hits.set(req.ip ?? '', { n: 1, since: t });
+      return false;
+    }
+    return ++h.n > config.submitsPerMinute;
+  }
+
+  // One payout run per report at a time: two overlapping runs (double-click, retry, the hourly job) could both send a
+  // refund before either saved its transaction hash.
+  const finishing = new Map<number, Promise<ReportRow>>();
+  function finish(id: number): Promise<ReportRow> {
+    let run = finishing.get(id);
+    if (!run) {
+      run = finishReport(db, chain, id, config.payoutWaitMs, now).finally(() => finishing.delete(id));
+      finishing.set(id, run);
+    }
+    return run;
+  }
 
   // A project with its own maintainer token accepts only that token (one project's maintainer can't decide another's
   // reports). Without one, and for server-wide routes, the operator token from config is used.
@@ -80,10 +113,14 @@ export function createApp(deps: Deps) {
   }
   const feesOf = (p: typeof policy): FeeSettings => ({ New: p.tiers.New.feeCcd, Trusted: p.tiers.Trusted.feeCcd, Proven: p.tiers.Proven.feeCcd });
 
+  const trusted = config.trustedProjects ?? [];
+  // Decisions that count for this project: the trusted projects' plus its own.
+  const counted = (projectId?: string) => (projectId && !trusted.includes(projectId) ? [...trusted, projectId] : trusted);
+
   function feeFor(account: string, projectId?: string) {
     const p = policyFor(projectId);
-    const record = db.ownerRecord(account); // the server's own records, never the request's claims
-    const tier = tierFor(record, p, db.recentDecisions(account, p.recentWindow));
+    const record = db.ownerRecord(account, counted(projectId)); // the server's own records, never the request's claims
+    const tier = tierFor(record, p, db.recentDecisions(account, p.recentWindow, counted(projectId)));
     return { record, tier, fee: tier === 'Blocked' ? null : p.tiers[tier].feeCcd, maxOpen: tier === 'Blocked' ? 0 : p.tiers[tier].maxOpenReports };
   }
 
@@ -102,6 +139,7 @@ export function createApp(deps: Deps) {
   // Every check that happens before any money moves. Cheapest checks first; each failure stops here.
   type Admitted = { sub: Submission; agentId: number; fee: number; tier: Tier; signedVia: 'account' | 'cis8-agent-key' };
   async function admit(req: Request, res: Response): Promise<Admitted | null> {
+    if (tooMany(req)) return stop(res, 429, 'Too many requests from this address; wait a minute');
     const project = db.project(String(req.params.id));
     if (!project) return stop(res, 404, 'Unknown project');
 
@@ -151,19 +189,19 @@ export function createApp(deps: Deps) {
 
     const { tier, fee, maxOpen } = feeFor(sub.ownerAccount, sub.projectId);
     if (fee === null) return stop(res, 403, 'This owner is blocked');
-    if (db.openReports(sub.ownerAccount) >= maxOpen)
+    if (db.openReports(sub.ownerAccount, sub.projectId) >= maxOpen)
       return stop(res, 429, `Too many open reports for tier ${tier} (max ${maxOpen}); wait for a decision`);
 
     return { sub, agentId: badge.agentId, fee, tier, signedVia: agentHeader ? 'cis8-agent-key' : 'account' };
   }
 
-  function accept(a: Admitted, payment: { payer: string | null; tx: string | null }): ReportRow {
+  function accept(a: Admitted, payment: { payer: string | null; tx: string | null }, paidMicro = Math.round(a.fee * 1_000_000)): ReportRow {
     const r = a.sub.report;
     const id = db.acceptReport(
       {
         project_id: a.sub.projectId, owner_account: a.sub.ownerAccount, badge: a.sub.badge, agent_id: a.agentId,
         kind: r.kind, title: r.title, description: r.description, severity: r.severity ?? null, content_hash: reportHash(r),
-        fee_micro: Math.round(a.fee * 1_000_000), payer: payment.payer, payment_tx: payment.tx, policy_version: policy.version, created_at: now(),
+        fee_micro: paidMicro, payer: payment.payer, payment_tx: payment.tx, policy_version: policy.version, created_at: now(),
         signed_via: a.signedVia,
         ref: r.ref ?? null,
       },
@@ -225,9 +263,9 @@ export function createApp(deps: Deps) {
 
     // Known facilitator bug (x402-foundation/x402#4492): settle can report failure after the transfer was sent.
     if (String(settlement?.errorReason).startsWith('finalization_failed') && settlement?.transaction) {
-      const payer = await chain.findPayment(settlement.transaction, requirements);
-      if (payer === a.sub.ownerAccount && !db.paymentUsed(settlement.transaction))
-        return void accepted(res, accept(a, { payer, tx: settlement.transaction }), 'x402 (confirmed on-chain)');
+      const paid = await chain.findPayment(settlement.transaction, requirements);
+      if (paid?.payer === a.sub.ownerAccount && !db.paymentUsed(settlement.transaction))
+        return void accepted(res, accept(a, { payer: paid.payer, tx: settlement.transaction }, paid.microCcd), 'x402 (confirmed on-chain)');
     }
     fail(res, 402, 'Payment could not be settled', { reason: settlement?.errorReason ?? null, transaction: settlement?.transaction ?? null });
   });
@@ -239,10 +277,12 @@ export function createApp(deps: Deps) {
     const a = await admit(req, res);
     if (!a) return;
     if (db.paymentUsed(transaction)) return void fail(res, 409, 'This payment was already used for a report');
-    const payer = await chain.findPayment(transaction, requirementsFor(a.fee));
-    if (!payer) return void fail(res, 402, 'No finalized payment matching this report was found on-chain');
-    if (payer !== a.sub.ownerAccount) return void fail(res, 403, 'The payment was sent by a different account than ownerAccount');
-    accepted(res, accept(a, { payer, tx: transaction }), 'confirmed on-chain');
+    // At least the current fee: a payment made before the maintainer lowered the fee still counts, and its full
+    // amount is what gets refunded.
+    const paid = await chain.findPayment(transaction, requirementsFor(a.fee));
+    if (!paid) return void fail(res, 402, `No finalized payment of at least ${a.fee} CCD to the inbox was found on-chain`);
+    if (paid.payer !== a.sub.ownerAccount) return void fail(res, 403, 'The payment was sent by a different account than ownerAccount');
+    accepted(res, accept(a, { payer: paid.payer, tx: transaction }, paid.microCcd), 'confirmed on-chain');
   });
 
   // Maintainer queue: open reports first, sorted by the owner's tier (proven owners on top), then oldest first.
@@ -273,7 +313,7 @@ export function createApp(deps: Deps) {
       return void fail(res, 409, `Report already decided as ${r.decision}`);
     }
     try {
-      const done = await finishReport(db, chain, r.id, config.payoutWaitMs, now);
+      const done = await finish(r.id);
       if (r.status !== 'ANCHORED' && done.status === 'ANCHORED') emit('decided', done);
       res.json({ report: done, links: { payout: txLink(done.payout_tx), anchor: txLink(done.anchor_tx) }, complete: done.status === 'ANCHORED' });
     } catch (e) {
@@ -288,7 +328,7 @@ export function createApp(deps: Deps) {
       const r = db.report(id)!;
       db.decide(id, "expired", r.payer, r.owner_account, now());
     }
-    for (const id of db.unfinishedReportIds()) await finishReport(db, chain, id, config.payoutWaitMs, now).catch(() => {});
+    for (const id of db.unfinishedReportIds()) await finish(id).catch(() => {});
     return ids;
   }
   app.post('/admin/expire', async (req, res) => {
@@ -300,24 +340,36 @@ export function createApp(deps: Deps) {
   // Report content is never shown here (security reports are private).
   // With ?verify=1, each decision is checked against its on-chain anchor (sender must be a trusted triage account,
   // bytes must match), and `onChain` counts only the decisions the chain confirms: the record without trusting our DB.
+  // A finalized anchor never changes, so its check result is kept (this route is public; don't redo chain calls).
+  const anchorChecks = new Map<string, Awaited<ReturnType<typeof verifyAnchor>>>();
+  async function checkAnchor(r: ReportRow) {
+    const key = `${r.id}:${r.anchor_tx}`;
+    const hit = anchorChecks.get(key);
+    if (hit) return hit;
+    const v = await verifyAnchor(chain, r, trustedAnchorers);
+    if (v.verified === true) anchorChecks.set(key, v); // a failure may only mean "not finalized yet": check again
+    return v;
+  }
+
   app.get('/owners/:account/record', async (req, res) => {
     const account = String(req.params.account);
-    const { record, tier, fee } = feeFor(account);
+    const { record, tier, fee } = feeFor(account); // counts and tier: trusted projects only
     const rows = db.ownerReports(account);
     const decisions: Record<string, unknown>[] = rows.map((r) => ({
-      reportId: r.id, project: r.project_id, agentId: r.agent_id, kind: r.kind, status: r.status, decision: r.decision,
-      contentHash: r.content_hash, anchor: txLink(r.anchor_tx), payout: txLink(r.payout_tx),
+      reportId: r.id, project: r.project_id, counts: trusted.includes(r.project_id), agentId: r.agent_id, kind: r.kind,
+      status: r.status, decision: r.decision, contentHash: r.content_hash, anchor: txLink(r.anchor_tx), payout: txLink(r.payout_tx),
     }));
-    if (req.query.verify !== '1') return void res.json({ ownerAccount: account, ...record, tier, nextFeeCcd: fee, decisions });
+    if (req.query.verify !== '1') return void res.json({ ownerAccount: account, ...record, tier, nextFeeCcd: fee, trustedProjects: trusted, decisions });
 
     const onChain = { valid: 0, junk: 0, duplicate: 0, expired: 0, unverified: 0 };
     for (const [i, r] of rows.entries()) {
-      const { verified, issue } = await verifyAnchor(chain, r, trustedAnchorers);
+      const { verified, issue } = await checkAnchor(r);
       Object.assign(decisions[i], { verified, verifyIssue: issue });
+      if (!trusted.includes(r.project_id)) continue;
       if (verified) onChain[r.decision as keyof typeof onChain]++;
       else if (verified === false) onChain.unverified++;
     }
-    res.json({ ownerAccount: account, ...record, tier, nextFeeCcd: fee, trustedAnchorers, onChain, decisions });
+    res.json({ ownerAccount: account, ...record, tier, nextFeeCcd: fee, trustedProjects: trusted, trustedAnchorers, onChain, decisions });
   });
 
   // Public stats for a project, so a maintainer's junk rate is visible too.

@@ -136,6 +136,9 @@ holds an HttpOnly session cookie, and maintainer routes work with no `Authorizat
 with the App installed; empty → show "Install the GitHub App"), `401` when login is available but not done, `404` when
 it's off. `/auth/logout` ends the session; `/auth/github` again refreshes the project list.
 
+Record counts and tier come only from **trusted projects** (`trustedProjects` in the response); each decision has
+`counts: true | false`. Show uncounted ones greyed out ("decided in a project that isn't trusted yet").
+
 ### `GET /owners/:account/record?verify=1` (public, slower: one chain lookup per decision)
 Same as above, plus `trustedAnchorers: [accounts]`, `onChain: { valid, junk, duplicate, expired, unverified }` (counted
 only from anchors the chain confirms) and, per decision, `verified: true | false | null` (null = not anchored yet) and

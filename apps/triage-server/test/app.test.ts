@@ -19,15 +19,17 @@ const TOKEN = 'maintainer-token';
 // ---- fakes -------------------------------------------------------------------------------------------------
 const badges: Record<string, BadgeVerdict | null> = {};
 let verifyReply: any, settleReply: any, onChainPayer: string | null;
+let onChainMicro: number | null = null; // amount the fake on-chain payment carries (null = exactly the asked fee)
 let sent: { kind: 'transfer' | 'anchor'; hash: string; to?: string; micro?: number; memo?: string; data?: string }[] = [];
 let failNextSubmit = false;
 let clock = Date.now();
 const keyOwners: Record<string, { owner: string; agentId: number | null }> = {}; // fake CIS-8 registry: key -> owner + agent
 let keyRegistryDown = false;
 let txCounter = 0;
+let lastDeps: Parameters<typeof createApp>[0];
 
 const fakeChain: Chain = {
-  findPayment: async () => onChainPayer,
+  findPayment: async (_h, want) => (onChainPayer ? { payer: onChainPayer, microCcd: onChainMicro ?? Number(want.amount) } : null),
   // A "signature" here is { by, msg }: valid when it names the account and the exact message.
   verifySignature: async (account, message, sig: any) => sig?.by === account && sig?.msg === message,
   prepareTransfer: async (to, micro, memo) => {
@@ -64,10 +66,11 @@ beforeEach(async () => {
   verifyReply = { isValid: true, payer: DEV };
   settleReply = { success: true, payer: DEV, transaction: 'a'.repeat(64) };
   onChainPayer = DEV;
+  onChainMicro = null;
   sent = [];
   failNextSubmit = false;
   clock = Date.now();
-  const made = createApp({
+  const made = createApp(lastDeps = {
     db,
     chain: fakeChain,
     checkBadge: async (b) => (b in badges ? badges[b] : { valid: false, ownerAccount: null, agentId: null, issues: ['not found'], via: 'rest' }),
@@ -76,7 +79,7 @@ beforeEach(async () => {
       return keyOwners[publicKeyHex] ?? null;
     },
     facilitator: { verify: async () => verifyReply, settle: async () => settleReply },
-    config: { payTo: PAY_TO, network: 'ccd:test', feePayer: 'sponsor', adminToken: TOKEN, keepAccount: KEEP, explorer: 'https://x', payoutWaitMs: 0 },
+    config: { payTo: PAY_TO, network: 'ccd:test', feePayer: 'sponsor', adminToken: TOKEN, keepAccount: KEEP, explorer: 'https://x', payoutWaitMs: 0, trustedProjects: ['demo'] },
     now: () => clock,
     onEvent: (e) => void events.push(`${e.type}:${e.report.id}:${e.report.status}`),
     sessionProjects: (req) => (req.header('Cookie') === 'session=demo-maintainer' ? ['demo'] : []),
@@ -444,13 +447,85 @@ test('a maintainer sets the project fees within the limits; the fund stays fixed
   assert.deepEqual((await (await put({ fees: null })).json()).fees, { New: 5, Trusted: 2, Proven: 0 }, 'reset to defaults');
 });
 
-test('each GitHub repo gets one project, made once and found again', async () => {
-  assert.equal(db.repoProject('Maria/Demo-Lib'), 'maria.demo-lib');
-  assert.equal(db.repoProject('Maria/Demo-Lib'), 'maria.demo-lib');
-  const p = db.project('maria.demo-lib')!;
-  assert.equal(p.name, 'Maria/Demo-Lib');
-  assert.equal(p.github_repo, 'Maria/Demo-Lib');
-  assert.equal((await fetch(`${base}/projects/maria.demo-lib/stats`)).status, 200);
+test('each GitHub repo gets one project keyed by its permanent id; a rename keeps the project', async () => {
+  assert.equal(db.repoProject(123, 'Maria/Demo-Lib'), 'gh-123');
+  assert.equal(db.repoProject(123, 'maria-renamed/demo-lib'), 'gh-123');
+  const p = db.project('gh-123')!;
+  assert.equal(p.github_repo, 'maria-renamed/demo-lib');
+  assert.equal(db.repoProject(999, 'Maria/Demo-Lib'), 'gh-999', 'someone who takes the old name gets a new, empty project');
+  assert.equal((await fetch(`${base}/projects/gh-123/stats`)).status, 200);
+});
+
+// ---- found by trying to break it ---------------------------------------------------------------------------
+test('double-click on valid (overlapping payout runs) sends one refund', async () => {
+  const id = await paidReport();
+  const orig = fakeChain.prepareTransfer;
+  fakeChain.prepareTransfer = async (...a) => { await new Promise((r) => setTimeout(r, 50)); return orig(...a); }; // a real node call takes time
+  try {
+    const [x, y] = await Promise.all([decide(id, 'valid'), decide(id, 'valid')]);
+    assert.equal(x.status, 200);
+    assert.equal(y.status, 200);
+  } finally {
+    fakeChain.prepareTransfer = orig;
+  }
+  assert.equal(sent.filter((s) => s.kind === 'transfer').length, 1);
+});
+
+test('the open-report limit is per project: one slow maintainer does not lock an agent out elsewhere', async () => {
+  db.addProject('b', 'B');
+  await paidReport();
+  assert.equal((await submit(submission())).status, 429, 'still limited in the same project');
+  assert.equal((await submit(submission({ projectId: 'b' }), { path: '/projects/b/reports' })).status, 402);
+});
+
+test("self-dealing: valid decisions in an untrusted project count only inside it", async () => {
+  db.addProject('farm', 'My own repo');
+  for (let i = 0; i < 10; i++) {
+    settleReply = { ...settleReply, transaction: String(i).padStart(64, 'f') };
+    const s = submission({ projectId: 'farm' });
+    const r = await submit(s, { pay: true, path: '/projects/farm/reports' });
+    assert.equal(r.status, 201, JSON.stringify(r.body));
+    assert.equal((await decide(r.body.reportId, 'valid')).status, 200);
+  }
+  assert.equal((await submit(submission({ projectId: 'farm' }), { path: '/projects/farm/reports' })).status, 201, 'Proven, free, inside the farm');
+  const elsewhere = await submit(submission());
+  assert.equal(elsewhere.status, 402, 'still New on a trusted project');
+  assert.equal(elsewhere.body.accepts[0].amount, '5000000');
+  const rec = await (await fetch(`${base}/owners/${DEV}/record`)).json();
+  assert.equal(rec.validCount, 0, 'the public record counts trusted projects only');
+  assert.equal(rec.decisions[0].counts, false);
+});
+
+test('a flood from one address gets 429 before any chain or registry call', async () => {
+  const limited = createApp({ ...lastDeps, config: { ...lastDeps.config, submitsPerMinute: 2 } }).app.listen(0);
+  servers.push(limited);
+  await new Promise((r) => limited.once('listening', r));
+  const url = `http://127.0.0.1:${(limited.address() as AddressInfo).port}/projects/demo/reports`;
+  let lookups = 0;
+  const orig = fakeChain.verifySignature;
+  fakeChain.verifySignature = async (...a) => (lookups++, orig(...a));
+  try {
+    const statuses = [];
+    for (let i = 0; i < 4; i++) {
+      const res = await fetch(url, { method: 'POST', headers: { 'Content-Type': 'application/json', 'X-Report-Signature': 'e30=' }, body: JSON.stringify(submission()) });
+      statuses.push(res.status);
+    }
+    assert.deepEqual(statuses, [401, 401, 429, 429]);
+    assert.equal(lookups, 2);
+  } finally {
+    fakeChain.verifySignature = orig;
+  }
+});
+
+test('confirm accepts a payment made before the maintainer lowered the fee, and refunds what was paid', async () => {
+  const put = await fetch(`${base}/projects/demo/settings`, { method: 'PUT', headers: admin, body: JSON.stringify({ fees: { New: 2, Trusted: 1, Proven: 0 } }) });
+  assert.equal(put.status, 200);
+  onChainMicro = 5_000_000; // paid at the old 5 CCD fee
+  const r = await submit(submission(), { path: '/projects/demo/reports/confirm', extra: { transaction: 'c'.repeat(64) } });
+  assert.equal(r.status, 201);
+  assert.equal(db.report(r.body.reportId)!.fee_micro, 5_000_000);
+  await decide(r.body.reportId, 'valid');
+  assert.equal(sent.find((s) => s.kind === 'transfer')!.micro, 5_000_000);
 });
 
 test('3 junk reports block the owner', async () => {

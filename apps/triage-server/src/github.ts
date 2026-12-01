@@ -1,5 +1,5 @@
 // GitHub App adapter: one inbox server for many projects. Each repo the App is installed on becomes a project
-// (id "owner.repo"), and its admins/maintainers manage it after "Log in with GitHub".
+// (id "gh-<repo id>"), and its admins/maintainers manage it after "Log in with GitHub".
 // It also brings pull requests from unknown authors into the inbox, and reports back on them:
 //   1. PR opened by an outsider (not owner/member/collaborator) → the bot comments how its agent can vouch for it.
 //   2. The agent submits a report (kind 'bug') with `ref` = the PR URL, and names its badge in the PR description.
@@ -17,7 +17,9 @@ export interface GithubConfig {
   webhookSecret: string;
   repos?: string[];        // optional allowlist of "owner/repo"; empty = every repo the App is installed on
   inboxUrl: string;        // public URL of this server, shown to agents
-  projectFor: (repo: string) => string; // the repo's project id (created on first use)
+  // The repo's project id, created on first use. Keyed by GitHub's permanent repo id, not its name: a renamed account's
+  // old name can be claimed by someone else, who must never inherit the old project's reports.
+  projectFor: (repo: Repo) => string;
   // "Log in with GitHub" for the maintainer dashboard (the App's client id/secret). Off unless both are set.
   clientId?: string;
   clientSecret?: string;
@@ -25,6 +27,7 @@ export interface GithubConfig {
   web?: string;            // default https://github.com (OAuth pages)
 }
 
+export type Repo = { id: number; full_name: string };
 const SESSION_MS = 8 * 60 * 60_000;
 const cookie = (req: express.Request, name: string) =>
   req.header('Cookie')?.split(';').map((c) => c.trim().split('=')).find(([k]) => k === name)?.[1] ?? null;
@@ -83,8 +86,9 @@ export function githubAdapter(cfg: GithubConfig) {
   // the badge.
   async function boundPr(r: InboxEvent['report']): Promise<{ repo: string; n: number } | null> {
     const m = r.kind === 'bug' ? PR_URL.exec(r.ref ?? '') : null;
-    if (!m || !served(m[1]) || r.project_id !== cfg.projectFor(m[1])) return null;
+    if (!m || !served(m[1])) return null;
     const pr = await call(`/repos/${m[1]}/pulls/${m[2]}`, { auth: await repoToken(m[1]) });
+    if (!pr.base?.repo || r.project_id !== cfg.projectFor(pr.base.repo)) return null; // the report is for another project
     return String(pr.body ?? '').includes(r.badge) ? { repo: m[1], n: Number(m[2]) } : null;
   }
 
@@ -120,13 +124,22 @@ export function githubAdapter(cfg: GithubConfig) {
         const added = event === 'installation' && payload.action === 'created' ? payload.repositories
           : event === 'installation_repositories' && payload.action === 'added' ? payload.repositories_added : null;
         if (added) {
-          const projects = (added as { full_name: string }[]).map((r) => r.full_name).filter(served).map(cfg.projectFor);
+          const projects = (added as Repo[]).filter((r) => served(r.full_name)).map((r) => cfg.projectFor(r));
           return void res.json({ handled: 'projects', projects });
         }
         const repo = payload.repository?.full_name;
-        if (event === 'pull_request' && ['opened', 'reopened'].includes(payload.action) && served(repo) && !INSIDERS.has(pr?.author_association)) {
-          await comment(repo, pr.number, instructions(pr.html_url, cfg.projectFor(repo)));
+        if (event !== 'pull_request' || !served(repo)) return void res.json({ handled: false });
+        // Only on "opened", so reopening a PR again and again can't make the bot spam the repo.
+        if (payload.action === 'opened' && !INSIDERS.has(pr?.author_association)) {
+          await comment(repo, pr.number, instructions(pr.html_url, cfg.projectFor(payload.repository)));
           return void res.json({ handled: 'asked outsider to verify' });
+        }
+        // New commits after an agent vouched: the vouch was for the old code, so the label goes until it vouches again.
+        if (payload.action === 'synchronize' && pr?.labels?.some((l: { name: string }) => l.name === 'verified-agent')) {
+          await call(`/repos/${repo}/issues/${pr.number}/labels/verified-agent`, { method: 'DELETE', auth: await repoToken(repo) });
+          await comment(repo, pr.number, '⚠️ New commits were pushed after an agent vouched for this PR, so the `verified-agent` ' +
+            `label was removed. The agent must vouch for the new code by submitting a new report with \`ref\` = ${pr.html_url}.`);
+          return void res.json({ handled: 'removed verified-agent after new commits' });
         }
         res.json({ handled: false });
       } catch (e) {
@@ -147,12 +160,12 @@ export function githubAdapter(cfg: GithubConfig) {
   const secure = base.startsWith('https:') ? '; Secure' : '';
 
   // shortcut: first 100 installations and 100 repos each; paginate if a user ever has more.
-  async function maintainedRepos(userToken: string): Promise<string[]> {
+  async function maintainedRepos(userToken: string): Promise<Repo[]> {
     const { installations } = await call('/user/installations?per_page=100', { auth: userToken });
-    const repos: string[] = [];
+    const repos: Repo[] = [];
     for (const inst of installations) {
       const { repositories } = await call(`/user/installations/${inst.id}/repositories?per_page=100`, { auth: userToken });
-      for (const r of repositories) if ((r.permissions?.admin || r.permissions?.maintain) && served(r.full_name)) repos.push(r.full_name);
+      for (const r of repositories) if ((r.permissions?.admin || r.permissions?.maintain) && served(r.full_name)) repos.push(r);
     }
     return repos;
   }
@@ -190,7 +203,7 @@ export function githubAdapter(cfg: GithubConfig) {
         if (!t.access_token) return void res.status(401).send('GitHub refused the login. Try again.');
         const { login } = await call('/user', { auth: t.access_token });
         // The user token is used only here and never stored. No repos yet → the dashboard shows how to install the App.
-        const projects = (await maintainedRepos(t.access_token)).map((repo) => ({ id: cfg.projectFor(repo), repo }));
+        const projects = (await maintainedRepos(t.access_token)).map((r) => ({ id: cfg.projectFor(r), repo: r.full_name }));
         const sid = randomBytes(32).toString('hex');
         sessions.set(hash(sid), { login, until: Date.now() + SESSION_MS, projects });
         // SameSite=Strict: other sites can't make the browser send decisions with this cookie (CSRF).
