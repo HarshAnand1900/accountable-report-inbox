@@ -117,6 +117,7 @@ function row(r) {
   owner.append(el('div', r.owner_account.slice(0, 10) + '…', 'mono'));
   const rec = r.ownerRecord;
   owner.append(el('span', `${r.ownerTier} · ${rec.validCount} valid · ${rec.junkCount} junk`, 'chip'));
+  if (r.ownerIdentity?.verified) owner.append(document.createTextNode(' '), Object.assign(el('span', 'ID ✓', 'chip'), { title: `Concordium ID proof: ${r.ownerIdentity.proves}` }));
   owner.append(el('div', 'agent #' + r.agent_id, 'mono'));
   tr.append(owner);
 

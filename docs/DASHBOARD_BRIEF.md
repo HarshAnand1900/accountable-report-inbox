@@ -143,3 +143,9 @@ Record counts and tier come only from **trusted projects** (`trustedProjects` in
 Same as above, plus `trustedAnchorers: [accounts]`, `onChain: { valid, junk, duplicate, expired, unverified }` (counted
 only from anchors the chain confirms) and, per decision, `verified: true | false | null` (null = not anchored yet) and
 `verifyIssue` (why it failed). Show ✓ / ✗ next to each decision: this is "reputation rebuilt from the chain".
+
+### Owner ID proof (Concordium ID, zero-knowledge)
+Queue rows have `ownerIdentity: { verified, proves?, verifiedAt? }`; the owner record has the same as `identity`. Show a
+chip "ID ✓" (tooltip: `proves`). Owners prove it themselves at `/verify-owner` (Concordium Wallet extension):
+`POST /owners/:account/identity/challenge` → `{ challenge, statements }`, the wallet's
+`requestVerifiablePresentation(challenge, statements)`, then `POST /owners/:account/identity { challenge, presentation }`.

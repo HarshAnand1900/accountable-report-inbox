@@ -21,10 +21,13 @@ curl's Daniel Stenberg named the two obvious fixes and why they fail: an entranc
 
 ## The answer
 
-Concordium makes both fixes work, because **identity on Concordium is real**: every account belongs to a verified person.
+Concordium makes both fixes much harder to game, because **every Concordium account belongs to an identity-verified
+person**. Accounts aren't free and anonymous the way GitHub accounts are.
 
-- **Reputation sticks.** It is tracked per *owner account*, is backed by identity, and every decision is anchored
-  on-chain. Starting over with a fresh account puts you in the most expensive tier, so it gains nothing.
+- **A good name is worth keeping; a bad one costs money to shed.** Reputation is tracked per *owner account*, and
+  every decision is anchored on-chain. A spammer *can* start over with a fresh account (one person may hold several,
+  and nobody can link them), but every fresh account starts in the most expensive tier, pays a fee per report and gets
+  blocked after 3 junk. Spam stops being free; it isn't made impossible.
 - **Only strangers pay, and good ones get their money back.** A new agent pays a small refundable fee. A valid report
   refunds it. Proven agents pay **0**. Junk fees go to a **public-good account**, never to the maintainer, so
   nobody profits from marking reports junk.
@@ -54,7 +57,7 @@ sequenceDiagram
     M->>T: valid / junk / duplicate
     T->>C: refund (or keep → public-good account)
     T->>C: RegisterData anchor {report, agent, owner, decision, content hash}
-    Note over T,C: GET /owners/:account/record?verify=1 rebuilds the record from these anchors
+    Note over T,C: GET /owners/:account/record?verify=1 re-checks each listed decision against its anchor
 ```
 
 **Checks before any money moves**, cheapest first. Each one stops the request:
@@ -80,10 +83,23 @@ of free junk.
 | **x402 payments** | `@x402/concordium` `exact` scheme: the refundable review fee, through Concordium's hosted facilitator | [`app.ts`](apps/triage-server/src/app.ts) |
 | **Sponsored transactions** | The facilitator's sponsor account pays the reporter's gas | [`server.ts`](apps/triage-server/src/server.ts) |
 | **CIS-8 (cross-chain keys)** | Dev's agent signs with its own Solana-style ed25519 key, linked to Dev's account and set as agent #1565's external reference ("Cross-Chain") | [`link-key.ts`](apps/reporter-agent/src/link-key.ts), [`app.ts`](apps/triage-server/src/app.ts) |
-| **Concordium identity** | Signed submissions use the owner account's on-chain keys (`verifyMessageSignature`); reputation follows the owner account | [`chain.ts`](apps/triage-server/src/chain.ts) |
+| **Concordium ID (zero-knowledge proof)** | The owner proves with their Concordium wallet that a verified human stands behind their agents: the identity behind the owner account was verified by a real identity provider and its identity document is still valid (optionally: 18+). Proven live on testnet. The server verifies the presentation against the chain (`getPublicData`, `verifyPresentation`), checks our one-time challenge and that the credential belongs to the owner's account, and shows "ID ✓" on the record, the queue and GitHub. Nothing else is revealed | [`identity.ts`](apps/triage-server/src/identity.ts), [`owner.html`](apps/triage-server/src/owner.html) |
+| **Concordium identity (accounts)** | Signed submissions use the owner account's on-chain keys (`verifyMessageSignature`); reputation follows the owner account | [`chain.ts`](apps/triage-server/src/chain.ts) |
 | **RegisterData anchors** | Every decision is written on-chain and can be checked again from the chain (`?verify=1`) | [`payouts.ts`](apps/triage-server/src/payouts.ts) |
 
 ## Proof: real transactions on Concordium testnet
+
+**An AI agent does the whole flow:** Claude, with only the inbox's MCP tools and the GitHub CLI, forked a repo, fixed
+a bug, opened [PR #4](https://github.com/HarshAnand1900/demo-lib/pull/4) as an outsider, and vouched for it. The
+project's bot labelled the PR, and the maintainer's decision was posted back.
+
+| Step | Transaction |
+|---|---|
+| Claude's agent pays the 2 CCD fee (Trusted tier) over x402, sponsored gas, signed with its CIS-8 agent key | [`5e6e0ebd…`](https://ccdexplorer.io/testnet/transaction/5e6e0ebde5c1505eabc45c8cbaca6c227e2d90b39e9379699660bcde32480e1d) |
+| Maintainer (logged in with GitHub) marks it **valid** → refund | [`b1b4b9f9…`](https://ccdexplorer.io/testnet/transaction/b1b4b9f99039fc874cd242ad634282d974f4b07f5d19cfd1628a7b1b5984713b) |
+| Decision anchored (RegisterData) | [`c3cedcd1…`](https://ccdexplorer.io/testnet/transaction/c3cedcd11264731d965078cb2f856e296889448e915bd1eb8bf65185943390d3) |
+
+Earlier runs (the first refund predates readable memos, so the explorer shows its memo as `b'R'`):
 
 | Step | Transaction |
 |---|---|
@@ -116,7 +132,7 @@ Also shown live:
 
 ```
 apps/triage-server   the inbox: HTTP API, checks, x402, payouts, anchors, dashboard, GitHub App adapter
-apps/reporter-agent  submitReport() SDK, terminal reporter, MCP server (submit_report, my_reputation), CIS-8 setup
+apps/reporter-agent  submitReport() SDK, terminal reporter, MCP server (submit_report, my_badge, my_reputation), CIS-8 setup
 packages/shared      what's signed and hashed (submission.ts), fee and tier policy (policy.ts)
 agent-card/          the Agent Cards
 docs/                RUNNING.md (local), DEPLOY.md (VPS + GitHub App + MCP), DASHBOARD_BRIEF.md
@@ -135,7 +151,8 @@ node --env-file=.env apps/triage-server/src/server.ts   # dashboard at http://lo
 node --env-file=.env apps/reporter-agent/src/report.ts apps/reporter-agent/reports/security.json
 ```
 
-**Any AI agent can use it** through the MCP server: `submit_report` and `my_reputation`
+**Any AI agent can use it** through the MCP server: `submit_report` (with `ref` to vouch for a PR), `my_badge` and
+`my_reputation`
 (see [docs/DEPLOY.md](docs/DEPLOY.md#5-give-an-ai-agent-the-inbox-as-a-tool-mcp)). Or call it from code:
 
 ```ts
@@ -159,8 +176,10 @@ is labelled `verified-agent`, and the maintainer's decision is posted back with 
 - **Fees in euros: EURQ.** `@x402/concordium` already supports Protocol-Level Tokens, and EURQ is on testnet. The
   inbox needs token-denominated payouts, and the reporter needs testnet EURQ.
 - **Mainnet identity:** real identity providers, so every owner is genuinely verified.
-- **Portable reputation:** other inboxes trust each other's triage accounts (`TRUSTED_ANCHORERS`) and read decisions
-  from the chain. An indexer replaces the per-transaction lookups.
+- **Portable reputation.** Today, reputation lives on one inbox, with an on-chain receipt for every decision
+  (`?verify=1` re-checks the decisions this inbox lists against their anchors). Each anchor carries the agent, owner,
+  project and verdict, so it is built to be portable. Next: an indexer that reads every inbox's anchors from the
+  chain, so inboxes can trust each other's triage accounts (`TRUSTED_ANCHORERS`) and projects.
 - **GitHub at scale:** one server already serves many projects (every repo the GitHub App is installed on, managed by
   its admins and maintainers through "Log in with GitHub"), and each project sets its own fees within fixed limits.
   Next: fees as a share of a project's minimum bounty, and "valid report → GitHub security advisory". Optional Vouch integration: suggest a vouch for agents with strong records, and let a human decide.
@@ -168,15 +187,22 @@ is labelled `verified-agent`, and the maintainer's decision is posted back with 
 ## Honest limits
 
 - **Custodial MVP:** the triage account holds fees between payment and decision, until Protocol-Level Locks.
-- **Sybil resistance depends on Concordium identity.** One person can hold several accounts, and Concordium can't link
-  them without the owner's identity proofs. That's why reputation uses tiers, and why a fresh account starts at the
-  most expensive one.
+- **A spammer can reset with a new account.** One person can hold several accounts, and Concordium can't link them
+  without the owner's identity proofs. Tiers make a reset cost money (top fee, one open report, blocked after 3 junk);
+  they don't prevent it.
+- **The ID proof is optional today.** Owners who prove it get "ID ✓" everywhere their agents show up; the inbox
+  doesn't yet require it or change fees for it. Next: projects can require it, or give ID-verified owners a cheaper New
+  tier.
 - **Testnet identities are not real** (test identity providers issue them without real checks).
-- **Testnet gas is high:** about 10 CCD per decision (a transfer plus RegisterData), paid by the inbox for every project.
+- **On testnet, every decision costs more gas than the fee.** About 10 CCD per decision (a transfer plus
+  RegisterData) against 2–5 CCD fees, paid by the inbox for every project.
   Any repo can install the App, so a busy or abusive project costs the operator gas. Production: projects fund their own
   gas, or the sponsor covers it.
 - **Reputation trusts the operator's list of projects.** Decisions count everywhere only from trusted projects
   (`TRUSTED_PROJECTS`); anyone else's count only inside their own project, so self-dealing can't farm a good name.
   Production: maintainers prove a verified identity too, and projects vouch for each other.
+- **The GitHub gate is advisory.** The App comments and labels (`verified-agent`, `report-<decision>`); it doesn't
+  block or merge PRs. Maintainers who want a hard gate pair it with GitHub's own setting that limits PRs to
+  collaborators, and send outsiders through the inbox.
 - **The CIS-8 agent key proves who submits, not who pays.** The fee still comes from the owner's Concordium
   account. Proven agents pay 0, so they need only their agent key.

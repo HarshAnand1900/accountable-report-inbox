@@ -58,6 +58,8 @@ export function openDb(path: string) {
       valid_count INTEGER NOT NULL DEFAULT 0, junk_count INTEGER NOT NULL DEFAULT 0, duplicate_count INTEGER NOT NULL DEFAULT 0
     );
     CREATE TABLE IF NOT EXISTS used_payments (tx TEXT PRIMARY KEY);
+    -- Owners who proved "18+, identity from a real identity provider" with a Concordium ID presentation (ZK).
+    CREATE TABLE IF NOT EXISTS owner_identity (account TEXT PRIMARY KEY, issuer INTEGER NOT NULL, verified_at INTEGER NOT NULL);
     CREATE TABLE IF NOT EXISTS used_nonces (nonce TEXT PRIMARY KEY, expires_at INTEGER NOT NULL);
   `);
 
@@ -70,7 +72,8 @@ export function openDb(path: string) {
   addColumn('reports', 'signed_via', 'TEXT');          // 'account' or 'cis8-agent-key'
   addColumn('reports', 'ref', 'TEXT');                 // optional link (e.g. a GitHub PR)
   addColumn('projects', 'github_repo', 'TEXT');        // "owner/repo" for projects created by the GitHub App
-  addColumn('projects', 'fees', 'TEXT');               // JSON {New, Trusted, Proven} in CCD; null = default policy
+  addColumn('projects', 'fees', 'TEXT');
+  addColumn('owner_identity', 'claim', "TEXT NOT NULL DEFAULT 'age'"); // what the ID proof showed: 'age' | 'doc'               // JSON {New, Trusted, Proven} in CCD; null = default policy
 
   const s = {
     project: db.prepare('SELECT * FROM projects WHERE id = ?'),
@@ -78,6 +81,9 @@ export function openDb(path: string) {
     setProjectToken: db.prepare('UPDATE projects SET admin_token_sha256 = ? WHERE id = ?'),
     setProjectRepo: db.prepare('UPDATE projects SET github_repo = ? WHERE id = ?'),
     setProjectName: db.prepare('UPDATE projects SET name = ? WHERE id = ?'),
+    setIdentity: db.prepare(`INSERT INTO owner_identity (account, issuer, verified_at, claim) VALUES (?, ?, ?, ?)
+      ON CONFLICT(account) DO UPDATE SET issuer = excluded.issuer, verified_at = excluded.verified_at, claim = excluded.claim`),
+    identity: db.prepare('SELECT issuer, verified_at, claim FROM owner_identity WHERE account = ?'),
     setProjectFees: db.prepare('UPDATE projects SET fees = ? WHERE id = ?'),
     // ?1 = JSON list of the project ids whose decisions count (null = all projects).
     recentDecisions: db.prepare(`SELECT decision FROM reports WHERE owner_account = ?2 AND decision IN ('valid', 'junk', 'duplicate')
@@ -133,6 +139,8 @@ export function openDb(path: string) {
       s.setProjectName.run(fullName, id);
       return id;
     },
+    setOwnerIdentity: (account: string, issuer: number, at: number, claim: string) => void s.setIdentity.run(account, issuer, at, claim),
+    ownerIdentity: (account: string) => (s.identity.get(account) as { issuer: number; verified_at: number; claim: string } | undefined) ?? null,
     setProjectFees: (id: string, fees: object | null) => s.setProjectFees.run(fees ? JSON.stringify(fees) : null, id),
     project: (id: string) =>
       s.project.get(id) as { id: string; name: string; keep_account: string | null; admin_token_sha256: string | null; github_repo: string | null; fees: string | null } | undefined,

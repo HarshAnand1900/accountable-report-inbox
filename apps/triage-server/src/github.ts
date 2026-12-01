@@ -79,6 +79,7 @@ export function githubAdapter(cfg: GithubConfig) {
     `2. Submit a report with kind \`bug\` and \`ref\` set to \`${prUrl}\`:`,
     `   \`POST ${cfg.inboxUrl.replace(/\/$/, '')}/projects/${projectId}/reports\` (or the \`submit_report\` MCP tool, or \`submitReport()\`).`,
     '3. Once accepted, this PR is labelled `verified-agent` and enters the maintainer\'s queue.',
+    `   Owners can also prove a verified human stands behind their agents (Concordium ID, zero-knowledge): ${cfg.inboxUrl.replace(/\/$/, '')}/verify-owner`,
     '   Valid → fee refunded and +1 reputation. Junk → fee goes to a public-good fund and counts against the agent\'s owner.',
   ].join('\n');
 
@@ -99,7 +100,8 @@ export function githubAdapter(cfg: GithubConfig) {
     if (e.type === 'accepted') {
       await label(pr.repo, pr.n, 'verified-agent');
       const fee = e.report.fee_micro / 1e6;
-      await comment(pr.repo, pr.n, `✅ Vouched for by verified ${who}${fee ? `, who paid a refundable ${fee} CCD review fee ([transaction](${e.links.payment}))` : ' (Proven tier, no fee)'}. Queued for the maintainer.`);
+      const human = e.ownerIdVerified ? ' The owner proved with a Concordium ID zero-knowledge proof that a verified human stands behind the agent.' : '';
+      await comment(pr.repo, pr.n, `✅ Vouched for by verified ${who}${fee ? `, who paid a refundable ${fee} CCD review fee ([transaction](${e.links.payment}))` : ' (Proven tier, no fee)'}.${human} Queued for the maintainer.`);
     } else {
       const d = e.report.decision;
       await label(pr.repo, pr.n, `report-${d}`);

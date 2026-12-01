@@ -83,6 +83,11 @@ beforeEach(async () => {
     now: () => clock,
     onEvent: (e) => void events.push(`${e.type}:${e.report.id}:${e.report.status}`),
     sessionProjects: (req) => (req.header('Cookie') === 'session=demo-maintainer' ? ['demo'] : []),
+    // Fake ID proofs: a "presentation" is valid when it says `proof-of:<account>:<challenge>`.
+    identity: {
+      statements: async () => [{ idQualifier: { type: 'cred', issuers: [0] }, statement: [{ type: 'AttributeInRange', attributeTag: 'dob', lower: '18000101', upper: '20081202' }] }] as any,
+      verify: async (account, challenge, _expected, p) => (p === `proof-of:${account}:${challenge}` ? { issuer: 0 } : { error: 'The proof did not verify' }),
+    },
   });
   expireOld = made.expireOld;
   const server = made.app.listen(0);
@@ -471,6 +476,24 @@ test('double-click on valid (overlapping payout runs) sends one refund', async (
   assert.equal(sent.filter((s) => s.kind === 'transfer').length, 1);
 });
 
+test('parallel paid submissions cannot beat the open-report limit while settle is slow', async () => {
+  const orig = lastDeps.facilitator.settle;
+  let n = 0;
+  lastDeps.facilitator.settle = async () => {
+    await new Promise((r) => setTimeout(r, 50)); // a real settle takes seconds
+    return { ...settleReply, transaction: String(++n).padStart(64, 'a') };
+  };
+  try {
+    const results = await Promise.all([1, 2, 3].map(() => submit(submission(), { pay: true })));
+    assert.deepEqual(results.map((r) => r.status).sort(), [201, 429, 429], 'New tier: one open report');
+  } finally {
+    lastDeps.facilitator.settle = orig;
+  }
+  assert.equal(n, 1, 'the refused ones were never charged');
+  const after = await submit(submission(), { pay: true });
+  assert.equal(after.status, 429, 'the stored report now holds the slot');
+});
+
 test('the open-report limit is per project: one slow maintainer does not lock an agent out elsewhere', async () => {
   db.addProject('b', 'B');
   await paidReport();
@@ -622,6 +645,32 @@ test('project stats show the junk rate', async () => {
   await decide(await paidReport(), 'valid');
   const body = await (await fetch(`${base}/projects/demo/stats`)).json();
   assert.deepEqual([body.valid, body.junk, body.junkRate], [1, 0, 0]);
+});
+
+test('owner ID proof: challenge, then a proof for that account and challenge, recorded once', async () => {
+  const post = (path: string, body?: object) => fetch(base + path, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body ?? {}) });
+  const c = await (await post(`/owners/${DEV}/identity/challenge`)).json();
+  assert.match(c.challenge, /^[0-9a-f]{64}$/);
+  assert.equal(c.statements[0].statement[0].attributeTag, 'dob');
+
+  const bad = await post(`/owners/${DEV}/identity`, { challenge: c.challenge, presentation: 'forged' });
+  assert.equal(bad.status, 403);
+  assert.equal((await (await fetch(`${base}/owners/${DEV}/record`)).json()).identity.verified, false);
+  assert.equal((await post(`/owners/${DEV}/identity`, { challenge: c.challenge, presentation: `proof-of:${DEV}:${c.challenge}` })).status, 400, 'a challenge works once');
+
+  const c2 = await (await post(`/owners/${DEV}/identity/challenge`)).json();
+  assert.equal((await post(`/owners/${SPAMMER}/identity`, { challenge: c2.challenge, presentation: `proof-of:${SPAMMER}:${c2.challenge}` })).status, 400, "another account can't use Dev's challenge");
+  const c3 = await (await post(`/owners/${DEV}/identity/challenge`)).json();
+  const ok = await post(`/owners/${DEV}/identity`, { challenge: c3.challenge, presentation: `proof-of:${DEV}:${c3.challenge}` });
+  assert.equal(ok.status, 200);
+  const rec = await (await fetch(`${base}/owners/${DEV}/record`)).json();
+  assert.equal(rec.identity.verified, true);
+  assert.match(rec.identity.proves, /a valid identity document, verified by Concordium identity provider 0/);
+  assert.equal(rec.identity.claim, 'doc');
+
+  await paidReport();
+  const queue = await (await fetch(`${base}/projects/demo/reports`, { headers: admin })).json();
+  assert.equal(queue.reports[0].ownerIdentity.verified, true, 'the maintainer sees it in the queue');
 });
 
 test('dashboard page is served', async () => {

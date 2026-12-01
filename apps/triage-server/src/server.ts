@@ -7,6 +7,8 @@ import { createApp, sha256 } from './app.ts';
 import { concordiumChain } from './chain.ts';
 import { openDb } from './db.ts';
 import { githubAdapter } from './github.ts';
+import { identityProofs } from './identity.ts';
+import { ConcordiumGRPCNodeClient, credentials } from '@concordium/web-sdk/nodejs';
 import { keyRegistryClient, registryClient } from './registry.ts';
 
 const env = (name: string, fallback?: string) => {
@@ -39,6 +41,10 @@ const chain = concordiumChain({
   senderKey: process.env.TRIAGE_PRIVATE_KEY, // only needed to send refunds, keeps and anchors
 });
 
+// Concordium ID proofs for owners (zero-knowledge, verified against the chain).
+const grpc = new ConcordiumGRPCNodeClient(env('CCD_GRPC_HOST', 'grpc.testnet.concordium.com'), Number(env('CCD_GRPC_PORT', '20000')), credentials.createSsl());
+const identity = identityProofs(grpc, 'Testnet');
+
 const post = (path: string, body: unknown) =>
   fetch(new URL(path, FACILITATOR_URL), {
     method: 'POST',
@@ -69,6 +75,7 @@ const { app, expireOld } = createApp({
   onEvent: github?.onEvent,
   mountRaw: github?.mount,
   sessionProjects: github?.sessionProjects,
+  identity,
   db,
   chain,
   checkBadge: registryClient(env('REGISTRY_URL', 'https://agent-registry-mcp.concordium.com/'), 'testnet'),

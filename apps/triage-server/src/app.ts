@@ -1,6 +1,6 @@
 // The triage server's HTTP routes. All outside services come in as `deps`, so tests can swap in fakes.
 import express, { type Request, type Response } from 'express';
-import { createHash, timingSafeEqual } from 'node:crypto';
+import { createHash, randomBytes, timingSafeEqual } from 'node:crypto';
 import { readFile } from 'node:fs/promises';
 import { effectivePolicy, LIMITS as FEE_LIMITS, policyWithFees, tierFor, type FeeSettings, type Tier } from '../../../packages/shared/policy.ts';
 import { AGENT_KEY, LIMITS, reportHash, reportProblem, signedMessage, verifyAgentSignature, type Submission } from '../../../packages/shared/submission.ts';
@@ -8,6 +8,7 @@ import type { Chain } from './chain.ts';
 import type { Db, Decision, ReportRow } from './db.ts';
 import type { CheckBadge, OwnerOfKey } from './registry.ts';
 import { finishReport, verifyAnchor } from './payouts.ts';
+import { MIN_AGE, type Claim, type IdentityProofs } from './identity.ts';
 
 export interface Facilitator {
   verify(paymentPayload: unknown, requirements: unknown): Promise<any>;
@@ -41,9 +42,11 @@ export interface Deps {
   mountRaw?: (app: express.Express) => void;
   // "Log in with GitHub": the projects this request's session may manage (empty = not logged in).
   sessionProjects?: (req: Request) => string[];
+  // Concordium ID proofs for owners (zero-knowledge "18+ from a real identity provider"). Off when not given.
+  identity?: IdentityProofs;
 }
 
-export type InboxEvent = { type: 'accepted' | 'decided'; report: ReportRow; links: { payment: string | null; payout: string | null; anchor: string | null } };
+export type InboxEvent = { type: 'accepted' | 'decided'; report: ReportRow; ownerIdVerified: boolean; links: { payment: string | null; payout: string | null; anchor: string | null } };
 
 const AUTO_REFUND_MS = 30 * 24 * 60 * 60_000;
 export const sha256 = (s: string) => createHash('sha256').update(s, 'utf8').digest('hex');
@@ -57,7 +60,7 @@ export function createApp(deps: Deps) {
   const app = express();
   app.set('trust proxy', 'loopback'); // behind Caddy or a tunnel on this machine, req.ip is the real client address
   deps.mountRaw?.(app);
-  app.use(express.json({ limit: '64kb' }));
+  app.use(express.json({ limit: '256kb' })); // an ID presentation (ZK proofs) is the largest body
 
   const fail = (res: Response, status: number, error: string, extra: object = {}) => res.status(status).json({ error, ...extra });
   const stop = (res: Response, status: number, error: string, extra: object = {}): null => (fail(res, status, error, extra), null);
@@ -138,7 +141,9 @@ export function createApp(deps: Deps) {
 
   // Every check that happens before any money moves. Cheapest checks first; each failure stops here.
   type Admitted = { sub: Submission; agentId: number; fee: number; tier: Tier; signedVia: 'account' | 'cis8-agent-key' };
-  async function admit(req: Request, res: Response): Promise<Admitted | null> {
+  const claimed = new Map<string, number>(); // "owner project" → submissions in flight that will store a report
+  // `storing`: this request carries a payment, so it will store a report unless something fails.
+  async function admit(req: Request, res: Response, storing: boolean): Promise<Admitted | null> {
     if (tooMany(req)) return stop(res, 429, 'Too many requests from this address; wait a minute');
     const project = db.project(String(req.params.id));
     if (!project) return stop(res, 404, 'Unknown project');
@@ -189,8 +194,23 @@ export function createApp(deps: Deps) {
 
     const { tier, fee, maxOpen } = feeFor(sub.ownerAccount, sub.projectId);
     if (fee === null) return stop(res, 403, 'This owner is blocked');
-    if (db.openReports(sub.ownerAccount, sub.projectId) >= maxOpen)
+    // A report is stored only after the seconds-long settle, so requests still in flight hold a slot too; otherwise
+    // parallel requests could each pass the limit. The check and the claim run with no await between them.
+    const key = `${sub.ownerAccount} ${sub.projectId}`;
+    if (db.openReports(sub.ownerAccount, sub.projectId) + (claimed.get(key) ?? 0) >= maxOpen)
       return stop(res, 429, `Too many open reports for tier ${tier} (max ${maxOpen}); wait for a decision`);
+    if (storing || fee === 0) {
+      claimed.set(key, (claimed.get(key) ?? 0) + 1);
+      let held = true;
+      // Once the response is sent (or the client is gone), the report is either stored or not coming: free the slot.
+      res.on('close', () => {
+        if (!held) return;
+        held = false;
+        const n = claimed.get(key)! - 1;
+        if (n > 0) claimed.set(key, n);
+        else claimed.delete(key);
+      });
+    }
 
     return { sub, agentId: badge.agentId, fee, tier, signedVia: agentHeader ? 'cis8-agent-key' : 'account' };
   }
@@ -213,7 +233,7 @@ export function createApp(deps: Deps) {
 
   const emit = (type: InboxEvent['type'], r: ReportRow) =>
     void Promise.resolve()
-      .then(() => deps.onEvent?.({ type, report: r, links: { payment: txLink(r.payment_tx), payout: txLink(r.payout_tx), anchor: txLink(r.anchor_tx) } }))
+      .then(() => deps.onEvent?.({ type, report: r, ownerIdVerified: !!db.ownerIdentity(r.owner_account), links: { payment: txLink(r.payment_tx), payout: txLink(r.payout_tx), anchor: txLink(r.anchor_tx) } }))
       .catch((e) => console.error(`${type} event handler failed:`, e));
   const accepted = (res: Response, r: ReportRow, how: string) => {
     emit('accepted', r);
@@ -226,7 +246,7 @@ export function createApp(deps: Deps) {
 
   // Submit a report. Checks identity first; then 402 with the fee; with a payment header, verify + settle + store.
   app.post('/projects/:id/reports', async (req, res) => {
-    const a = await admit(req, res);
+    const a = await admit(req, res, !!req.header('PAYMENT-SIGNATURE'));
     if (!a) return;
 
     if (a.fee === 0) return void accepted(res, accept(a, { payer: null, tx: null }), 'free for tier Proven');
@@ -274,7 +294,7 @@ export function createApp(deps: Deps) {
   app.post('/projects/:id/reports/confirm', async (req, res) => {
     const transaction = req.body?.transaction;
     if (typeof transaction !== 'string' || !/^[0-9a-f]{64}$/.test(transaction)) return void fail(res, 400, 'transaction (64-char hex hash) is required');
-    const a = await admit(req, res);
+    const a = await admit(req, res, true);
     if (!a) return;
     if (db.paymentUsed(transaction)) return void fail(res, 409, 'This payment was already used for a report');
     // At least the current fee: a payment made before the maintainer lowered the fee still counts, and its full
@@ -291,7 +311,7 @@ export function createApp(deps: Deps) {
     if (!isAdmin(req, String(req.params.id))) return void fail(res, 401, "This project's maintainer token is required");
     const rows = db.projectReports(String(req.params.id)).map((r) => {
       const { record, tier } = feeFor(r.owner_account, r.project_id);
-      return { ...r, ownerRecord: record, ownerTier: tier, links: { payment: txLink(r.payment_tx), payout: txLink(r.payout_tx), anchor: txLink(r.anchor_tx) } };
+      return { ...r, ownerRecord: record, ownerTier: tier, ownerIdentity: identityOf(r.owner_account), links: { payment: txLink(r.payment_tx), payout: txLink(r.payout_tx), anchor: txLink(r.anchor_tx) } };
     });
     rows.sort((x, y) => Number(x.status !== 'IN_QUEUE') - Number(y.status !== 'IN_QUEUE') || TIER_ORDER[x.ownerTier] - TIER_ORDER[y.ownerTier] || x.created_at - y.created_at);
     res.json({ reports: rows });
@@ -340,6 +360,45 @@ export function createApp(deps: Deps) {
   // Report content is never shown here (security reports are private).
   // With ?verify=1, each decision is checked against its on-chain anchor (sender must be a trusted triage account,
   // bytes must match), and `onChain` counts only the decisions the chain confirms: the record without trusting our DB.
+  // ---- Concordium ID proof for owners ----------------------------------------------------------------------------
+  // What the record shows: proven by a zero-knowledge presentation from the owner's own account credential.
+  function identityOf(account: string) {
+    const id = db.ownerIdentity(account);
+    const what = id?.claim === 'doc' ? 'a valid identity document' : `age ${MIN_AGE}+`;
+    return id ? { verified: true, claim: id.claim, proves: `${what}, verified by Concordium identity provider ${id.issuer}`, verifiedAt: id.verified_at } : { verified: false };
+  }
+  // shortcut: challenges live in memory for 10 minutes (a restart drops pending ones; the owner just tries again).
+  const challenges = new Map<string, { account: string; claim: Claim; statements: Awaited<ReturnType<IdentityProofs['statements']>>; until: number }>();
+
+  // Step 1: the owner's page asks what to prove. The challenge ties the proof to this request, once.
+  app.post('/owners/:account/identity/challenge', async (req, res) => {
+    if (!deps.identity) return void fail(res, 404, 'ID proofs are not enabled on this inbox');
+    if (tooMany(req)) return void fail(res, 429, 'Too many requests from this address; wait a minute');
+    const t = now();
+    for (const [c, v] of challenges) if (v.until < t) challenges.delete(c);
+    if (challenges.size > 10_000) return void fail(res, 503, 'Too many pending proofs, try again shortly');
+    const challenge = randomBytes(32).toString('hex');
+    const claim: Claim = req.query.claim === 'age' ? 'age' : 'doc';
+    const statements = await deps.identity.statements(claim);
+    challenges.set(challenge, { account: String(req.params.account), claim, statements, until: t + 10 * 60_000 });
+    res.json({ challenge, statements });
+  });
+
+  // Step 2: the wallet's presentation. Verified against the chain; recorded on the owner's public record.
+  app.post('/owners/:account/identity', async (req, res) => {
+    if (!deps.identity) return void fail(res, 404, 'ID proofs are not enabled on this inbox');
+    const account = String(req.params.account);
+    const { challenge, presentation } = req.body ?? {};
+    const issued = typeof challenge === 'string' ? challenges.get(challenge) : undefined;
+    if (!issued || issued.until < now() || issued.account !== account) return void fail(res, 400, 'Unknown or expired challenge; start again');
+    challenges.delete(challenge); // one use, whatever the outcome
+    if (typeof presentation !== 'string' || presentation.length > 200_000) return void fail(res, 400, 'presentation (JSON string) is required');
+    const r = await deps.identity.verify(account, challenge, issued.statements, presentation);
+    if ('error' in r) return void fail(res, 403, r.error);
+    db.setOwnerIdentity(account, r.issuer, now(), issued.claim);
+    res.json({ ownerAccount: account, identity: identityOf(account) });
+  });
+
   // A finalized anchor never changes, so its check result is kept (this route is public; don't redo chain calls).
   const anchorChecks = new Map<string, Awaited<ReturnType<typeof verifyAnchor>>>();
   async function checkAnchor(r: ReportRow) {
@@ -359,7 +418,7 @@ export function createApp(deps: Deps) {
       reportId: r.id, project: r.project_id, counts: trusted.includes(r.project_id), agentId: r.agent_id, kind: r.kind,
       status: r.status, decision: r.decision, contentHash: r.content_hash, anchor: txLink(r.anchor_tx), payout: txLink(r.payout_tx),
     }));
-    if (req.query.verify !== '1') return void res.json({ ownerAccount: account, ...record, tier, nextFeeCcd: fee, trustedProjects: trusted, decisions });
+    if (req.query.verify !== '1') return void res.json({ ownerAccount: account, identity: identityOf(account), ...record, tier, nextFeeCcd: fee, trustedProjects: trusted, decisions });
 
     const onChain = { valid: 0, junk: 0, duplicate: 0, expired: 0, unverified: 0 };
     for (const [i, r] of rows.entries()) {
@@ -369,7 +428,7 @@ export function createApp(deps: Deps) {
       if (verified) onChain[r.decision as keyof typeof onChain]++;
       else if (verified === false) onChain.unverified++;
     }
-    res.json({ ownerAccount: account, ...record, tier, nextFeeCcd: fee, trustedProjects: trusted, trustedAnchorers, onChain, decisions });
+    res.json({ ownerAccount: account, identity: identityOf(account), ...record, tier, nextFeeCcd: fee, trustedProjects: trusted, trustedAnchorers, onChain, decisions });
   });
 
   // Public stats for a project, so a maintainer's junk rate is visible too.
@@ -401,6 +460,9 @@ export function createApp(deps: Deps) {
   });
 
   app.get('/', (_req, res) => res.redirect('/dashboard'));
+  app.get('/verify-owner', async (_req, res) => {
+    res.type('html').send(await readFile(new URL('./owner.html', import.meta.url), 'utf8'));
+  });
   app.get('/dashboard', async (_req, res) => {
     res.type('html').send(await readFile(new URL('./dashboard.html', import.meta.url), 'utf8'));
   });
