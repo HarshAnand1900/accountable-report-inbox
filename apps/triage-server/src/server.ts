@@ -48,7 +48,7 @@ const identity = identityProofs(grpc, 'Testnet');
 
 // Optional: Verified Reporter credentials. Needs Concordium's web3id-issuer running and a CIS-4 registry (docs/CREDENTIAL.md).
 const registry = process.env.CREDENTIAL_REGISTRY?.match(/^<?(\d+),\s*(\d+)>?$/);
-const credentials = process.env.CREDENTIAL_ISSUER_URL && registry
+const issuer = process.env.CREDENTIAL_ISSUER_URL && registry
   ? web3idIssuer(process.env.CREDENTIAL_ISSUER_URL, { index: Number(registry[1]), subindex: Number(registry[2]) }, 'testnet')
   : undefined;
 
@@ -85,7 +85,7 @@ const { app, expireOld } = createApp({
   mountRaw: github?.mount,
   sessionProjects: github?.sessionProjects,
   identity,
-  credentials,
+  credentials: issuer,
   db,
   chain,
   checkBadge: registryClient(env('REGISTRY_URL', 'https://agent-registry-mcp.concordium.com/'), 'testnet'),
