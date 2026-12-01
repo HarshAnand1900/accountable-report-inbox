@@ -50,6 +50,7 @@ export interface Deps {
 export type InboxEvent = { type: 'accepted' | 'decided'; report: ReportRow; ownerIdVerified: boolean; links: { payment: string | null; payout: string | null; anchor: string | null } };
 
 const AUTO_REFUND_MS = 30 * 24 * 60 * 60_000;
+const ID_PROOF_VALID_MS = 30 * 24 * 60 * 60_000;
 export const sha256 = (s: string) => createHash('sha256').update(s, 'utf8').digest('hex');
 const TIER_ORDER: Record<Tier, number> = { Proven: 0, Trusted: 1, New: 2, Blocked: 3 };
 
@@ -234,11 +235,11 @@ export function createApp(deps: Deps) {
 
   const emit = (type: InboxEvent['type'], r: ReportRow) =>
     void Promise.resolve()
-      .then(() => deps.onEvent?.({ type, report: r, ownerIdVerified: !!db.ownerIdentity(r.owner_account), links: { payment: txLink(r.payment_tx), payout: txLink(r.payout_tx), anchor: txLink(r.anchor_tx) } }))
+      .then(() => deps.onEvent?.({ type, report: r, ownerIdVerified: identityOf(r.owner_account).verified, links: { payment: txLink(r.payment_tx), payout: txLink(r.payout_tx), anchor: txLink(r.anchor_tx) } }))
       .catch((e) => console.error(`${type} event handler failed:`, e));
   // Tells an agent (and so its human) whether its owner has proved a verified human with Concordium ID, and where.
   const ownerHint = (req: Request, account: string) =>
-    db.ownerIdentity(account) ? { idVerified: true } : { idVerified: false, ...(deps.identity ? { verifyAt: `${req.protocol}://${req.get('host')}/verify-owner` } : {}) };
+    identityOf(account).verified ? { idVerified: true } : { idVerified: false, ...(deps.identity ? { verifyAt: `${req.protocol}://${req.get('host')}/verify-owner` } : {}) };
   const accepted = (res: Response, r: ReportRow, how: string) => {
     emit('accepted', r);
     res.status(201).json({ status: 'report accepted', how, reportId: r.id, fee: r.fee_micro / 1e6, payer: r.payer, transaction: r.payment_tx, explorer: txLink(r.payment_tx), network: config.network, owner: ownerHint(res.req, r.owner_account) });
@@ -369,8 +370,10 @@ export function createApp(deps: Deps) {
   // What the record shows: proven by a zero-knowledge presentation from the owner's own account credential.
   function identityOf(account: string) {
     const id = db.ownerIdentity(account);
+    // A proof is a snapshot (documents expire, credentials get revoked): it counts for 30 days, then the owner proves again.
+    if (id && now() - id.verified_at > ID_PROOF_VALID_MS) return { verified: false, expiredAt: id.verified_at + ID_PROOF_VALID_MS };
     const what = id?.claim === 'doc' ? 'a valid identity document' : `age ${MIN_AGE}+`;
-    return id ? { verified: true, claim: id.claim, proves: `${what}, verified by Concordium identity provider ${id.issuer}`, verifiedAt: id.verified_at } : { verified: false };
+    return id ? { verified: true, claim: id.claim, proves: `${what}, verified by Concordium identity provider ${id.issuer}`, verifiedAt: id.verified_at, validUntil: id.verified_at + ID_PROOF_VALID_MS } : { verified: false };
   }
   // shortcut: challenges live in memory for 10 minutes (a restart drops pending ones; the owner just tries again).
   const challenges = new Map<string, { account: string; claim: Claim; statements: Awaited<ReturnType<IdentityProofs['statements']>>; until: number }>();
@@ -450,13 +453,17 @@ export function createApp(deps: Deps) {
 
   // Public directory: every owner whose agents have used this inbox, and every project, with what is already public
   // per record (tiers and counts from trusted projects, stats, fees). No report content, no maintainer details.
+  // shortcut: rebuilt at most every 30 s (it reads every owner); an indexer replaces it at scale.
+  let dirCache: { at: number; body: unknown } | null = null;
   app.get('/directory', (_req, res) => {
+    if (dirCache && now() - dirCache.at < 30_000) return void res.json(dirCache.body);
     const owners = db.allOwners().map((o) => {
       const { record, tier, fee } = feeFor(o.account);
-      return { account: o.account, agents: o.agents, reports: o.reports, lastActivity: o.last, ...record, tier, nextFeeCcd: fee, idVerified: !!db.ownerIdentity(o.account) };
+      return { account: o.account, agents: o.agents, reports: o.reports, lastActivity: o.last, ...record, tier, nextFeeCcd: fee, idVerified: identityOf(o.account).verified };
     });
     const projects = db.allProjects().map((p) => ({ id: p.id, name: p.name, repo: p.github_repo, trusted: trusted.includes(p.id), ...statsOf(p.id) }));
-    res.json({ owners, projects, trustedProjects: trusted });
+    dirCache = { at: now(), body: { owners, projects, trustedProjects: trusted } };
+    res.json(dirCache.body);
   });
 
   // Fee settings for a project's maintainer. The fund that receives junk fees is shown but can't be changed here, so

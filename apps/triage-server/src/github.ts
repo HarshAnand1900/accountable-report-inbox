@@ -27,7 +27,7 @@ export interface GithubConfig {
   web?: string;            // default https://github.com (OAuth pages)
 }
 
-export type Repo = { id: number; full_name: string };
+export type Repo = { id: number; full_name: string; private?: boolean };
 const SESSION_MS = 8 * 60 * 60_000;
 const cookie = (req: express.Request, name: string) =>
   req.header('Cookie')?.split(';').map((c) => c.trim().split('=')).find(([k]) => k === name)?.[1] ?? null;

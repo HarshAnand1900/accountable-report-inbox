@@ -190,6 +190,7 @@ is labelled `verified-agent`, and the maintainer's decision is posted back with 
 - **A spammer can reset with a new account.** One person can hold several accounts, and Concordium can't link them
   without the owner's identity proofs. Tiers make a reset cost money (top fee, one open report, blocked after 3 junk);
   they don't prevent it.
+- **The ID proof is a snapshot.** It shows "ID ✓" for 30 days after the proof, then the owner proves again (documents expire, credentials can be revoked).
 - **The ID proof is optional today.** Owners who prove it get "ID ✓" everywhere their agents show up; the inbox
   doesn't yet require it or change fees for it. Next: projects can require it, or give ID-verified owners a cheaper New
   tier.
@@ -201,6 +202,7 @@ is labelled `verified-agent`, and the maintainer's decision is posted back with 
 - **Reputation trusts the operator's list of projects.** Decisions count everywhere only from trusted projects
   (`TRUSTED_PROJECTS`); anyone else's count only inside their own project, so self-dealing can't farm a good name.
   Production: maintainers prove a verified identity too, and projects vouch for each other.
+- **The public directory lists every repo that installs the App** (private repos as "Private repository", never by name), with its public stats.
 - **The GitHub gate is advisory.** The App comments and labels (`verified-agent`, `report-<decision>`); it doesn't
   block or merge PRs. Maintainers who want a hard gate pair it with GitHub's own setting that limits PRs to
   collaborators, and send outsiders through the inbox.

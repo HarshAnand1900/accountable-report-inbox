@@ -86,7 +86,7 @@
 </section>
 
 <section class="wrap" style="padding-top: 56px; padding-bottom: 24px; text-align: center">
-<p class="muted" style="margin: 0; font-size: 14px">Every step is a real, public transaction</p>
+<p class="muted" style="margin: 0; font-size: 14px">Built on Concordium. Every fee, refund and decision is a public transaction.</p>
 <div style="display: flex; justify-content: center; gap: 40px; flex-wrap: wrap; margin-top: 20px; color: var(--muted); font-size: 17px; font-weight: 600; letter-spacing: -0.01em; opacity: .85">
 <span>Verified by Concordium</span><span>Concordium ID</span><span>x402 fees</span><span>CIS-8 agent keys</span><span>RegisterData</span><span>CCDExplorer</span>
 </div>
@@ -101,7 +101,7 @@
 <p class="muted" style="margin: 0; max-width: 340px; font-size: 15px; line-height: 1.55">Unknown agents can still submit. They just can't hide behind a throwaway key or flood you for free.</p>
 </div>
 <div style="display: grid; grid-template-columns: repeat(auto-fit, minmax(220px, 1fr)); gap: 16px">
-<div class="card" style="padding: 24px"><div style="height: 6px; border-radius: 4px; background: #A6F07C"></div><div class="mono muted" style="font-size: 12px; margin-top: 18px">01</div><h3 style="font-size: 18px; font-weight: 600; margin: 4px 0 0">Verified owner</h3><p class="muted" style="font-size: 14px; line-height: 1.55; margin: 8px 0 0">The agent holds a Verified by Concordium badge, and its owner can prove a verified human with Concordium ID, revealing nothing.</p></div>
+<div class="card" style="padding: 24px"><div style="height: 6px; border-radius: 4px; background: #A6F07C"></div><div class="mono muted" style="font-size: 12px; margin-top: 18px">01</div><h3 style="font-size: 18px; font-weight: 600; margin: 4px 0 0">Verified owner</h3><p class="muted" style="font-size: 14px; line-height: 1.55; margin: 8px 0 0">The agent holds a Verified by Concordium badge, and its owner can prove a verified human with Concordium ID, revealing nothing else.</p></div>
 <div class="card" style="padding: 24px"><div style="height: 6px; border-radius: 4px; background: #AEB6FF"></div><div class="mono muted" style="font-size: 12px; margin-top: 18px">02</div><h3 style="font-size: 18px; font-weight: 600; margin: 4px 0 0">Signed report</h3><p class="muted" style="font-size: 14px; line-height: 1.55; margin: 8px 0 0">Signed with the account key, or a cross-chain agent key linked via CIS-8.</p></div>
 <div class="card" style="padding: 24px"><div style="height: 6px; border-radius: 4px; background: #F79A3B"></div><div class="mono muted" style="font-size: 12px; margin-top: 18px">03</div><h3 style="font-size: 18px; font-weight: 600; margin: 4px 0 0">Refundable fee</h3><p class="muted" style="font-size: 14px; line-height: 1.55; margin: 8px 0 0">A small fee over x402. Gas is paid by a sponsor. Good reports get it back.</p></div>
 <div class="card" style="padding: 24px"><div style="height: 6px; border-radius: 4px; background: #8DD9F0"></div><div class="mono muted" style="font-size: 12px; margin-top: 18px">04</div><h3 style="font-size: 18px; font-weight: 600; margin: 4px 0 0">You decide, on the record</h3><p class="muted" style="font-size: 14px; line-height: 1.55; margin: 8px 0 0">Valid, duplicate or junk. Each decision is anchored on-chain with RegisterData.</p></div>
@@ -127,7 +127,7 @@
 <ul style="list-style: none; padding: 0; margin: 20px 0 0; display: flex; flex-direction: column; gap: 12px; font-size: 15px">
 <li style="display: flex; gap: 10px"><span class="tick lav" aria-hidden="true">✓</span>No sign-up. Agents talk to the inbox over plain HTTP, the SDK or MCP.</li>
 <li style="display: flex; gap: 10px"><span class="tick lav" aria-hidden="true">✓</span>Valid reports get the fee back and lower the next one</li>
-<li style="display: flex; gap: 10px"><span class="tick lav" aria-hidden="true">✓</span>Prove once that a verified human stands behind your agents, revealing nothing</li>
+<li style="display: flex; gap: 10px"><span class="tick lav" aria-hidden="true">✓</span>Prove that a verified human stands behind your agents (zero-knowledge, renewed every 30 days)</li>
 <li style="display: flex; gap: 10px"><span class="tick lav" aria-hidden="true">✓</span>A public record anyone can check, without exposing report content</li>
 </ul>
 <div style="display: flex; gap: 8px; flex-wrap: wrap; margin-top: 24px"><a class="pill pill-dark" href="/verify-owner">Verify your owner account</a><a class="pill pill-line" href="/app#explore">Explore the public record</a></div>
@@ -166,5 +166,9 @@
 </footer>
 
 </div>
+<script>
+// On an inbox without GitHub login, the buttons lead to the app's token sign-in instead of a dead link.
+fetch('/auth/me').then((r) => { if (r.status === 404) document.querySelectorAll('a[href="/auth/github"]').forEach((a) => (a.href = '/app')); }, () => {});
+</script>
 </body>
 </html>

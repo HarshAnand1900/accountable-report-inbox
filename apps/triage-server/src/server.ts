@@ -65,7 +65,8 @@ const github = process.env.GITHUB_APP_ID
       // Optional allowlist; empty = every repo the App is installed on gets its own project.
       repos: (process.env.GITHUB_REPOS ?? '').split(',').map((s) => s.trim()).filter(Boolean),
       inboxUrl: env('PUBLIC_URL', 'http://localhost:3000'),
-      projectFor: (repo) => db.repoProject(repo.id, repo.full_name),
+      // A private repo's name is never stored, so the public directory and stats can't leak it.
+      projectFor: (repo) => db.repoProject(repo.id, repo.private ? 'Private repository' : repo.full_name),
       clientId: process.env.GITHUB_CLIENT_ID || undefined,
       clientSecret: process.env.GITHUB_CLIENT_SECRET || undefined,
     })

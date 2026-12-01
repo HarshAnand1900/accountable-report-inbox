@@ -675,6 +675,11 @@ test('owner ID proof: challenge, then a proof for that account and challenge, re
   assert.deepEqual(paid.body.owner, { idVerified: true }, 'no more hint once verified');
   const queue = await (await fetch(`${base}/projects/demo/reports`, { headers: admin })).json();
   assert.equal(queue.reports[0].ownerIdentity.verified, true, 'the maintainer sees it in the queue');
+
+  clock += 31 * 24 * 60 * 60_000; // a proof is a snapshot: after 30 days it no longer counts
+  const later = await (await fetch(`${base}/owners/${DEV}/record`)).json();
+  assert.equal(later.identity.verified, false);
+  assert.ok(later.identity.expiredAt, 'says it expired, so the page can ask to renew');
 });
 
 test('public directory lists owners (trusted-project counts, ID status) and projects, without report content', async () => {
