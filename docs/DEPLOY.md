@@ -68,9 +68,10 @@ Set `PUBLIC_URL=https://<host>` in `.env`. The dashboard is then at `https://<ho
 
 1. GitHub → Settings → Developer settings → GitHub Apps → **New GitHub App**.
    - Webhook URL: `https://<host>/github/webhook`. Webhook secret: `openssl rand -hex 32` (keep it for `.env`).
-   - Repository permissions: **Pull requests: Read-only**, **Issues: Read and write** (PR comments and labels go
-     through the Issues API), Metadata: Read-only.
-   - Subscribe to events: **Pull request**.
+   - Repository permissions: **Pull requests: Read and write** (commenting or labelling a PR through the Issues API
+     still needs PR write; Issues write alone gets `403 Resource not accessible by integration`), **Issues: Read and
+     write**, Metadata: Read-only.
+   - Subscribe to events: **Pull request** (left column, not "Pull request review").
    - Where can it be installed: **Any account**, so other maintainers can install it on their repos (one server, many
      projects). Pick "Only on this account" while you test alone.
    - For "Log in with GitHub": **Callback URL** `https://<host>/auth/github/callback`. Leave "Request user

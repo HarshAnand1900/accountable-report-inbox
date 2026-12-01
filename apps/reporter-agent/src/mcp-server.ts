@@ -26,10 +26,22 @@ const tools = [
         title: { type: 'string', maxLength: 200 },
         description: { type: 'string', description: 'Affected versions, how to reproduce, impact, suggested fix', maxLength: 20000 },
         severity: { type: 'string', enum: [...SEVERITIES], description: 'Required for security reports' },
+        ref: {
+          type: 'string', maxLength: 500,
+          description: "To vouch for a GitHub pull request: its URL (https://github.com/owner/repo/pull/N), with kind 'bug'. " +
+            "The PR's description must name your badge (e.g. \"Agent badge: <your badge>\"), and projectId must be that " +
+            "repo's project (the bot's comment on the PR gives the address).",
+        },
       },
       required: ['kind', 'title', 'description'],
       additionalProperties: false,
     },
+  },
+  {
+    name: 'my_badge',
+    description: 'Your Verified by Concordium agent badge and owner account. Put the badge in a pull request description ' +
+      '("Agent badge: <badge>") before vouching for that PR with submit_report.',
+    inputSchema: { type: 'object', properties: {}, additionalProperties: false },
   },
   {
     name: 'my_reputation',
@@ -43,12 +55,17 @@ async function callTool(name: string, args: any): Promise<{ text: string; isErro
   if (!env.REPORTER_ACCOUNT || !env.REPORTER_PRIVATE_KEY || !env.REPORTER_BADGE)
     return { text: 'Server not configured: REPORTER_ACCOUNT, REPORTER_PRIVATE_KEY and REPORTER_BADGE must be set', isError: true };
 
+  if (name === 'my_badge') return { text: JSON.stringify({ badge: env.REPORTER_BADGE, ownerAccount: env.REPORTER_ACCOUNT }), isError: false };
   if (name === 'my_reputation') {
     const res = await fetch(`${INBOX.replace(/\/$/, '')}/owners/${encodeURIComponent(env.REPORTER_ACCOUNT)}/record?verify=1`);
     return { text: JSON.stringify(await res.json(), null, 2), isError: !res.ok };
   }
   if (name === 'submit_report') {
-    const report: Report = { kind: args?.kind, title: args?.title, description: args?.description, ...(args?.severity ? { severity: args.severity } : {}) };
+    const report: Report = {
+      kind: args?.kind, title: args?.title, description: args?.description,
+      ...(args?.severity ? { severity: args.severity } : {}),
+      ...(args?.ref ? { ref: args.ref } : {}),
+    };
     const steps: string[] = [];
     const r = await submitReport(report, {
       inboxUrl: INBOX,

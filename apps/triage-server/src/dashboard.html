@@ -75,6 +75,11 @@ try { $('token').value = sessionStorage.getItem('token') || ''; } catch {}
 async function api(path, opts = {}) {
   const res = await fetch(path, { ...opts, headers: { 'Content-Type': 'application/json', Authorization: 'Bearer ' + $('token').value } });
   const body = await res.json().catch(() => ({}));
+  // Logins live in server memory, so a server restart ends them: say so instead of asking for a token.
+  if (res.status === 401 && me) {
+    $('msg').replaceChildren(el('span', 'Your login has ended (the server restarted). '), a('Log in again', '/auth/github'));
+    throw Object.assign(new Error('Your login has ended. Log in again.'), { shown: true });
+  }
   if (!res.ok) throw new Error(body.error || res.statusText);
   return body;
 }
@@ -92,7 +97,7 @@ async function load() {
     showInbox(decodeURIComponent(project));
     loadFees(project);
     if (!reports.length) $('rows').append(Object.assign(el('tr'), { innerHTML: '<td colspan="7">No reports yet.</td>' }));
-  } catch (e) { $('msg').textContent = e.message; }
+  } catch (e) { if (!e.shown) $('msg').textContent = e.message; }
 }
 
 function link(label, href) { if (!href) return el('span', '—'); const a = el('a', label); a.href = href; a.target = '_blank'; a.rel = 'noopener'; return a; }
@@ -142,13 +147,13 @@ async function decide(id, decision, cell) {
   if (decision === 'junk' && !confirm('Mark as junk? The fee goes to the public-good account and the owner gets a junk mark.')) return;
   cell.textContent = 'sending on-chain…';
   try { await api(`/reports/${id}/decision`, { method: 'POST', body: JSON.stringify({ decision }) }); }
-  catch (e) { $('msg').textContent = e.message; }
+  catch (e) { if (!e.shown) $('msg').textContent = e.message; }
   load();
 }
 
 $('load').onclick = load;
 $('expire').onclick = async () => {
-  try { const r = await api('/admin/expire', { method: 'POST' }); $('msg').textContent = `Auto-refunded: ${r.expired.length}`; } catch (e) { $('msg').textContent = e.message; }
+  try { const r = await api('/admin/expire', { method: 'POST' }); $('msg').textContent = `Auto-refunded: ${r.expired.length}`; } catch (e) { if (!e.shown) $('msg').textContent = e.message; }
   load();
 };
 const a = (text, href) => Object.assign(el('a', text), { href });

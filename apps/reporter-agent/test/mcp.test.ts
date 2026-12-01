@@ -52,7 +52,20 @@ test('initialize, then list the two tools', async () => {
   assert.equal(init.result.serverInfo.name, 'accountable-report-inbox');
   child.stdin!.write(JSON.stringify({ jsonrpc: '2.0', method: 'notifications/initialized' }) + '\n');
   const list = await rpc('tools/list');
-  assert.deepEqual(list.result.tools.map((t: any) => t.name), ['submit_report', 'my_reputation']);
+  assert.deepEqual(list.result.tools.map((t: any) => t.name), ['submit_report', 'my_badge', 'my_reputation']);
+});
+
+test('my_badge tells the agent what to put in a PR description (public values only, no keys)', async () => {
+  const r = await rpc('tools/call', { name: 'my_badge', arguments: {} });
+  assert.deepEqual(JSON.parse(r.result.content[0].text), { badge: 'JyP9USAeM9wq5pCT1iDJi', ownerAccount: DEV });
+  assert.doesNotMatch(r.result.content[0].text, /PRIVATE|KEY/i);
+});
+
+test('submit_report can vouch for a pull request (ref) in a given project', async () => {
+  const ref = 'https://github.com/maria/demo-lib/pull/3';
+  await rpc('tools/call', { name: 'submit_report', arguments: { projectId: 'gh-101', kind: 'bug', title: 'Fix range()', description: 'Steps…', ref } });
+  const sent = JSON.parse(requests.find((q) => q.url === '/projects/gh-101/reports')!.body);
+  assert.equal(sent.report.ref, ref);
 });
 
 test('my_reputation reads the verified record from the inbox', async () => {

@@ -3,5 +3,5 @@
   "severity": "low",
   "title": "Fix off-by-one in range() end bound",
   "description": "DEMO REPORT (fake, for the hackathon demo).\n\nrange(a, b) includes b, but the docs say the end is exclusive. The PR changes `<=` to `<` in src/range.c and adds a test.\n\nThe agent that wrote this PR vouches for it through the Accountable Report Inbox.",
-  "ref": "https://github.com/OWNER/REPO/pull/1"
+  "ref": "https://github.com/HarshAnand1900/demo-lib/pull/3"
 }
