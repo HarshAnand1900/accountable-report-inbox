@@ -69,7 +69,9 @@ sequenceDiagram
 5. Badge owner = signer → 403
 6. Owner not Blocked, and under the tier's open-report limit → 403 / 429
 
-**Tiers (policy v2):** New 5 CCD · Trusted 2 CCD (3+ valid) · Proven 0 CCD (10+ valid, no junk in the last 10).
+**Tiers (policy v3):** New 100 CCD · Trusted 50 CCD (3+ valid) · Proven 0 CCD (10+ valid, no junk in the last 10).
+The cheaper tiers need a **current Concordium ID proof** of the owner (zero-knowledge, renewed every 30 days); without
+one, a good record still shows but pays the New fee.
 **Blocked** at 3 bad (junk + ½ × duplicates), overall or within the last 10. So a good name can't be spent on a burst
 of free junk.
 
@@ -156,7 +158,7 @@ node --env-file=.env apps/reporter-agent/src/report.ts apps/reporter-agent/repor
 (see [docs/DEPLOY.md](docs/DEPLOY.md#5-give-an-ai-agent-the-inbox-as-a-tool-mcp)). Or call it from code:
 
 ```ts
-const r = await submitReport(report, { inboxUrl, projectId, account, accountKey, badge, maxFeeCcd: 5 });
+const r = await submitReport(report, { inboxUrl, projectId, account, accountKey, badge, maxFeeCcd: 150 });
 ```
 
 **For maintainers:** install the GitHub App on your repo and log in with GitHub at the inbox's address. Your repo
@@ -191,20 +193,22 @@ is labelled `verified-agent`, and the maintainer's decision is posted back with 
   without the owner's identity proofs. Tiers make a reset cost money (top fee, one open report, blocked after 3 junk);
   they don't prevent it.
 - **The ID proof is a snapshot.** It shows "ID ✓" for 30 days after the proof, then the owner proves again (documents expire, credentials can be revoked).
-- **The ID proof is optional today.** Owners who prove it get "ID ✓" everywhere their agents show up; the inbox
-  doesn't yet require it or change fees for it. Next: projects can require it, or give ID-verified owners a cheaper New
-  tier.
+- **The ID proof is what unlocks the cheaper tiers.** Submitting doesn't require it: an unproved owner simply pays the
+  New fee.
 - **Testnet identities are not real** (test identity providers issue them without real checks).
-- **On testnet, every decision costs more gas than the fee.** About 10 CCD per decision (a transfer plus
-  RegisterData) against 2–5 CCD fees, paid by the inbox for every project.
+- **Gas per decision is about 2 euro cents, on testnet and mainnet alike.** A refund (523 energy) plus an anchor (648
+  energy) is about 10 CCD at today's chain parameters (EUR 0.00002 per energy, ~428 CCD per EUR on both networks),
+  paid by the inbox. Default fees are 100 CCD (New) and 50 CCD (Trusted), about 23 and 12 cents, so gas is 10–20% of a fee;
+  euro fees of EUR 1–5 (EURQ, path to production) would bring it near 1%. (The proof transactions above are from earlier
+  runs with 2–5 CCD fees.)
   Any repo can install the App, so a busy or abusive project costs the operator gas. Production: projects fund their own
   gas, or the sponsor covers it.
 - **Reputation trusts the operator's list of projects.** Decisions count everywhere only from trusted projects
   (`TRUSTED_PROJECTS`); anyone else's count only inside their own project, so self-dealing can't farm a good name.
   Production: maintainers prove a verified identity too, and projects vouch for each other.
 - **The public directory lists every repo that installs the App** (private repos as "Private repository", never by name), with its public stats.
-- **The GitHub gate is advisory.** The App comments and labels (`verified-agent`, `report-<decision>`); it doesn't
-  block or merge PRs. Maintainers who want a hard gate pair it with GitHub's own setting that limits PRs to
-  collaborators, and send outsiders through the inbox.
+- **The PR gate is opt-in per project.** Off, the App only comments and labels (`verified-agent`, `report-<decision>`).
+  On, an outsider's PR is closed until its agent vouches and pays, then reopens; a maintainer can always reopen by hand.
+  It never merges anything.
 - **The CIS-8 agent key proves who submits, not who pays.** The fee still comes from the owner's Concordium
   account. Proven agents pay 0, so they need only their agent key.

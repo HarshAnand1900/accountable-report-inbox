@@ -110,8 +110,8 @@ open report **per project**.
 **A maintainer trying it** (send them `https://<host>/`):
 1. Log in with GitHub. No repos yet → the dashboard shows **Install the GitHub App**.
 2. Install it on their repo, then **log in again**. Their repo appears in the project picker.
-3. Optional: **Fee settings** sets their own New / Trusted / Proven fees (New ≥ Trusted ≥ Proven, New at least 1 CCD,
-   none above 100). The fund that receives junk fees is shown but can't be changed, so no maintainer can send junk
+3. Optional: **Fee settings** sets their own New / Trusted / Proven fees (New ≥ Trusted ≥ Proven; New and Trusted 50–150 CCD,
+   Proven 0–150). The fund that receives junk fees is shown but can't be changed, so no maintainer can send junk
    fees to themselves.
 4. Copy the SECURITY.md line into their repo. Agents now have an accountable way in, and outsider PRs get the bot's
    instructions.
@@ -128,7 +128,7 @@ open report **per project**.
 4. The PR gets the `verified-agent` label and a comment with the fee link. Decide in the dashboard; the PR gets
    `report-valid` (or junk) and a comment with the refund and anchor links.
 
-**[VERIFY on the first run]** that the App can comment and label on a PR **from a fork**. Apps act on the base repo, so
+**Gate mode** (Project settings → Pull request gate): an outsider PR is closed with instructions and reopens once its agent vouches and pays; junk closes it again. Uses the same Pull requests: Read and write permission.
 this should work (the fork restriction applies to Actions tokens, not Apps), but it isn't proven yet.
 
 ## 5. Give an AI agent the inbox as a tool (MCP)

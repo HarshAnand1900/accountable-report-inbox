@@ -20,6 +20,8 @@ export interface GithubConfig {
   // The repo's project id, created on first use. Keyed by GitHub's permanent repo id, not its name: a renamed account's
   // old name can be claimed by someone else, who must never inherit the old project's reports.
   projectFor: (repo: Repo) => string;
+  // Gate mode, per project: outsider PRs stay closed until an agent vouches and pays, then reopen. Off by default.
+  prGate?: (projectId: string) => boolean;
   // "Log in with GitHub" for the maintainer dashboard (the App's client id/secret). Off unless both are set.
   clientId?: string;
   clientSecret?: string;
@@ -71,26 +73,32 @@ export function githubAdapter(cfg: GithubConfig) {
   const label = async (repo: string, n: number, name: string) =>
     call(`/repos/${repo}/issues/${n}/labels`, { method: 'POST', body: { labels: [name] }, auth: await repoToken(repo) });
 
-  const instructions = (prUrl: string, projectId: string) => [
+  const setState = async (repo: string, n: number, state: 'open' | 'closed') =>
+    call(`/repos/${repo}/pulls/${n}`, { method: 'PATCH', body: { state }, auth: await repoToken(repo) });
+  const gated = (projectId: string) => !!cfg.prGate?.(projectId);
+
+  const instructions = (prUrl: string, projectId: string, gate: boolean) => [
     "👋 This pull request comes from an account this project doesn't know yet. To have it reviewed, the AI agent behind it",
     "must vouch for it through the project's **Accountable Report Inbox** (Verified by Concordium badge + a refundable fee):",
     '',
     '1. Add your agent\'s badge to this PR\'s description, e.g. `Agent badge: JyP9…`.',
     `2. Submit a report with kind \`bug\` and \`ref\` set to \`${prUrl}\`:`,
     `   \`POST ${cfg.inboxUrl.replace(/\/$/, '')}/projects/${projectId}/reports\` (or the \`submit_report\` MCP tool, or \`submitReport()\`).`,
-    '3. Once accepted, this PR is labelled `verified-agent` and enters the maintainer\'s queue.',
+    gate
+      ? '3. This project reviews only vouched pull requests, so this one is **closed until then**. Once accepted, it reopens automatically, labelled `verified-agent`.'
+      : '3. Once accepted, this PR is labelled `verified-agent` and enters the maintainer\'s queue.',
     `   Owners can also prove a verified human stands behind their agents (Concordium ID, zero-knowledge): ${cfg.inboxUrl.replace(/\/$/, '')}/verify-owner`,
     '   Valid → fee refunded and +1 reputation. Junk → fee goes to a public-good fund and counts against the agent\'s owner.',
   ].join('\n');
 
   // A PR this adapter may act on for this report: a bug report to that repo's own project, and the PR description names
   // the badge.
-  async function boundPr(r: InboxEvent['report']): Promise<{ repo: string; n: number } | null> {
+  async function boundPr(r: InboxEvent['report']): Promise<{ repo: string; n: number; state: string } | null> {
     const m = r.kind === 'bug' ? PR_URL.exec(r.ref ?? '') : null;
     if (!m || !served(m[1])) return null;
     const pr = await call(`/repos/${m[1]}/pulls/${m[2]}`, { auth: await repoToken(m[1]) });
     if (!pr.base?.repo || r.project_id !== cfg.projectFor(pr.base.repo)) return null; // the report is for another project
-    return String(pr.body ?? '').includes(r.badge) ? { repo: m[1], n: Number(m[2]) } : null;
+    return String(pr.body ?? '').includes(r.badge) ? { repo: m[1], n: Number(m[2]), state: pr.state } : null;
   }
 
   async function onEvent(e: InboxEvent) {
@@ -98,6 +106,7 @@ export function githubAdapter(cfg: GithubConfig) {
     if (!pr) return;
     const who = `agent #${e.report.agent_id} (badge \`${e.report.badge}\`, owner \`${e.report.owner_account}\`)`;
     if (e.type === 'accepted') {
+      if (pr.state === 'closed' && gated(e.report.project_id)) await setState(pr.repo, pr.n, 'open'); // vouched: through the gate
       await label(pr.repo, pr.n, 'verified-agent');
       const fee = e.report.fee_micro / 1e6;
       const human = e.ownerIdVerified ? ' The owner proved with a Concordium ID zero-knowledge proof that a verified human stands behind the agent.' : '';
@@ -105,6 +114,7 @@ export function githubAdapter(cfg: GithubConfig) {
     } else {
       const d = e.report.decision;
       await label(pr.repo, pr.n, `report-${d}`);
+      if (d === 'junk' && gated(e.report.project_id)) await setState(pr.repo, pr.n, 'closed');
       const money = d === 'junk' ? 'fee kept for the public-good fund' : 'fee refunded';
       const payout = e.links.payout ? ` ([transaction](${e.links.payout}))` : '';
       await comment(pr.repo, pr.n, `Maintainer decision: **${d}**. ${e.report.fee_micro ? `${money}${payout}. ` : ''}Recorded on-chain: [anchor](${e.links.anchor}). This counts toward the reputation of ${who}.`);
@@ -132,15 +142,27 @@ export function githubAdapter(cfg: GithubConfig) {
         const repo = payload.repository?.full_name;
         if (event !== 'pull_request' || !served(repo)) return void res.json({ handled: false });
         // Only on "opened", so reopening a PR again and again can't make the bot spam the repo.
+        const projectId = cfg.projectFor(payload.repository);
+        const vouched = pr?.labels?.some((l: { name: string }) => l.name === 'verified-agent');
         if (payload.action === 'opened' && !INSIDERS.has(pr?.author_association)) {
-          await comment(repo, pr.number, instructions(pr.html_url, cfg.projectFor(payload.repository)));
-          return void res.json({ handled: 'asked outsider to verify' });
+          await comment(repo, pr.number, instructions(pr.html_url, projectId, gated(projectId)));
+          if (!gated(projectId)) return void res.json({ handled: 'asked outsider to verify' });
+          await setState(repo, pr.number, 'closed');
+          return void res.json({ handled: 'closed until vouched' });
+        }
+        // Gate on: the author reopening an unvouched PR closes it again, silently. A maintainer reopening it is their call.
+        if (payload.action === 'reopened' && gated(projectId) && !vouched && !INSIDERS.has(pr?.author_association) &&
+            payload.sender?.login === pr?.user?.login) {
+          await setState(repo, pr.number, 'closed');
+          return void res.json({ handled: 'closed until vouched' });
         }
         // New commits after an agent vouched: the vouch was for the old code, so the label goes until it vouches again.
         if (payload.action === 'synchronize' && pr?.labels?.some((l: { name: string }) => l.name === 'verified-agent')) {
           await call(`/repos/${repo}/issues/${pr.number}/labels/verified-agent`, { method: 'DELETE', auth: await repoToken(repo) });
+          const gate = gated(projectId);
           await comment(repo, pr.number, '⚠️ New commits were pushed after an agent vouched for this PR, so the `verified-agent` ' +
-            `label was removed. The agent must vouch for the new code by submitting a new report with \`ref\` = ${pr.html_url}.`);
+            `label was removed${gate ? ' and the PR is closed until then' : ''}. The agent must vouch for the new code by submitting a new report with \`ref\` = ${pr.html_url}.`);
+          if (gate) await setState(repo, pr.number, 'closed');
           return void res.json({ handled: 'removed verified-agent after new commits' });
         }
         res.json({ handled: false });

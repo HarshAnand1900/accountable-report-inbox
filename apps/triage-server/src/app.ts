@@ -125,8 +125,12 @@ export function createApp(deps: Deps) {
   function feeFor(account: string, projectId?: string) {
     const p = policyFor(projectId);
     const record = db.ownerRecord(account, counted(projectId)); // the server's own records, never the request's claims
-    const tier = tierFor(record, p, db.recentDecisions(account, p.recentWindow, counted(projectId)));
-    return { record, tier, fee: tier === 'Blocked' ? null : p.tiers[tier].feeCcd, maxOpen: tier === 'Blocked' ? 0 : p.tiers[tier].maxOpenReports };
+    const earnedTier = tierFor(record, p, db.recentDecisions(account, p.recentWindow, counted(projectId)));
+    // The cheaper tiers are for owners who proved a verified human (Concordium ID, renewed every 30 days). Without a
+    // current proof, a good record still shows but pays the New fee. Only on inboxes that offer ID proofs.
+    const idNeeded = !!deps.identity && (earnedTier === 'Trusted' || earnedTier === 'Proven') && !identityOf(account).verified;
+    const tier: Tier = idNeeded ? 'New' : earnedTier;
+    return { record, tier, earnedTier, idNeeded, fee: tier === 'Blocked' ? null : p.tiers[tier].feeCcd, maxOpen: tier === 'Blocked' ? 0 : p.tiers[tier].maxOpenReports };
   }
 
   function requirementsFor(feeCcd: number) {
@@ -142,7 +146,7 @@ export function createApp(deps: Deps) {
   }
 
   // Every check that happens before any money moves. Cheapest checks first; each failure stops here.
-  type Admitted = { sub: Submission; agentId: number; fee: number; tier: Tier; signedVia: 'account' | 'cis8-agent-key' };
+  type Admitted = { sub: Submission; agentId: number; fee: number; tier: Tier; idNeeded: boolean; signedVia: 'account' | 'cis8-agent-key' };
   const claimed = new Map<string, number>(); // "owner project" → submissions in flight that will store a report
   // `storing`: this request carries a payment, so it will store a report unless something fails.
   async function admit(req: Request, res: Response, storing: boolean): Promise<Admitted | null> {
@@ -194,7 +198,7 @@ export function createApp(deps: Deps) {
     // An agent key must belong to this exact agent (cross-chain agent: its CIS-8004 external_reference is the key).
     if (agentHeader && linked?.agentId !== badge.agentId) return stop(res, 403, "Agent key is not this agent's external reference");
 
-    const { tier, fee, maxOpen } = feeFor(sub.ownerAccount, sub.projectId);
+    const { tier, fee, maxOpen, idNeeded } = feeFor(sub.ownerAccount, sub.projectId);
     if (fee === null) return stop(res, 403, 'This owner is blocked');
     // A report is stored only after the seconds-long settle, so requests still in flight hold a slot too; otherwise
     // parallel requests could each pass the limit. The check and the claim run with no await between them.
@@ -214,7 +218,7 @@ export function createApp(deps: Deps) {
       });
     }
 
-    return { sub, agentId: badge.agentId, fee, tier, signedVia: agentHeader ? 'cis8-agent-key' : 'account' };
+    return { sub, agentId: badge.agentId, fee, tier, idNeeded, signedVia: agentHeader ? 'cis8-agent-key' : 'account' };
   }
 
   function accept(a: Admitted, payment: { payer: string | null; tx: string | null }, paidMicro = Math.round(a.fee * 1_000_000)): ReportRow {
@@ -263,6 +267,7 @@ export function createApp(deps: Deps) {
         x402Version: 2,
         error: 'Payment required to submit a report',
         tier: a.tier,
+        ...(a.idNeeded ? { idNeeded: 'This owner earned a cheaper tier: prove a verified human once at /verify-owner to pay it' } : {}),
         resource: { url: req.originalUrl, description: `Refundable review fee (${a.fee} CCD)` },
         owner: ownerHint(req, a.sub.ownerAccount),
         accepts: [requirements],
@@ -420,13 +425,13 @@ export function createApp(deps: Deps) {
 
   app.get('/owners/:account/record', async (req, res) => {
     const account = String(req.params.account);
-    const { record, tier, fee } = feeFor(account); // counts and tier: trusted projects only
+    const { record, tier, earnedTier, idNeeded, fee } = feeFor(account); // counts and tier: trusted projects only
     const rows = db.ownerReports(account);
     const decisions: Record<string, unknown>[] = rows.map((r) => ({
       reportId: r.id, project: r.project_id, counts: trusted.includes(r.project_id), agentId: r.agent_id, kind: r.kind,
       status: r.status, decision: r.decision, contentHash: r.content_hash, anchor: txLink(r.anchor_tx), payout: txLink(r.payout_tx),
     }));
-    if (req.query.verify !== '1') return void res.json({ ownerAccount: account, identity: identityOf(account), ...record, tier, nextFeeCcd: fee, trustedProjects: trusted, decisions });
+    if (req.query.verify !== '1') return void res.json({ ownerAccount: account, identity: identityOf(account), ...record, tier, earnedTier, idNeeded, nextFeeCcd: fee, trustedProjects: trusted, decisions });
 
     const onChain = { valid: 0, junk: 0, duplicate: 0, expired: 0, unverified: 0 };
     for (const [i, r] of rows.entries()) {
@@ -436,7 +441,7 @@ export function createApp(deps: Deps) {
       if (verified) onChain[r.decision as keyof typeof onChain]++;
       else if (verified === false) onChain.unverified++;
     }
-    res.json({ ownerAccount: account, identity: identityOf(account), ...record, tier, nextFeeCcd: fee, trustedProjects: trusted, trustedAnchorers, onChain, decisions });
+    res.json({ ownerAccount: account, identity: identityOf(account), ...record, tier, earnedTier, idNeeded, nextFeeCcd: fee, trustedProjects: trusted, trustedAnchorers, onChain, decisions });
   });
 
   // Public stats for a project, so a maintainer's junk rate is visible too.
@@ -458,8 +463,8 @@ export function createApp(deps: Deps) {
   app.get('/directory', (_req, res) => {
     if (dirCache && now() - dirCache.at < 30_000) return void res.json(dirCache.body);
     const owners = db.allOwners().map((o) => {
-      const { record, tier, fee } = feeFor(o.account);
-      return { account: o.account, agents: o.agents, reports: o.reports, lastActivity: o.last, ...record, tier, nextFeeCcd: fee, idVerified: identityOf(o.account).verified };
+      const { record, tier, earnedTier, fee } = feeFor(o.account);
+      return { account: o.account, agents: o.agents, reports: o.reports, lastActivity: o.last, ...record, tier, earnedTier, nextFeeCcd: fee, idVerified: identityOf(o.account).verified };
     });
     const projects = db.allProjects().map((p) => ({ id: p.id, name: p.name, repo: p.github_repo, trusted: trusted.includes(p.id), ...statsOf(p.id) }));
     dirCache = { at: now(), body: { owners, projects, trustedProjects: trusted } };
@@ -471,18 +476,21 @@ export function createApp(deps: Deps) {
   app.get('/projects/:id/settings', (req, res) => {
     const id = String(req.params.id);
     if (!db.project(id) || !isAdmin(req, id)) return void fail(res, 401, "This project's maintainer login is required");
-    res.json({ fees: feesOf(policyFor(id)), defaults: feesOf(policy), limits: { newFeeMin: FEE_LIMITS.newFeeMin, feeMaxCcd: FEE_LIMITS.feeMaxCcd },
+    res.json({ fees: feesOf(policyFor(id)), prGate: !!db.project(id)!.pr_gate, defaults: feesOf(policy), limits: { paidFeeMin: FEE_LIMITS.paidFeeMin, feeMaxCcd: FEE_LIMITS.feeMaxCcd },
       junkFeesGoTo: db.project(id)!.keep_account ?? config.keepAccount });
   });
   app.put('/projects/:id/settings', (req, res) => {
     const id = String(req.params.id);
     if (!db.project(id) || !isAdmin(req, id)) return void fail(res, 401, "This project's maintainer login is required");
-    const f = req.body?.fees;
-    if (f === null) { db.setProjectFees(id, null); return void res.json({ fees: feesOf(policy) }); } // back to the defaults
-    const fees = { New: Number(f?.New), Trusted: Number(f?.Trusted), Proven: Number(f?.Proven) };
-    try { policyWithFees(fees); } catch (e) { return void fail(res, 400, (e as Error).message); }
-    db.setProjectFees(id, fees);
-    res.json({ fees });
+    const b = req.body ?? {};
+    if (!('fees' in b) && !('prGate' in b)) return void fail(res, 400, 'Send fees and/or prGate');
+    if ('fees' in b && b.fees !== null) {
+      const fees = { New: Number(b.fees?.New), Trusted: Number(b.fees?.Trusted), Proven: Number(b.fees?.Proven) };
+      try { policyWithFees(fees); } catch (e) { return void fail(res, 400, (e as Error).message); }
+      db.setProjectFees(id, fees);
+    } else if ('fees' in b) db.setProjectFees(id, null); // back to the defaults
+    if ('prGate' in b) db.setProjectGate(id, b.prGate === true);
+    res.json({ fees: feesOf(policyFor(id)), prGate: !!db.project(id)!.pr_gate });
   });
 
   // The web pages (plain HTML/CSS/JS in ./web): landing, the maintainer app, and the owner's ID proof page.

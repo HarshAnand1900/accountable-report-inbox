@@ -17,6 +17,8 @@ const pem = privateKey.export({ type: 'pkcs8', format: 'pem' }).toString();
 
 // Fake GitHub: checks the App JWT, hands out installation tokens, serves PR 7, records comments and labels.
 let prBody = '';
+let prState = 'open';
+let gateOn = false; // gate mode for the test project
 const calls: { method: string; path: string; body: any; auth: string }[] = [];
 const servers: { close(): void }[] = [];
 const fake = createServer((req, res) => {
@@ -48,7 +50,7 @@ const fake = createServer((req, res) => {
       return req.url!.startsWith('/app/') ? json(201, { token: 'inst-token', expires_at: new Date(Date.now() + 3600_000).toISOString() }) : json(200, { id: 42 });
     }
     if (auth !== 'inst-token') return json(401, { message: 'bad token' });
-    if (req.url === `/repos/${REPO}/pulls/7`) return json(200, { number: 7, body: prBody, base: { repo: { id: 101, full_name: REPO } } });
+    if (req.url === `/repos/${REPO}/pulls/7`) return json(200, { number: 7, state: prState, body: prBody, base: { repo: { id: 101, full_name: REPO } } });
     json(201, {});
   });
 }).listen(0);
@@ -61,7 +63,7 @@ const created = new Set<string>(); // projects the adapter asked the inbox to cr
 const projectFor = (repo: Repo) => { const id = `gh-${repo.id}`; created.add(id); return id; };
 const PROJECT = 'gh-101';
 // No allowlist: every repo the App is installed on is served (one server, many projects).
-const config = { appId: '123', privateKey: pem, webhookSecret: 'shh', inboxUrl: 'https://inbox.example', projectFor, api: fakeUrl, web: fakeUrl };
+const config = { appId: '123', privateKey: pem, webhookSecret: 'shh', inboxUrl: 'https://inbox.example', projectFor, api: fakeUrl, web: fakeUrl, prGate: () => gateOn };
 const gh = githubAdapter({ ...config, clientId: 'cid', clientSecret: 'csecret' });
 const app = express();
 gh.mount(app);
@@ -91,6 +93,8 @@ beforeEach(() => {
   calls.length = 0;
   created.clear();
   prBody = `Fixes the off-by-one.\n\nAgent badge: ${BADGE}`;
+  prState = 'open';
+  gateOn = false;
 });
 
 test('an outsider opening a PR gets instructions (authenticated as the App installation)', async () => {
@@ -216,4 +220,34 @@ test('refused codes and forged state get no session', async () => {
   assert.equal(forged.cb.status, 400);
   for (const r of [bad, forged]) assert.equal(r.session, undefined);
   assert.deepEqual(gh.sessionProjects(reqWith('inbox_session=' + 'a'.repeat(64))), []);
+});
+
+// ---- gate mode: outsider PRs stay closed until an agent vouches and pays ------------------------------------
+const patches = () => calls.filter((c) => c.method === 'PATCH' && c.path === `/repos/${REPO}/pulls/7`).map((c) => c.body.state);
+
+test('gate off: an outsider PR stays open (advisory labels only)', async () => {
+  await deliver('pull_request', prOpened('NONE'));
+  assert.deepEqual(patches(), []);
+});
+
+test('gate on: closed on open, reopened when vouched, closed again if marked junk', async () => {
+  gateOn = true;
+  const r = await deliver('pull_request', prOpened('NONE'));
+  assert.equal(r.body.handled, 'closed until vouched');
+  assert.match(posts()[0].body.body, /closed until then/);
+  prState = 'closed';
+  await gh.onEvent(event('accepted', report()));
+  assert.deepEqual(patches(), ['closed', 'open'], 'reopened once the agent paid');
+  await gh.onEvent(event('decided', report({ decision: 'junk' })));
+  assert.deepEqual(patches(), ['closed', 'open', 'closed']);
+});
+
+test('gate on: the author reopening an unvouched PR is closed again; a maintainer reopening it is left alone', async () => {
+  gateOn = true;
+  const reopened = (sender: string, labels: string[] = []) => ({ action: 'reopened', sender: { login: sender }, repository: { id: 101, full_name: REPO },
+    pull_request: { number: 7, html_url: `https://github.com/${REPO}/pull/7`, author_association: 'NONE', user: { login: 'outsider' }, labels: labels.map((name) => ({ name })) } });
+  await deliver('pull_request', reopened('outsider'));
+  await deliver('pull_request', reopened('maria'));
+  await deliver('pull_request', reopened('outsider', ['verified-agent']));
+  assert.deepEqual(patches(), ['closed'], 'only the unvouched author reopen is undone');
 });

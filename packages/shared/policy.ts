@@ -19,10 +19,10 @@ export interface Policy {
 
 // Limits a project cannot override past. Stops a maintainer from switching off the spam defense.
 export const LIMITS = {
-  newFeeMin: 1,          // New fee must be at least this
+  paidFeeMin: 50,        // New and Trusted fees must be at least this (CCD); only Proven may be free
   newMaxOpenMax: 1,      // New can have at most this many open reports
   blockAfterJunkMax: 5,  // block threshold can be at most this
-  feeMaxCcd: 100,        // no tier fee above this (stops typos like 5000)
+  feeMaxCcd: 150,        // no tier fee above this (stops typos like 5000)
 };
 
 export type FeeSettings = Record<'New' | 'Trusted' | 'Proven', number>;
@@ -37,14 +37,14 @@ export const policyWithFees = (fees: FeeSettings): Policy => effectivePolicy({
 });
 
 export const DEFAULT_POLICY: Policy = {
-  version: 2, // v2: recent window, duplicates count half toward blocking, any recent junk demotes Proven
+  version: 3, // v3: Trusted/Proven fees need a current Concordium ID proof. v2: recent window, duplicates half, recent junk demotes Proven
   blockAfterJunk: 3,
   recentWindow: 10,
   trustedMinValid: 3,
   provenMinValid: 10,
   tiers: {
-    New: { feeCcd: 5, maxOpenReports: 1 },
-    Trusted: { feeCcd: 2, maxOpenReports: 5 },
+    New: { feeCcd: 100, maxOpenReports: 1 },
+    Trusted: { feeCcd: 50, maxOpenReports: 5 },
     Proven: { feeCcd: 0, maxOpenReports: 10 },
   },
 };
@@ -65,8 +65,8 @@ export function effectivePolicy(overrides: Partial<Policy> = {}): Policy {
   if (p.tiers.Trusted.feeCcd > p.tiers.New.feeCcd || p.tiers.Proven.feeCcd > p.tiers.Trusted.feeCcd) {
     throw new Error('Fees must not rise with reputation: New ≥ Trusted ≥ Proven');
   }
-  if (p.tiers.New.feeCcd < LIMITS.newFeeMin) {
-    throw new Error(`New fee must be at least ${LIMITS.newFeeMin}, got ${p.tiers.New.feeCcd}`);
+  if (p.tiers.New.feeCcd < LIMITS.paidFeeMin || p.tiers.Trusted.feeCcd < LIMITS.paidFeeMin) {
+    throw new Error(`New and Trusted fees must be at least ${LIMITS.paidFeeMin} CCD, got ${p.tiers.New.feeCcd} and ${p.tiers.Trusted.feeCcd}`);
   }
   if (p.tiers.New.maxOpenReports > LIMITS.newMaxOpenMax) {
     throw new Error(`New max open reports must be at most ${LIMITS.newMaxOpenMax}, got ${p.tiers.New.maxOpenReports}`);

@@ -48,14 +48,15 @@ test('an unknown transaction hash reads as unknown', async () => {
   assert.equal(await chain.txState('0'.repeat(64)), 'unknown');
 });
 
-test('ID proofs: the 18+ statement is built from the identity providers really on testnet; junk presentations are refused', async () => {
+test('ID proofs: the default statement (identity document still valid) is built from the identity providers really on testnet; junk presentations are refused', async () => {
   const { identityProofs } = await import('../src/identity.ts');
   const { ConcordiumGRPCNodeClient, credentials } = await import('@concordium/web-sdk/nodejs');
   const id = identityProofs(new ConcordiumGRPCNodeClient('grpc.testnet.concordium.com', 20000, credentials.createSsl()), 'Testnet');
   const [s] = (await id.statements()) as any[];
   assert.ok(s.idQualifier.issuers.includes(0), 'Concordium testnet IP is accepted');
   assert.equal(s.statement[0].type, 'AttributeInRange');
-  assert.equal(s.statement[0].attributeTag, 'dob');
+  assert.equal(s.statement[0].attributeTag, 'idDocExpiresAt');
+  assert.equal(((await id.statements('age')) as any[])[0].statement[0].attributeTag, 'dob', 'the 18+ claim is still available');
   const r = await id.verify('4euPK8NZGKNWJrn5XkqwT8WPatB6HZ4y3iLNPsNK9tGSr1kYtk', 'aa'.repeat(32), [s], '{"not":"a presentation"}');
   assert.ok('error' in r);
 });

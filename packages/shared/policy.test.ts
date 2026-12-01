@@ -7,21 +7,21 @@ test('no overrides returns the default policy', () => {
     assert.deepEqual(effectivePolicy(), DEFAULT_POLICY);
 });
 
-test('valid override (New fee 3) is accepted', () => {
+test('valid override (New fee 120) is accepted', () => {
   const p = effectivePolicy({
-    tiers: { ...DEFAULT_POLICY.tiers, New: {feeCcd: 3, maxOpenReports: 1} },
+    tiers: { ...DEFAULT_POLICY.tiers, New: {feeCcd: 120, maxOpenReports: 1} },
   });
-  assert.equal(p.tiers.New.feeCcd, 3);
+  assert.equal(p.tiers.New.feeCcd, 120);
   assert.equal(p.tiers.Trusted.feeCcd, DEFAULT_POLICY.tiers.Trusted.feeCcd);
 });
 
-test('project fees: must not rise with reputation, stay within 0..100, New at least 1', () => {
-  assert.equal(policyWithFees({ New: 3, Trusted: 1.5, Proven: 0 }).tiers.Trusted.feeCcd, 1.5);
-  assert.throws(() => policyWithFees({ New: 3, Trusted: 4, Proven: 0 }), /must not rise/);
-  assert.throws(() => policyWithFees({ New: 3, Trusted: 1, Proven: 2 }), /must not rise/);
-  assert.throws(() => policyWithFees({ New: 101, Trusted: 1, Proven: 0 }), /between 0 and 100/);
-  assert.throws(() => policyWithFees({ New: NaN, Trusted: 1, Proven: 0 }), /between 0 and 100/);
-  assert.throws(() => policyWithFees({ New: 0.5, Trusted: 0, Proven: 0 }), /at least 1/);
+test('project fees: must not rise with reputation, stay within 0..150, New and Trusted at least 50', () => {
+  assert.equal(policyWithFees({ New: 120, Trusted: 50.5, Proven: 0 }).tiers.Trusted.feeCcd, 50.5);
+  assert.throws(() => policyWithFees({ New: 60, Trusted: 70, Proven: 0 }), /must not rise/);
+  assert.throws(() => policyWithFees({ New: 100, Trusted: 50, Proven: 60 }), /must not rise/);
+  assert.throws(() => policyWithFees({ New: 151, Trusted: 50, Proven: 0 }), /between 0 and 150/);
+  assert.throws(() => policyWithFees({ New: NaN, Trusted: 50, Proven: 0 }), /between 0 and 150/);
+  assert.throws(() => policyWithFees({ New: 49, Trusted: 49, Proven: 0 }), /at least 50/);
 });
 
 test('bad override (New fee 0) throws', () => {

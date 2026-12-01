@@ -7,7 +7,7 @@ lets unknown AI agents in, but only accountably. An agent must hold a **Verified
 owns it), must **sign** its submission, and must pay a small **refundable fee over x402** (gas paid by a sponsor). A
 **human maintainer** (Maria) marks each report **valid** (fee refunded, owner +1 valid), **duplicate** (refunded, no
 points) or **junk** (fee goes to a public-good account, owner +1 junk). Every decision is **anchored on-chain**
-(RegisterData). The owner's track record sets their next fee: New 5 CCD, Trusted 2 CCD, Proven 0 CCD, or Blocked.
+(RegisterData). The owner's track record sets their next fee: New 100 CCD, Trusted 50 CCD, Proven 0 CCD (Trusted and Proven need a current ID proof), or Blocked.
 Everything is real on Concordium **testnet**, and every transaction has a CCDExplorer link.
 
 The dashboard is **Maria's screen**. It's what judges watch in the demo video while she decides. It is the only UI in the
@@ -122,8 +122,8 @@ Refunds reports with no decision after 30 days. Returns `{ "expired": [ids] }`.
 - **Bad** = junk + ½ × duplicates. **Recent** = the owner's last 10 decisions.
 - **Blocked:** bad ≥ 3 and bad > valid overall, or bad ≥ 3 within the recent 10.
 - **Proven (0 CCD, 10 open):** 10+ valid and no junk in the recent 10.
-- **Trusted (2 CCD, 5 open):** 3+ valid.
-- **New (5 CCD, 1 open):** everyone else.
+- **Trusted (50 CCD, 5 open):** 3+ valid and a current ID proof.
+- **New (100 CCD, 1 open):** everyone else.
 
 ## Auth
 

@@ -213,11 +213,11 @@ test("someone else's badge gives 403 (spammer borrowing Dev's badge)", async () 
   assert.match(r.body.error, /does not belong/);
 });
 
-test('verified new owner gets 402 asking 5 CCD; claimed counts in the body are ignored', async () => {
+test('verified new owner gets 402 asking 100 CCD; claimed counts in the body are ignored', async () => {
   const r = await submit(submission(), { extra: { validCount: 10, junkCount: 0 } });
   assert.equal(r.status, 402);
   assert.equal(r.body.tier, 'New');
-  assert.equal(r.body.accepts[0].amount, '5000000');
+  assert.equal(r.body.accepts[0].amount, '100000000');
   assert.equal(r.body.accepts[0].payTo, PAY_TO);
   assert.equal(r.body.accepts[0].extra.feePayer, 'sponsor');
 });
@@ -245,7 +245,7 @@ test('valid payment: 201, report stored IN_QUEUE with fee and payment tx', async
   const id = await paidReport();
   const r = db.report(id)!;
   assert.equal(r.status, 'IN_QUEUE');
-  assert.equal(r.fee_micro, 5_000_000);
+  assert.equal(r.fee_micro, 100_000_000);
   assert.equal(r.payer, DEV);
   assert.equal(r.agent_id, 1565);
   assert.equal(r.payment_tx, 'a'.repeat(64));
@@ -295,7 +295,7 @@ test('valid: fee refunded to the payer, decision anchored, owner +1 valid', asyn
   assert.equal(r.body.complete, true);
   assert.equal(r.body.report.status, 'ANCHORED');
   const [transfer, anchor] = sent;
-  assert.deepEqual([transfer.kind, transfer.to, transfer.micro], ['transfer', DEV, 5_000_000]);
+  assert.deepEqual([transfer.kind, transfer.to, transfer.micro], ['transfer', DEV, 100_000_000]);
   assert.match(transfer.memo!, /refund report/);
   const rec = JSON.parse(anchor.data!.slice(3));
   assert.deepEqual([rec.r, rec.p, rec.a, rec.o, rec.d], [id, 'demo', 1565, DEV, 'valid']);
@@ -308,7 +308,7 @@ test('junk: fee goes to the public-good account, owner +1 junk', async () => {
   verifyReply.payer = settleReply.payer = SPAMMER;
   const id = await paidReport(submission({ ownerAccount: SPAMMER, badge: 'spamBadge' }));
   await decide(id, 'junk');
-  assert.deepEqual([sent[0].to, sent[0].micro], [KEEP, 5_000_000]);
+  assert.deepEqual([sent[0].to, sent[0].micro], [KEEP, 100_000_000]);
   assert.match(sent[0].memo!, /keep report/);
   assert.equal(db.ownerRecord(SPAMMER).junkCount, 1);
 });
@@ -365,17 +365,19 @@ test('if the node reports a different hash, that one is saved and a later retry 
   assert.equal(sent.filter((s) => s.kind === 'transfer').length, 1, 'refund sent exactly once');
 });
 
-test('reputation changes the fee: 3 valid reports make the owner Trusted (2 CCD)', async () => {
+test('reputation changes the fee: 3 valid reports make the owner Trusted (50 CCD)', async () => {
+  db.setOwnerIdentity(DEV, 0, clock, 'doc'); // cheaper tiers need a current ID proof (tested below)
   for (let i = 0; i < 3; i++) {
     settleReply = { ...settleReply, transaction: String(i).repeat(64) };
     await decide(await paidReport(), 'valid');
   }
   const r = await submit(submission());
   assert.equal(r.body.tier, 'Trusted');
-  assert.equal(r.body.accepts[0].amount, '2000000');
+  assert.equal(r.body.accepts[0].amount, '50000000');
 });
 
-test('a good name cannot be spent: one junk drops Proven (free) to Trusted (2 CCD)', async () => {
+test('a good name cannot be spent: one junk drops Proven (free) to Trusted (50 CCD)', async () => {
+  db.setOwnerIdentity(DEV, 0, clock, 'doc');
   for (let i = 0; i < 10; i++) {
     settleReply = { ...settleReply, transaction: (i + 10).toString(16).padStart(64, '0') };
     const s = submission();
@@ -388,6 +390,21 @@ test('a good name cannot be spent: one junk drops Proven (free) to Trusted (2 CC
   const r = await submit(submission());
   assert.equal(r.status, 402);
   assert.equal(r.body.tier, 'Trusted');
+});
+
+test('a cheaper tier needs a current ID proof: without one the owner pays the New fee, with one the earned fee', async () => {
+  for (let i = 0; i < 3; i++) {
+    settleReply = { ...settleReply, transaction: String(i + 5).repeat(64) };
+    await decide(await paidReport(), 'valid');
+  }
+  const without = await submit(submission());
+  assert.deepEqual([without.body.tier, without.body.accepts[0].amount], ['New', '100000000']);
+  assert.match(without.body.idNeeded, /verify-owner/);
+  const rec = await (await fetch(`${base}/owners/${DEV}/record`)).json();
+  assert.deepEqual([rec.tier, rec.earnedTier, rec.idNeeded], ['New', 'Trusted', true], 'the earned tier still shows');
+  db.setOwnerIdentity(DEV, 0, clock, 'doc');
+  const withId = await submit(submission());
+  assert.deepEqual([withId.body.tier, withId.body.accepts[0].amount, withId.body.idNeeded], ['Trusted', '50000000', undefined]);
 });
 
 test('each report records how it was signed (account key or CIS-8 agent key)', async () => {
@@ -434,22 +451,25 @@ test('a GitHub login session manages its own project only, never server-wide rou
 test('a maintainer sets the project fees within the limits; the fund stays fixed; the 402 uses the new fee', async () => {
   const put = (body: unknown, headers: object = admin) =>
     fetch(`${base}/projects/demo/settings`, { method: 'PUT', headers: { ...headers, 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
-  assert.equal((await put({ fees: { New: 3, Trusted: 1, Proven: 0 } }, {})).status, 401, 'login or token required');
-  for (const fees of [{ New: 0.5, Trusted: 0, Proven: 0 }, { New: 3, Trusted: 4, Proven: 0 }, { New: 500, Trusted: 1, Proven: 0 }, { New: 'x', Trusted: 1, Proven: 0 }])
+  assert.equal((await put({ fees: { New: 120, Trusted: 60, Proven: 0 } }, {})).status, 401, 'login or token required');
+  for (const fees of [{ New: 40, Trusted: 40, Proven: 0 }, { New: 60, Trusted: 70, Proven: 0 }, { New: 500, Trusted: 60, Proven: 0 }, { New: 'x', Trusted: 60, Proven: 0 }, { New: 120, Trusted: 20, Proven: 0 }])
     assert.equal((await put({ fees })).status, 400, JSON.stringify(fees));
 
-  const ok = await put({ fees: { New: 2.5, Trusted: 1, Proven: 0 }, junkFeesGoTo: 'maintainer-own-account' });
+  const ok = await put({ fees: { New: 120, Trusted: 60, Proven: 0 }, junkFeesGoTo: 'maintainer-own-account' });
   assert.equal(ok.status, 200);
   const s = await (await fetch(`${base}/projects/demo/settings`, { headers: admin })).json();
-  assert.deepEqual(s.fees, { New: 2.5, Trusted: 1, Proven: 0 });
+  assert.deepEqual(s.fees, { New: 120, Trusted: 60, Proven: 0 });
   assert.equal(s.junkFeesGoTo, KEEP, 'the fund cannot be changed through settings');
   assert.deepEqual((await (await fetch(`${base}/projects/demo/stats`)).json()).fees, s.fees, 'fees are public');
 
   const r = await submit(submission()); // DEV is New
   assert.equal(r.status, 402);
-  assert.equal(r.body.accepts[0].amount, '2500000', 'asks 2.5 CCD in microCCD');
+  assert.equal(r.body.accepts[0].amount, '120000000', 'asks 120 CCD in microCCD');
 
-  assert.deepEqual((await (await put({ fees: null })).json()).fees, { New: 5, Trusted: 2, Proven: 0 }, 'reset to defaults');
+  assert.deepEqual((await (await put({ fees: null })).json()).fees, { New: 100, Trusted: 50, Proven: 0 }, 'reset to defaults');
+  assert.equal((await put({})).status, 400, 'nothing to change');
+  assert.equal((await (await put({ prGate: true })).json()).prGate, true, 'gate mode on, fees untouched');
+  assert.equal((await (await fetch(`${base}/projects/demo/settings`, { headers: admin })).json()).prGate, true);
 });
 
 test('each GitHub repo gets one project keyed by its permanent id; a rename keeps the project', async () => {
@@ -502,6 +522,7 @@ test('the open-report limit is per project: one slow maintainer does not lock an
 });
 
 test("self-dealing: valid decisions in an untrusted project count only inside it", async () => {
+  db.setOwnerIdentity(DEV, 0, clock, 'doc');
   db.addProject('farm', 'My own repo');
   for (let i = 0; i < 10; i++) {
     settleReply = { ...settleReply, transaction: String(i).padStart(64, 'f') };
@@ -513,7 +534,7 @@ test("self-dealing: valid decisions in an untrusted project count only inside it
   assert.equal((await submit(submission({ projectId: 'farm' }), { path: '/projects/farm/reports' })).status, 201, 'Proven, free, inside the farm');
   const elsewhere = await submit(submission());
   assert.equal(elsewhere.status, 402, 'still New on a trusted project');
-  assert.equal(elsewhere.body.accepts[0].amount, '5000000');
+  assert.equal(elsewhere.body.accepts[0].amount, '100000000');
   const rec = await (await fetch(`${base}/owners/${DEV}/record`)).json();
   assert.equal(rec.validCount, 0, 'the public record counts trusted projects only');
   assert.equal(rec.decisions[0].counts, false);
@@ -541,14 +562,14 @@ test('a flood from one address gets 429 before any chain or registry call', asyn
 });
 
 test('confirm accepts a payment made before the maintainer lowered the fee, and refunds what was paid', async () => {
-  const put = await fetch(`${base}/projects/demo/settings`, { method: 'PUT', headers: admin, body: JSON.stringify({ fees: { New: 2, Trusted: 1, Proven: 0 } }) });
+  const put = await fetch(`${base}/projects/demo/settings`, { method: 'PUT', headers: admin, body: JSON.stringify({ fees: { New: 60, Trusted: 50, Proven: 0 } }) });
   assert.equal(put.status, 200);
-  onChainMicro = 5_000_000; // paid at the old 5 CCD fee
+  onChainMicro = 100_000_000; // paid at the old 100 CCD fee
   const r = await submit(submission(), { path: '/projects/demo/reports/confirm', extra: { transaction: 'c'.repeat(64) } });
   assert.equal(r.status, 201);
-  assert.equal(db.report(r.body.reportId)!.fee_micro, 5_000_000);
+  assert.equal(db.report(r.body.reportId)!.fee_micro, 100_000_000);
   await decide(r.body.reportId, 'valid');
-  assert.equal(sent.find((s) => s.kind === 'transfer')!.micro, 5_000_000);
+  assert.equal(sent.find((s) => s.kind === 'transfer')!.micro, 100_000_000);
 });
 
 test('3 junk reports block the owner', async () => {
@@ -690,7 +711,7 @@ test('public directory lists owners (trusted-project counts, ID status) and proj
   const dev = d.owners.find((o: any) => o.account === DEV);
   assert.deepEqual([dev.validCount, dev.tier, dev.idVerified, dev.agents], [1, 'New', false, [1565]]);
   const demo = d.projects.find((p: any) => p.id === 'demo');
-  assert.deepEqual([demo.trusted, demo.valid, demo.fees.New], [true, 1, 5]);
+  assert.deepEqual([demo.trusted, demo.valid, demo.fees.New], [true, 1, 100]);
   assert.equal(d.projects.find((p: any) => p.id === 'gh-77').trusted, false);
   assert.doesNotMatch(JSON.stringify(d), /Heap overflow|Steps to reproduce/, 'no report titles or text');
 });

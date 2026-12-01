@@ -8,7 +8,7 @@ import { submitReport } from './submit-report.ts';
 
 const env = process.env;
 const INBOX = env.TRIAGE_URL ?? 'http://localhost:3000';
-const MAX_FEE = Number(env.MAX_FEE_CCD ?? 5); // the agent may not spend more than this per report
+const MAX_FEE = Number(env.MAX_FEE_CCD ?? 150); // the agent may not spend more than this per report
 
 const tools = [
   {

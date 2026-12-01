@@ -15,7 +15,7 @@ export interface SubmitOptions {
   accountKey: string;      // that account's signing key (hex)
   badge: string;           // the agent's Verified by Concordium badge
   agentKey?: string;       // optional: the agent's own ed25519 key (PKCS#8 hex), linked on CIS-8; signs instead of the account
-  maxFeeCcd?: number;      // never pay more than this (default 10 CCD)
+  maxFeeCcd?: number;      // never pay more than this (default 150 CCD, the inbox fee ceiling)
   verifyInbox?: boolean;   // check that the fee goes to an account with a valid agent badge (default true)
   registryUrl?: string;
   log?: (message: string) => void;
@@ -73,7 +73,7 @@ export async function submitReport(report: Report, o: SubmitOptions): Promise<Su
   const feeCcd = Number(option?.amount) / 1e6;
   const refuse = (error: string): SubmitResult => (log(`not paying: ${error}`), { ok: false, status: 0, body: { error, inbox: firstBody } });
   if (!option || (option.asset && option.asset.toUpperCase() !== 'CCD')) return refuse('unsupported payment option');
-  if (!(feeCcd >= 0) || feeCcd > (o.maxFeeCcd ?? 10)) return refuse(`fee ${feeCcd} CCD is above the limit of ${o.maxFeeCcd ?? 10} CCD`);
+  if (!(feeCcd >= 0) || feeCcd > (o.maxFeeCcd ?? 150)) return refuse(`fee ${feeCcd} CCD is above the limit of ${o.maxFeeCcd ?? 10} CCD`);
   let inboxAgent: number | null = null;
   if (o.verifyInbox !== false) {
     inboxAgent = await inboxAgentOf(option.payTo, o.registryUrl).catch(() => null);

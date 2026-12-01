@@ -29,7 +29,7 @@ node --env-file=.env apps/triage-server/src/server.ts
 Site: http://localhost:3000 · maintainer app: http://localhost:3000/app (Log in with GitHub, or "Use a maintainer token instead" with `ADMIN_TOKEN`).
 
 ```bash
-# Dev's agent submits a good security report (pays the New-tier fee of 5 CCD via x402)
+# Dev's agent submits a good security report (pays the New-tier fee of 100 CCD via x402)
 node --env-file=.env apps/reporter-agent/src/report.ts apps/reporter-agent/reports/security.json
 
 # Spammer submits slop

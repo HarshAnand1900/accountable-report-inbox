@@ -239,7 +239,7 @@ function statusChip(r) {
 }
 function renderQueue() {
   const st = S.stats || {};
-  const fees = st.fees || { New: 5, Trusted: 2, Proven: 0 };
+  const fees = st.fees || { New: 100, Trusted: 50, Proven: 0 };
   const open = S.reports.filter((r) => r.status === 'IN_QUEUE');
   const q = S.q.toLowerCase();
   const rows = S.reports.filter((r) =>
@@ -534,7 +534,7 @@ function renderOwner(account) {
   }
   if (rec.error) return h('div', { style: 'display:flex;flex-direction:column;gap:24px' }, head, h('div', { class: 'card bad', style: 'padding:24px' }, rec.error));
   const agents = [...new Set(rec.decisions.map((d) => d.agentId))];
-  const fees = { New: 5, Trusted: 2, Proven: 0 };
+  const fees = { New: 100, Trusted: 50, Proven: 0 };
   const bad = rec.junkCount + rec.duplicateCount / 2;
   const toTrusted = Math.max(0, 3 - rec.validCount), toProven = Math.max(0, 10 - rec.validCount);
   const progress = rec.tier === 'New' ? [rec.validCount / 3, `${toTrusted} more valid to reach Trusted`] : rec.tier === 'Trusted' ? [rec.validCount / 10, `${toProven} more valid to reach Proven`] : rec.tier === 'Proven' ? [1, 'Top tier: free submissions'] : [0, 'Blocked: too many bad decisions'];
@@ -554,10 +554,12 @@ function renderOwner(account) {
                 rec.identity?.verified ? h('span', { class: 'chip ok', title: rec.identity.proves + ', valid until ' + new Date(rec.identity.validUntil).toLocaleDateString() }, 'Verified human · Concordium ID') : h('a', { class: 'chip neu', href: '/verify-owner' }, rec.identity?.expiredAt ? 'ID proof expired · renew ↗' : 'ID not proved yet · verify ↗'),
                 h('span', { class: 'chip neu' }, `${rec.onChain?.valid ?? 0} valid confirmed on-chain`)))),
           h('div', { class: 'float', style: 'flex:1 1 300px;min-width:0;padding:24px' },
-            h('div', { style: 'display:flex;justify-content:space-between;align-items:center' }, h('span', { class: 'mono muted', style: 'font-size:11px;letter-spacing:.06em' }, 'CURRENT TIER'), h('span', { class: 'chip neu mono' }, 'POLICY v2')),
+            h('div', { style: 'display:flex;justify-content:space-between;align-items:center' }, h('span', { class: 'mono muted', style: 'font-size:11px;letter-spacing:.06em' }, 'CURRENT TIER'), h('span', { class: 'chip neu mono' }, 'POLICY v3')),
             h('div', { style: 'display:flex;justify-content:space-between;align-items:baseline;margin-top:10px' }, h('span', { class: 'serif', style: 'font-size:48px;line-height:1' + (rec.tier === 'Blocked' ? ';color:var(--bad)' : '') }, rec.tier),
               h('span', { class: 'mono', style: 'font-size:20px' }, rec.nextFeeCcd == null ? '—' : rec.nextFeeCcd + ' CCD')),
-            h('p', { class: 'muted', style: 'font-size:13px;margin:12px 0 10px' }, progress[1]),
+            rec.idNeeded
+              ? h('p', { style: 'font-size:13px;margin:12px 0 10px' }, `Earned ${rec.earnedTier}: `, h('a', { href: '/verify-owner' }, 'prove a verified human'), ` to pay its fee.`)
+              : h('p', { class: 'muted', style: 'font-size:13px;margin:12px 0 10px' }, progress[1]),
             h('div', { style: 'height:8px;border-radius:4px;background:var(--neuBg)' }, h('div', { style: `width:${Math.round(Math.min(1, progress[0]) * 100)}%;height:8px;border-radius:4px;background:#A6F07C` })),
             h('p', { class: 'muted', style: 'font-size:12px;margin:10px 0 0' }, 'Default fees; a project may set its own.'))),
         h('div', { style: 'display:grid;grid-template-columns:repeat(auto-fit,minmax(170px,1fr));gap:16px' },
@@ -587,9 +589,9 @@ function renderOwner(account) {
           h('p', { style: 'margin:10px 0 0;font-size:14px;line-height:1.6;color:#C9C9C2;max-width:620px' }, 'This record shows decisions, agent IDs, project IDs and transaction links. Report titles, descriptions and maintainer credentials stay private.'))),
       h('aside', { style: 'flex:1 1 320px;min-width:0;display:flex;flex-direction:column;gap:24px' },
         h('section', { class: 'card', style: 'padding:24px' },
-          h('div', { style: 'display:flex;justify-content:space-between;align-items:center' }, h('h2', { style: 'margin:0;font-size:17px;font-weight:600' }, 'Better reports. Lower fees.'), h('span', { class: 'chip neu mono' }, 'v2')),
+          h('div', { style: 'display:flex;justify-content:space-between;align-items:center' }, h('h2', { style: 'margin:0;font-size:17px;font-weight:600' }, 'Better reports. Lower fees.'), h('span', { class: 'chip neu mono' }, 'v3')),
           h('div', { style: 'display:flex;flex-direction:column;gap:8px;margin-top:16px' },
-            [['New', 'Everyone else · 1 open', fees.New + ' CCD', '#A6F07C'], ['Trusted', '3+ valid · 5 open', fees.Trusted + ' CCD', '#AEB6FF'], ['Proven', '10+ valid, no recent junk · 10 open', fees.Proven + ' CCD', '#8DD9F0'], ['Blocked', '3+ bad and more bad than valid', 'No submissions', '#F79A3B']]
+            [['New', 'Everyone else · 1 open', fees.New + ' CCD', '#A6F07C'], ['Trusted', '3+ valid · ID proof · 5 open', fees.Trusted + ' CCD', '#AEB6FF'], ['Proven', '10+ valid, no recent junk · ID proof', fees.Proven + ' CCD', '#8DD9F0'], ['Blocked', '3+ bad and more bad than valid', 'No submissions', '#F79A3B']]
               .map(([n, rule, fee, bar]) => h('div', { style: 'display:flex;align-items:center;gap:12px;padding:12px 14px;border-radius:12px;' + (n === rec.tier ? 'background:var(--okSoft);box-shadow:inset 0 0 0 1px var(--okLine)' : 'background:var(--surface2)') },
                 h('span', { style: `width:8px;height:32px;border-radius:4px;background:${bar}` }),
                 h('div', { style: 'flex:1' }, h('div', { style: 'font-size:14px;font-weight:600' + (n === 'Blocked' ? ';color:var(--bad)' : '') }, n + (n === rec.tier ? ' · here' : '')), h('div', { class: 'muted', style: 'font-size:12px' }, rule)),
@@ -640,6 +642,21 @@ function renderSettings() {
       S.me?.installUrl ? h('a', { class: 'pill pill-line', href: S.me.installUrl, target: '_blank', rel: 'noopener' }, 'Add another repository') : null)));
   const fees = h('section', { class: 'card', style: 'padding:28px;display:flex;flex-direction:column;gap:14px' }, h('h2', { style: 'margin:0;font-size:18px;font-weight:600' }, 'Fees'), h('div', { class: 'muted' }, 'Loading…'));
   page.append(fees);
+  // Gate mode: a real gate for pull requests, built on GitHub's own close/reopen.
+  const gate = h('section', { class: 'card', style: 'padding:28px;display:flex;flex-direction:column;gap:14px' }, h('h2', { style: 'margin:0;font-size:18px;font-weight:600' }, 'Pull request gate'), h('div', { class: 'muted' }, 'Loading…'));
+  page.append(gate);
+  const fillGate = (on) => {
+    const box = h('input', { type: 'checkbox', checked: on || null, style: 'width:20px;height:20px;margin:2px 0 0;accent-color:#22B05E' });
+    box.onchange = async () => {
+      try { const r = await api(`/projects/${encodeURIComponent(S.project)}/settings`, { method: 'PUT', body: JSON.stringify({ prGate: box.checked }) }); settingsCache = { ...settingsCache, prGate: r.prGate }; toast(r.prGate ? 'Gate on: outsider PRs wait for a vouch' : 'Gate off: labels only'); }
+      catch (e) { box.checked = !box.checked; toast(e.message); }
+    };
+    put(gate, h('h2', { style: 'margin:0;font-size:18px;font-weight:600' }, 'Pull request gate'),
+      h('label', { style: 'display:flex;gap:12px;align-items:start;font-size:14px;line-height:1.5;padding:14px 16px;border-radius:14px;background:var(--surface2);cursor:pointer' }, box,
+        h('span', null, h('b', { style: 'font-weight:600' }, 'Hold outsider pull requests until an agent vouches'), h('br'),
+          h('span', { class: 'muted', style: 'font-size:13px' }, 'On: a pull request from someone outside the project is closed with instructions, and reopens automatically, labelled verified-agent, once its agent pays the refundable fee. Junk closes it again. Off: the bot only comments and labels.'))));
+  };
+  api(`/projects/${encodeURIComponent(S.project)}/settings`).then((s) => fillGate(s.prGate), (e) => put(gate, h('div', { class: 'bad', style: 'border-radius:12px;padding:12px' }, e.message)));
   const fill = (s) => {
     const inputs = {};
     const msg = h('p', { class: 'muted', style: 'margin:0;font-size:13px', role: 'status' });
@@ -655,7 +672,7 @@ function renderSettings() {
       msg,
       h('div', { class: 'soft', style: 'border-radius:14px;padding:4px 16px' },
         h('div', { class: 'kv' }, h('span', { class: 'muted' }, 'Rule'), h('span', null, 'New ≥ Trusted ≥ Proven: a better record never costs more')),
-        h('div', { class: 'kv' }, h('span', { class: 'muted' }, 'Limits'), h('span', null, `New at least ${s.limits.newFeeMin} CCD · none above ${s.limits.feeMaxCcd} CCD`)),
+        h('div', { class: 'kv' }, h('span', { class: 'muted' }, 'Limits'), h('span', null, `New and Trusted ${s.limits.paidFeeMin}–${s.limits.feeMaxCcd} CCD · Proven 0–${s.limits.feeMaxCcd} CCD`)),
         h('div', { class: 'kv' }, h('span', { class: 'muted' }, 'Junk fees go to'), h('span', { class: 'mono', style: 'font-size:12px;overflow-wrap:anywhere;text-align:right' }, s.junkFeesGoTo || 'not set')),
         h('div', { class: 'kv' }, h('span', { class: 'muted' }, ''), h('span', { class: 'muted', style: 'font-size:12px' }, 'The public-good account is fixed by the inbox. Maintainers can\'t change it, so junk never pays the person deciding.'))));
   };
