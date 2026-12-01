@@ -69,11 +69,15 @@ export function openDb(path: string) {
   addColumn('projects', 'admin_token_sha256', 'TEXT'); // each project's maintainer token (hashed)
   addColumn('reports', 'signed_via', 'TEXT');          // 'account' or 'cis8-agent-key'
   addColumn('reports', 'ref', 'TEXT');                 // optional link (e.g. a GitHub PR)
+  addColumn('projects', 'github_repo', 'TEXT');        // "owner/repo" for projects created by the GitHub App
+  addColumn('projects', 'fees', 'TEXT');               // JSON {New, Trusted, Proven} in CCD; null = default policy
 
   const s = {
     project: db.prepare('SELECT * FROM projects WHERE id = ?'),
     addProject: db.prepare('INSERT OR IGNORE INTO projects (id, name, keep_account) VALUES (?, ?, ?)'),
     setProjectToken: db.prepare('UPDATE projects SET admin_token_sha256 = ? WHERE id = ?'),
+    setProjectRepo: db.prepare('UPDATE projects SET github_repo = ? WHERE id = ?'),
+    setProjectFees: db.prepare('UPDATE projects SET fees = ? WHERE id = ?'),
     recentDecisions: db.prepare(`SELECT decision FROM reports WHERE owner_account = ? AND decision IN ('valid', 'junk', 'duplicate')
       ORDER BY decided_at DESC, id DESC LIMIT ?`),
     owner: db.prepare('SELECT valid_count, junk_count, duplicate_count FROM owners WHERE account = ?'),
@@ -116,8 +120,16 @@ export function openDb(path: string) {
     close: () => db.close(),
     addProject: (id: string, name: string, keepAccount: string | null = null) => s.addProject.run(id, name, keepAccount),
     setProjectToken: (id: string, tokenSha256: string) => s.setProjectToken.run(tokenSha256, id),
+    // One project per GitHub repo, made on first sight. GitHub owner names have no dots, so "owner.repo" is unique.
+    repoProject(repo: string): string {
+      const id = repo.toLowerCase().replace('/', '.');
+      s.addProject.run(id, repo, null);
+      s.setProjectRepo.run(repo, id);
+      return id;
+    },
+    setProjectFees: (id: string, fees: object | null) => s.setProjectFees.run(fees ? JSON.stringify(fees) : null, id),
     project: (id: string) =>
-      s.project.get(id) as { id: string; name: string; keep_account: string | null; admin_token_sha256: string | null } | undefined,
+      s.project.get(id) as { id: string; name: string; keep_account: string | null; admin_token_sha256: string | null; github_repo: string | null; fees: string | null } | undefined,
     recentDecisions: (account: string, limit: number) =>
       (s.recentDecisions.all(account, limit) as { decision: string }[]).map((r) => r.decision),
 

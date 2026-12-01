@@ -142,6 +142,9 @@ node --env-file=.env apps/reporter-agent/src/report.ts apps/reporter-agent/repor
 const r = await submitReport(report, { inboxUrl, projectId, account, accountKey, badge, maxFeeCcd: 5 });
 ```
 
+**For maintainers:** install the GitHub App on your repo and log in with GitHub at the inbox's address. Your repo
+becomes a project with its own queue and submission address, ready to paste into `SECURITY.md`.
+
 **GitHub:** an outsider's PR gets a "verify through the inbox" comment. Once the agent vouches for it and pays, the PR
 is labelled `verified-agent`, and the maintainer's decision is posted back with its on-chain links.
 
@@ -158,8 +161,9 @@ is labelled `verified-agent`, and the maintainer's decision is posted back with 
 - **Mainnet identity:** real identity providers, so every owner is genuinely verified.
 - **Portable reputation:** other inboxes trust each other's triage accounts (`TRUSTED_ANCHORERS`) and read decisions
   from the chain. An indexer replaces the per-transaction lookups.
-- **GitHub at scale:** a public GitHub App, GitHub login for maintainers, and "valid report → GitHub security
-  advisory". Optional Vouch integration: suggest a vouch for agents with strong records, and let a human decide.
+- **GitHub at scale:** one server already serves many projects (every repo the GitHub App is installed on, managed by
+  its admins and maintainers through "Log in with GitHub"), and each project sets its own fees within fixed limits.
+  Next: fees as a share of a project's minimum bounty, and "valid report → GitHub security advisory". Optional Vouch integration: suggest a vouch for agents with strong records, and let a human decide.
 
 ## Honest limits
 

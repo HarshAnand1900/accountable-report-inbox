@@ -22,7 +22,19 @@ export const LIMITS = {
   newFeeMin: 1,          // New fee must be at least this
   newMaxOpenMax: 1,      // New can have at most this many open reports
   blockAfterJunkMax: 5,  // block threshold can be at most this
+  feeMaxCcd: 100,        // no tier fee above this (stops typos like 5000)
 };
+
+export type FeeSettings = Record<'New' | 'Trusted' | 'Proven', number>;
+
+// A project's own fees on top of the default policy. Throws if they break the limits.
+export const policyWithFees = (fees: FeeSettings): Policy => effectivePolicy({
+  tiers: {
+    New: { ...DEFAULT_POLICY.tiers.New, feeCcd: fees.New },
+    Trusted: { ...DEFAULT_POLICY.tiers.Trusted, feeCcd: fees.Trusted },
+    Proven: { ...DEFAULT_POLICY.tiers.Proven, feeCcd: fees.Proven },
+  },
+});
 
 export const DEFAULT_POLICY: Policy = {
   version: 2, // v2: recent window, duplicates count half toward blocking, any recent junk demotes Proven
@@ -44,6 +56,15 @@ export function effectivePolicy(overrides: Partial<Policy> = {}): Policy {
     tiers: { ...DEFAULT_POLICY.tiers, ...overrides.tiers },
   };
 
+  for (const [tier, t] of Object.entries(p.tiers)) {
+    if (!(Number.isFinite(t.feeCcd) && t.feeCcd >= 0 && t.feeCcd <= LIMITS.feeMaxCcd)) {
+      throw new Error(`${tier} fee must be between 0 and ${LIMITS.feeMaxCcd} CCD, got ${t.feeCcd}`);
+    }
+  }
+  // A better record must never cost more, or reputation stops being worth earning.
+  if (p.tiers.Trusted.feeCcd > p.tiers.New.feeCcd || p.tiers.Proven.feeCcd > p.tiers.Trusted.feeCcd) {
+    throw new Error('Fees must not rise with reputation: New ≥ Trusted ≥ Proven');
+  }
   if (p.tiers.New.feeCcd < LIMITS.newFeeMin) {
     throw new Error(`New fee must be at least ${LIMITS.newFeeMin}, got ${p.tiers.New.feeCcd}`);
   }

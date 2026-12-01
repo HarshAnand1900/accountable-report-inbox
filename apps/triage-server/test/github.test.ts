@@ -25,10 +25,26 @@ const fake = createServer((req, res) => {
     const auth = String(req.headers.authorization).replace('Bearer ', '');
     calls.push({ method: req.method!, path: req.url!, body: raw ? JSON.parse(raw) : null, auth });
     const json = (status: number, body: unknown) => res.writeHead(status, { 'Content-Type': 'application/json' }).end(JSON.stringify(body));
-    if (req.url!.startsWith('/repos/') && req.url!.endsWith('/installation') || req.url!.startsWith('/app/')) {
+    // OAuth: code "maria" or "bob" → a user token; anything else is refused. /user answers with the token's login.
+    if (req.url === '/login/oauth/access_token') {
+      const { code, client_secret } = JSON.parse(raw);
+      return json(200, ['maria', 'bob'].includes(code) && client_secret === 'csecret' ? { access_token: `user-${code}` } : { error: 'bad_verification_code' });
+    }
+    if (req.url === '/user') return auth.startsWith('user-') ? json(200, { login: auth.slice(5) }) : json(401, {});
+    // The App installations a user can see, and their permission on each repo there.
+    if (req.url === '/user/installations?per_page=100') return json(200, { installations: auth === 'user-maria' ? [{ id: 42 }, { id: 43 }] : [{ id: 42 }] });
+    if (req.url!.startsWith('/user/installations/')) {
+      const maria = auth === 'user-maria';
+      return json(200, { repositories: req.url!.startsWith('/user/installations/42/') ? [
+        { full_name: REPO, permissions: maria ? { admin: true } : { push: true } },
+        { full_name: 'acme/big', permissions: { push: true } },
+      ] : [{ full_name: 'maria/tools', permissions: { maintain: true } }] });
+    }
+    if (req.url!.startsWith('/repos/') && req.url!.endsWith('/installation') || req.url!.startsWith('/app')) {
       const [h, p, s] = auth.split('.');
       const ok = verify('RSA-SHA256', Buffer.from(`${h}.${p}`), createPublicKey(privateKey), Buffer.from(s, 'base64url'));
       if (!ok || JSON.parse(Buffer.from(p, 'base64url').toString()).iss !== '123') return json(401, { message: 'bad jwt' });
+      if (req.url === '/app') return json(200, { slug: 'report-inbox' });
       return req.url!.startsWith('/app/') ? json(201, { token: 'inst-token', expires_at: new Date(Date.now() + 3600_000).toISOString() }) : json(200, { id: 42 });
     }
     if (auth !== 'inst-token') return json(401, { message: 'bad token' });
@@ -40,10 +56,13 @@ await new Promise((r) => fake.once('listening', r));
 servers.push(fake);
 after(() => servers.forEach((s) => s.close()));
 
-const gh = githubAdapter({
-  appId: '123', privateKey: pem, webhookSecret: 'shh', repos: [REPO], inboxUrl: 'https://inbox.example', projectId: 'demo',
-  api: `http://127.0.0.1:${(fake.address() as AddressInfo).port}`,
-});
+const fakeUrl = `http://127.0.0.1:${(fake.address() as AddressInfo).port}`;
+const created = new Set<string>(); // projects the adapter asked the inbox to create
+const projectFor = (repo: string) => { const id = repo.toLowerCase().replace('/', '.'); created.add(id); return id; };
+const PROJECT = 'maria.demo-lib';
+// No allowlist: every repo the App is installed on is served (one server, many projects).
+const config = { appId: '123', privateKey: pem, webhookSecret: 'shh', inboxUrl: 'https://inbox.example', projectFor, api: fakeUrl, web: fakeUrl };
+const gh = githubAdapter({ ...config, clientId: 'cid', clientSecret: 'csecret' });
 const app = express();
 gh.mount(app);
 const hook = app.listen(0);
@@ -62,7 +81,7 @@ const prOpened = (association: string, repo = REPO) => ({
   pull_request: { number: 7, html_url: `https://github.com/${repo}/pull/7`, author_association: association },
 });
 const report = (over: Partial<ReportRow> = {}) => ({
-  id: 9, project_id: 'demo', kind: 'bug', badge: BADGE, agent_id: 1565, owner_account: '4euPK8owner', fee_micro: 5_000_000,
+  id: 9, project_id: PROJECT, kind: 'bug', badge: BADGE, agent_id: 1565, owner_account: '4euPK8owner', fee_micro: 5_000_000,
   ref: `https://github.com/${REPO}/pull/7`, decision: null, ...over,
 }) as ReportRow;
 const event = (type: InboxEvent['type'], r: ReportRow): InboxEvent => ({ type, report: r, links: { payment: 'https://x/pay', payout: 'https://x/refund', anchor: 'https://x/anchor' } });
@@ -70,6 +89,7 @@ const posts = () => calls.filter((c) => c.method === 'POST' && c.path.startsWith
 
 beforeEach(() => {
   calls.length = 0;
+  created.clear();
   prBody = `Fixes the off-by-one.\n\nAgent badge: ${BADGE}`;
 });
 
@@ -79,16 +99,29 @@ test('an outsider opening a PR gets instructions (authenticated as the App insta
   const [c] = posts();
   assert.equal(c.path, `/repos/${REPO}/issues/7/comments`);
   assert.match(c.body.body, /Accountable Report Inbox/);
-  assert.match(c.body.body, /https:\/\/inbox\.example\/projects\/demo\/reports/);
+  assert.match(c.body.body, /https:\/\/inbox\.example\/projects\/maria\.demo-lib\/reports/);
   assert.equal(c.auth, 'inst-token');
 });
 
-test('members, other repos and bad signatures are ignored', async () => {
+test('members and bad signatures are ignored', async () => {
   await deliver('pull_request', prOpened('MEMBER'));
-  await deliver('pull_request', prOpened('NONE', 'someone/else'));
   assert.equal(posts().length, 0);
   assert.equal((await deliver('pull_request', prOpened('NONE'), 'wrong-secret')).status, 401);
   assert.equal(posts().length, 0);
+});
+
+test('installing the App on repos creates their projects right away', async () => {
+  const r = await deliver('installation', { action: 'created', repositories: [{ full_name: REPO }, { full_name: 'Maria/Tools' }] });
+  assert.deepEqual(r.body.projects, ['maria.demo-lib', 'maria.tools']);
+  const added = await deliver('installation_repositories', { action: 'added', repositories_added: [{ full_name: 'maria/third' }] });
+  assert.deepEqual(added.body.projects, ['maria.third']);
+  assert.deepEqual([...created], ['maria.demo-lib', 'maria.tools', 'maria.third']);
+});
+
+test('an allowlist (GITHUB_REPOS) limits which repos are served', async () => {
+  const only = githubAdapter({ ...config, repos: [REPO] });
+  await only.onEvent(event('accepted', report({ ref: 'https://github.com/maria/tools/pull/7', project_id: 'maria.tools' })));
+  assert.equal(calls.length, 0);
 });
 
 test('accepted report for the PR: label verified-agent and comment with the fee link', async () => {
@@ -121,4 +154,54 @@ test('decision: label report-<decision> and comment the verdict with refund and 
   assert.deepEqual(l.body, { labels: ['report-junk'] });
   assert.match(c.body.body, /\*\*junk\*\*\. fee kept for the public-good fund \(\[transaction\]\(https:\/\/x\/refund\)\)/);
   assert.match(c.body.body, /\[anchor\]\(https:\/\/x\/anchor\)/);
+});
+
+// ---- Log in with GitHub ------------------------------------------------------------------------------------
+const site = hookUrl.replace('/github/webhook', '');
+async function login(code: string, { forgeState = false } = {}) {
+  const start = await fetch(`${site}/auth/github`, { redirect: 'manual' });
+  const to = new URL(start.headers.get('location')!);
+  const stateCookie = start.headers.getSetCookie()[0].split(';')[0];
+  const state = forgeState ? 'f'.repeat(32) : to.searchParams.get('state')!;
+  const cb = await fetch(`${site}/auth/github/callback?code=${code}&state=${state}`, { redirect: 'manual', headers: { Cookie: stateCookie } });
+  const session = cb.headers.getSetCookie().find((c) => c.startsWith('inbox_session=') && !c.startsWith('inbox_session=;'));
+  return { to, cb, session, cookie: session?.split(';')[0] ?? '' };
+}
+const me = (cookie: string) => fetch(`${site}/auth/me`, { headers: { Cookie: cookie } });
+const reqWith = (cookie: string) => ({ header: (n: string) => (n.toLowerCase() === 'cookie' ? cookie : undefined) }) as any;
+
+test('a maintainer logs in with GitHub and gets every project they admin or maintain', async () => {
+  const { to, cb, session, cookie } = await login('maria');
+  assert.equal(to.pathname, '/login/oauth/authorize');
+  assert.equal(to.searchParams.get('client_id'), 'cid');
+  assert.equal(to.searchParams.get('redirect_uri'), 'https://inbox.example/auth/github/callback');
+  assert.equal(cb.status, 302);
+  assert.equal(cb.headers.get('location'), '/dashboard');
+  assert.match(session!, /HttpOnly; SameSite=Strict/);
+  assert.deepEqual(await (await me(cookie)).json(), {
+    login: 'maria',
+    projects: [{ id: 'maria.demo-lib', repo: REPO }, { id: 'maria.tools', repo: 'maria/tools' }], // not acme/big: push only
+    installUrl: `${fakeUrl}/apps/report-inbox/installations/new`,
+  });
+  assert.deepEqual(gh.sessionProjects(reqWith(cookie)), ['maria.demo-lib', 'maria.tools']);
+
+  await fetch(`${site}/auth/logout`, { redirect: 'manual', headers: { Cookie: cookie } });
+  assert.equal((await me(cookie)).status, 401);
+  assert.deepEqual(gh.sessionProjects(reqWith(cookie)), []);
+});
+
+test('a user who maintains no repo gets in with no projects (the dashboard shows how to install)', async () => {
+  const bob = await login('bob');
+  assert.equal(bob.cb.status, 302);
+  assert.deepEqual((await (await me(bob.cookie)).json()).projects, []);
+  assert.deepEqual(gh.sessionProjects(reqWith(bob.cookie)), []);
+});
+
+test('refused codes and forged state get no session', async () => {
+  const bad = await login('nope');
+  assert.equal(bad.cb.status, 401);
+  const forged = await login('maria', { forgeState: true });
+  assert.equal(forged.cb.status, 400);
+  for (const r of [bad, forged]) assert.equal(r.session, undefined);
+  assert.deepEqual(gh.sessionProjects(reqWith('inbox_session=' + 'a'.repeat(64))), []);
 });

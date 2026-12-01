@@ -2,7 +2,7 @@
 import express, { type Request, type Response } from 'express';
 import { createHash, timingSafeEqual } from 'node:crypto';
 import { readFile } from 'node:fs/promises';
-import { effectivePolicy, tierFor, type Tier } from '../../../packages/shared/policy.ts';
+import { effectivePolicy, LIMITS as FEE_LIMITS, policyWithFees, tierFor, type FeeSettings, type Tier } from '../../../packages/shared/policy.ts';
 import { AGENT_KEY, LIMITS, reportHash, reportProblem, signedMessage, verifyAgentSignature, type Submission } from '../../../packages/shared/submission.ts';
 import type { Chain } from './chain.ts';
 import type { Db, Decision, ReportRow } from './db.ts';
@@ -35,6 +35,8 @@ export interface Deps {
   onEvent?: (e: InboxEvent) => void | Promise<void>;
   // Routes that need the raw request body (e.g. signed webhooks), mounted before JSON parsing.
   mountRaw?: (app: express.Express) => void;
+  // "Log in with GitHub": the projects this request's session may manage (empty = not logged in).
+  sessionProjects?: (req: Request) => string[];
 }
 
 export type InboxEvent = { type: 'accepted' | 'decided'; report: ReportRow; links: { payment: string | null; payout: string | null; anchor: string | null } };
@@ -58,17 +60,31 @@ export function createApp(deps: Deps) {
 
   // A project with its own maintainer token accepts only that token (one project's maintainer can't decide another's
   // reports). Without one, and for server-wide routes, the operator token from config is used.
+  // A GitHub login counts only for its own project, never for server-wide routes.
   function isAdmin(req: Request, projectId?: string): boolean {
+    if (projectId && deps.sessionProjects?.(req).includes(projectId)) return true;
     const given = req.header('Authorization')?.replace(/^Bearer /, '') ?? '';
     const projectHash = projectId ? db.project(projectId)?.admin_token_sha256 : null;
     const want = Buffer.from(projectHash ?? sha256(config.adminToken), 'hex');
     return given.length > 0 && (projectHash != null || config.adminToken.length > 0) && timingSafeEqual(Buffer.from(sha256(given), 'hex'), want);
   }
 
-  function feeFor(account: string) {
+  // The project's own fees (set by its maintainer, within the policy limits), else the default policy.
+  function policyFor(projectId?: string) {
+    const fees = projectId ? db.project(projectId)?.fees : null;
+    try {
+      return fees ? policyWithFees(JSON.parse(fees)) : policy;
+    } catch {
+      return policy; // saved fees that break a later, stricter limit fall back to the defaults
+    }
+  }
+  const feesOf = (p: typeof policy): FeeSettings => ({ New: p.tiers.New.feeCcd, Trusted: p.tiers.Trusted.feeCcd, Proven: p.tiers.Proven.feeCcd });
+
+  function feeFor(account: string, projectId?: string) {
+    const p = policyFor(projectId);
     const record = db.ownerRecord(account); // the server's own records, never the request's claims
-    const tier = tierFor(record, policy, db.recentDecisions(account, policy.recentWindow));
-    return { record, tier, fee: tier === 'Blocked' ? null : policy.tiers[tier].feeCcd, maxOpen: tier === 'Blocked' ? 0 : policy.tiers[tier].maxOpenReports };
+    const tier = tierFor(record, p, db.recentDecisions(account, p.recentWindow));
+    return { record, tier, fee: tier === 'Blocked' ? null : p.tiers[tier].feeCcd, maxOpen: tier === 'Blocked' ? 0 : p.tiers[tier].maxOpenReports };
   }
 
   function requirementsFor(feeCcd: number) {
@@ -76,7 +92,7 @@ export function createApp(deps: Deps) {
       scheme: 'exact',
       network: config.network,
       asset: 'CCD',
-      amount: String(feeCcd * 1_000_000), // 1 CCD = 1,000,000 microCCD
+      amount: String(Math.round(feeCcd * 1_000_000)), // 1 CCD = 1,000,000 microCCD
       payTo: config.payTo,
       maxTimeoutSeconds: 600,
       extra: { feePayer: config.feePayer },
@@ -133,7 +149,7 @@ export function createApp(deps: Deps) {
     // An agent key must belong to this exact agent (cross-chain agent: its CIS-8004 external_reference is the key).
     if (agentHeader && linked?.agentId !== badge.agentId) return stop(res, 403, "Agent key is not this agent's external reference");
 
-    const { tier, fee, maxOpen } = feeFor(sub.ownerAccount);
+    const { tier, fee, maxOpen } = feeFor(sub.ownerAccount, sub.projectId);
     if (fee === null) return stop(res, 403, 'This owner is blocked');
     if (db.openReports(sub.ownerAccount) >= maxOpen)
       return stop(res, 429, `Too many open reports for tier ${tier} (max ${maxOpen}); wait for a decision`);
@@ -147,7 +163,7 @@ export function createApp(deps: Deps) {
       {
         project_id: a.sub.projectId, owner_account: a.sub.ownerAccount, badge: a.sub.badge, agent_id: a.agentId,
         kind: r.kind, title: r.title, description: r.description, severity: r.severity ?? null, content_hash: reportHash(r),
-        fee_micro: a.fee * 1_000_000, payer: payment.payer, payment_tx: payment.tx, policy_version: policy.version, created_at: now(),
+        fee_micro: Math.round(a.fee * 1_000_000), payer: payment.payer, payment_tx: payment.tx, policy_version: policy.version, created_at: now(),
         signed_via: a.signedVia,
         ref: r.ref ?? null,
       },
@@ -234,7 +250,7 @@ export function createApp(deps: Deps) {
     if (!db.project(String(req.params.id))) return void fail(res, 404, 'Unknown project');
     if (!isAdmin(req, String(req.params.id))) return void fail(res, 401, "This project's maintainer token is required");
     const rows = db.projectReports(String(req.params.id)).map((r) => {
-      const { record, tier } = feeFor(r.owner_account);
+      const { record, tier } = feeFor(r.owner_account, r.project_id);
       return { ...r, ownerRecord: record, ownerTier: tier, links: { payment: txLink(r.payment_tx), payout: txLink(r.payout_tx), anchor: txLink(r.anchor_tx) } };
     });
     rows.sort((x, y) => Number(x.status !== 'IN_QUEUE') - Number(y.status !== 'IN_QUEUE') || TIER_ORDER[x.ownerTier] - TIER_ORDER[y.ownerTier] || x.created_at - y.created_at);
@@ -310,9 +326,29 @@ export function createApp(deps: Deps) {
     const counts: Record<string, number> = { open: 0, valid: 0, junk: 0, duplicate: 0, expired: 0 };
     for (const r of db.projectReports(String(req.params.id))) counts[r.decision ?? 'open']++;
     const decided = counts.valid + counts.junk + counts.duplicate;
-    res.json({ project: req.params.id, ...counts, junkRate: decided ? counts.junk / decided : null });
+    res.json({ project: req.params.id, ...counts, junkRate: decided ? counts.junk / decided : null, fees: feesOf(policyFor(String(req.params.id))) });
   });
 
+  // Fee settings for a project's maintainer. The fund that receives junk fees is shown but can't be changed here, so
+  // a maintainer can never route junk fees to themselves.
+  app.get('/projects/:id/settings', (req, res) => {
+    const id = String(req.params.id);
+    if (!db.project(id) || !isAdmin(req, id)) return void fail(res, 401, "This project's maintainer login is required");
+    res.json({ fees: feesOf(policyFor(id)), defaults: feesOf(policy), limits: { newFeeMin: FEE_LIMITS.newFeeMin, feeMaxCcd: FEE_LIMITS.feeMaxCcd },
+      junkFeesGoTo: db.project(id)!.keep_account ?? config.keepAccount });
+  });
+  app.put('/projects/:id/settings', (req, res) => {
+    const id = String(req.params.id);
+    if (!db.project(id) || !isAdmin(req, id)) return void fail(res, 401, "This project's maintainer login is required");
+    const f = req.body?.fees;
+    if (f === null) { db.setProjectFees(id, null); return void res.json({ fees: feesOf(policy) }); } // back to the defaults
+    const fees = { New: Number(f?.New), Trusted: Number(f?.Trusted), Proven: Number(f?.Proven) };
+    try { policyWithFees(fees); } catch (e) { return void fail(res, 400, (e as Error).message); }
+    db.setProjectFees(id, fees);
+    res.json({ fees });
+  });
+
+  app.get('/', (_req, res) => res.redirect('/dashboard'));
   app.get('/dashboard', async (_req, res) => {
     res.type('html').send(await readFile(new URL('./dashboard.html', import.meta.url), 'utf8'));
   });

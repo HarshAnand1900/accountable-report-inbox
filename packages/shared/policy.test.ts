@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { DEFAULT_POLICY, effectivePolicy, tierFor } from './policy.ts';
+import { DEFAULT_POLICY, effectivePolicy, policyWithFees, tierFor } from './policy.ts';
 
 // Harsh to write these. Names are the cases; bodies are yours.
 test('no overrides returns the default policy', () => {
@@ -13,6 +13,15 @@ test('valid override (New fee 3) is accepted', () => {
   });
   assert.equal(p.tiers.New.feeCcd, 3);
   assert.equal(p.tiers.Trusted.feeCcd, DEFAULT_POLICY.tiers.Trusted.feeCcd);
+});
+
+test('project fees: must not rise with reputation, stay within 0..100, New at least 1', () => {
+  assert.equal(policyWithFees({ New: 3, Trusted: 1.5, Proven: 0 }).tiers.Trusted.feeCcd, 1.5);
+  assert.throws(() => policyWithFees({ New: 3, Trusted: 4, Proven: 0 }), /must not rise/);
+  assert.throws(() => policyWithFees({ New: 3, Trusted: 1, Proven: 2 }), /must not rise/);
+  assert.throws(() => policyWithFees({ New: 101, Trusted: 1, Proven: 0 }), /between 0 and 100/);
+  assert.throws(() => policyWithFees({ New: NaN, Trusted: 1, Proven: 0 }), /between 0 and 100/);
+  assert.throws(() => policyWithFees({ New: 0.5, Trusted: 0, Proven: 0 }), /at least 1/);
 });
 
 test('bad override (New fee 0) throws', () => {

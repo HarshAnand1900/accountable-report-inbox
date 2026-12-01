@@ -56,15 +56,19 @@ const github = process.env.GITHUB_APP_ID
       appId: process.env.GITHUB_APP_ID,
       privateKey: readFileSync(env('GITHUB_APP_PRIVATE_KEY_PATH'), 'utf8'),
       webhookSecret: env('GITHUB_WEBHOOK_SECRET'),
-      repos: env('GITHUB_REPOS').split(',').map((s) => s.trim()),
+      // Optional allowlist; empty = every repo the App is installed on gets its own project.
+      repos: (process.env.GITHUB_REPOS ?? '').split(',').map((s) => s.trim()).filter(Boolean),
       inboxUrl: env('PUBLIC_URL', 'http://localhost:3000'),
-      projectId: env('PROJECT_ID', 'demo'),
+      projectFor: (repo) => db.repoProject(repo),
+      clientId: process.env.GITHUB_CLIENT_ID || undefined,
+      clientSecret: process.env.GITHUB_CLIENT_SECRET || undefined,
     })
   : null;
 
 const { app, expireOld } = createApp({
   onEvent: github?.onEvent,
   mountRaw: github?.mount,
+  sessionProjects: github?.sessionProjects,
   db,
   chain,
   checkBadge: registryClient(env('REGISTRY_URL', 'https://agent-registry-mcp.concordium.com/'), 'testnet'),

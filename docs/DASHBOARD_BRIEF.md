@@ -91,6 +91,11 @@ Body: `{ "decision": "valid" | "junk" | "duplicate" }`. Slow (it sends on-chain 
 `{ "project": "demo", "open": 0, "valid": 1, "junk": 3, "duplicate": 0, "expired": 0, "junkRate": 0.75 }`
 (`junkRate` is null before any decision.)
 
+### `GET` / `PUT /projects/:id/settings` (maintainer)
+`GET` → `{ fees: {New, Trusted, Proven}, defaults, limits: {newFeeMin, feeMaxCcd}, junkFeesGoTo }`.
+`PUT { fees: {New, Trusted, Proven} }` saves them (`400` with the broken rule: New ≥ Trusted ≥ Proven, New ≥ 1, all ≤ 100);
+`PUT { fees: null }` goes back to the defaults. The junk-fee fund is read-only. `/projects/:id/stats` also returns `fees`.
+
 ### `POST /admin/expire` (maintainer)
 Refunds reports with no decision after 30 days. Returns `{ "expired": [ids] }`.
 
@@ -124,6 +129,12 @@ Refunds reports with no decision after 30 days. Returns `{ "expired": [ids] }`.
 
 Each project can have its own maintainer token; then only that token works for its queue and decisions (`401` otherwise).
 A project without one uses the server's `ADMIN_TOKEN`. In the demo, `demo` uses `ADMIN_TOKEN` unless `PROJECT_ADMIN_TOKEN` is set.
+
+**Log in with GitHub** (when the server has `GITHUB_CLIENT_ID`/`SECRET`): link to `/auth/github`. After login the browser
+holds an HttpOnly session cookie, and maintainer routes work with no `Authorization` header (same origin). `GET /auth/me`
+→ `200 { login, projects: [{ id, repo }], installUrl }` when logged in (one project per repo the user admins/maintains
+with the App installed; empty → show "Install the GitHub App"), `401` when login is available but not done, `404` when
+it's off. `/auth/logout` ends the session; `/auth/github` again refreshes the project list.
 
 ### `GET /owners/:account/record?verify=1` (public, slower: one chain lookup per decision)
 Same as above, plus `trustedAnchorers: [accounts]`, `onChain: { valid, junk, duplicate, expired, unverified }` (counted

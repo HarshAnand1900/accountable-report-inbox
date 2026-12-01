@@ -1,4 +1,6 @@
-// GitHub App adapter: brings pull requests from unknown authors into the inbox, and reports back on them.
+// GitHub App adapter: one inbox server for many projects. Each repo the App is installed on becomes a project
+// (id "owner.repo"), and its admins/maintainers manage it after "Log in with GitHub".
+// It also brings pull requests from unknown authors into the inbox, and reports back on them:
 //   1. PR opened by an outsider (not owner/member/collaborator) → the bot comments how its agent can vouch for it.
 //   2. The agent submits a report (kind 'bug') with `ref` = the PR URL, and names its badge in the PR description.
 //      When the inbox accepts it (badge + signature + fee), the bot labels the PR `verified-agent`.
@@ -6,24 +8,34 @@
 // Only the PR's own description can bind it to a badge, so nobody can pay to "verify" someone else's PR.
 // Security reports are never mentioned on GitHub (they stay private).
 import express, { type Express } from 'express';
-import { createHmac, sign, timingSafeEqual } from 'node:crypto';
+import { createHash, createHmac, randomBytes, sign, timingSafeEqual } from 'node:crypto';
 import type { InboxEvent } from './app.ts';
 
 export interface GithubConfig {
   appId: string;
   privateKey: string;      // the GitHub App's private key (PEM)
   webhookSecret: string;
-  repos: string[];         // "owner/repo" this inbox serves; anything else is ignored
+  repos?: string[];        // optional allowlist of "owner/repo"; empty = every repo the App is installed on
   inboxUrl: string;        // public URL of this server, shown to agents
-  projectId: string;
+  projectFor: (repo: string) => string; // the repo's project id (created on first use)
+  // "Log in with GitHub" for the maintainer dashboard (the App's client id/secret). Off unless both are set.
+  clientId?: string;
+  clientSecret?: string;
   api?: string;            // default https://api.github.com (tests point it at a fake)
+  web?: string;            // default https://github.com (OAuth pages)
 }
+
+const SESSION_MS = 8 * 60 * 60_000;
+const cookie = (req: express.Request, name: string) =>
+  req.header('Cookie')?.split(';').map((c) => c.trim().split('=')).find(([k]) => k === name)?.[1] ?? null;
+const hash = (s: string) => createHash('sha256').update(s).digest('hex');
 
 const INSIDERS = new Set(['OWNER', 'MEMBER', 'COLLABORATOR']);
 const PR_URL = /^https:\/\/github\.com\/([\w.-]+\/[\w.-]+)\/pull\/(\d+)$/;
 
 export function githubAdapter(cfg: GithubConfig) {
   const api = (cfg.api ?? 'https://api.github.com').replace(/\/$/, '');
+  const served = (repo: string) => !cfg.repos?.length || cfg.repos.includes(repo);
   const b64url = (v: string | Buffer) => Buffer.from(v).toString('base64url');
 
   // The App authenticates with a short-lived JWT (RS256), then swaps it for a per-repo installation token.
@@ -56,21 +68,22 @@ export function githubAdapter(cfg: GithubConfig) {
   const label = async (repo: string, n: number, name: string) =>
     call(`/repos/${repo}/issues/${n}/labels`, { method: 'POST', body: { labels: [name] }, auth: await repoToken(repo) });
 
-  const instructions = (prUrl: string) => [
+  const instructions = (prUrl: string, projectId: string) => [
     "👋 This pull request comes from an account this project doesn't know yet. To have it reviewed, the AI agent behind it",
     "must vouch for it through the project's **Accountable Report Inbox** (Verified by Concordium badge + a refundable fee):",
     '',
     '1. Add your agent\'s badge to this PR\'s description, e.g. `Agent badge: JyP9…`.',
     `2. Submit a report with kind \`bug\` and \`ref\` set to \`${prUrl}\`:`,
-    `   \`POST ${cfg.inboxUrl.replace(/\/$/, '')}/projects/${cfg.projectId}/reports\` (or the \`submit_report\` MCP tool, or \`submitReport()\`).`,
+    `   \`POST ${cfg.inboxUrl.replace(/\/$/, '')}/projects/${projectId}/reports\` (or the \`submit_report\` MCP tool, or \`submitReport()\`).`,
     '3. Once accepted, this PR is labelled `verified-agent` and enters the maintainer\'s queue.',
     '   Valid → fee refunded and +1 reputation. Junk → fee goes to a public-good fund and counts against the agent\'s owner.',
   ].join('\n');
 
-  // A PR this adapter may act on for this report: a served repo, a bug report, and the PR description names the badge.
+  // A PR this adapter may act on for this report: a bug report to that repo's own project, and the PR description names
+  // the badge.
   async function boundPr(r: InboxEvent['report']): Promise<{ repo: string; n: number } | null> {
-    const m = r.kind === 'bug' && r.project_id === cfg.projectId ? PR_URL.exec(r.ref ?? '') : null;
-    if (!m || !cfg.repos.includes(m[1])) return null;
+    const m = r.kind === 'bug' ? PR_URL.exec(r.ref ?? '') : null;
+    if (!m || !served(m[1]) || r.project_id !== cfg.projectFor(m[1])) return null;
     const pr = await call(`/repos/${m[1]}/pulls/${m[2]}`, { auth: await repoToken(m[1]) });
     return String(pr.body ?? '').includes(r.badge) ? { repo: m[1], n: Number(m[2]) } : null;
   }
@@ -99,11 +112,20 @@ export function githubAdapter(cfg: GithubConfig) {
       const want = Buffer.from(`sha256=${createHmac('sha256', cfg.webhookSecret).update(req.body).digest('hex')}`);
       if (given.length !== want.length || !timingSafeEqual(given, want)) return void res.status(401).json({ error: 'Bad signature' });
       const payload = JSON.parse(req.body.toString('utf8'));
+      const event = req.header('X-GitHub-Event');
       const pr = payload.pull_request;
       try {
-        if (req.header('X-GitHub-Event') === 'pull_request' && ['opened', 'reopened'].includes(payload.action) &&
-            cfg.repos.includes(payload.repository?.full_name) && !INSIDERS.has(pr?.author_association)) {
-          await comment(payload.repository.full_name, pr.number, instructions(pr.html_url));
+        // App installed on repos (GitHub always sends these to Apps): each served repo gets its project right away,
+        // so agents can submit before the maintainer first logs in.
+        const added = event === 'installation' && payload.action === 'created' ? payload.repositories
+          : event === 'installation_repositories' && payload.action === 'added' ? payload.repositories_added : null;
+        if (added) {
+          const projects = (added as { full_name: string }[]).map((r) => r.full_name).filter(served).map(cfg.projectFor);
+          return void res.json({ handled: 'projects', projects });
+        }
+        const repo = payload.repository?.full_name;
+        if (event === 'pull_request' && ['opened', 'reopened'].includes(payload.action) && served(repo) && !INSIDERS.has(pr?.author_association)) {
+          await comment(repo, pr.number, instructions(pr.html_url, cfg.projectFor(repo)));
           return void res.json({ handled: 'asked outsider to verify' });
         }
         res.json({ handled: false });
@@ -112,7 +134,88 @@ export function githubAdapter(cfg: GithubConfig) {
         res.status(500).json({ error: 'failed to handle event' });
       }
     });
+    if (cfg.clientId && cfg.clientSecret) mountLogin(app, cfg.clientId, cfg.clientSecret);
   }
 
-  return { mount, onEvent };
+  // "Log in with GitHub": the session may manage the project of every served repo where the user is admin or maintainer
+  // and the App is installed. The list is taken at login; logging in again refreshes it.
+  // shortcut: sessions live in memory (a restart logs everyone out); store them in the DB if that ever matters.
+  type Session = { login: string; until: number; projects: { id: string; repo: string }[] };
+  const sessions = new Map<string, Session>();
+  const web = (cfg.web ?? 'https://github.com').replace(/\/$/, '');
+  const base = cfg.inboxUrl.replace(/\/$/, '');
+  const secure = base.startsWith('https:') ? '; Secure' : '';
+
+  // shortcut: first 100 installations and 100 repos each; paginate if a user ever has more.
+  async function maintainedRepos(userToken: string): Promise<string[]> {
+    const { installations } = await call('/user/installations?per_page=100', { auth: userToken });
+    const repos: string[] = [];
+    for (const inst of installations) {
+      const { repositories } = await call(`/user/installations/${inst.id}/repositories?per_page=100`, { auth: userToken });
+      for (const r of repositories) if ((r.permissions?.admin || r.permissions?.maintain) && served(r.full_name)) repos.push(r.full_name);
+    }
+    return repos;
+  }
+
+  let installUrl: string | null = null; // where a maintainer installs the App on their repo
+  async function appInstallUrl() {
+    installUrl ??= await call('/app', { auth: appJwt() }).then((a) => `${web}/apps/${a.slug}/installations/new`, () => null);
+    return installUrl;
+  }
+
+  function session(req: express.Request) {
+    const sid = cookie(req, 'inbox_session');
+    const s = sid ? sessions.get(hash(sid)) : undefined;
+    if (s && s.until > Date.now()) return s;
+    if (sid) sessions.delete(hash(sid));
+    return null;
+  }
+
+  function mountLogin(app: Express, clientId: string, clientSecret: string) {
+    const redirectUri = `${base}/auth/github/callback`;
+    app.get('/auth/github', (_req, res) => {
+      const state = randomBytes(16).toString('hex'); // ties the callback to this browser (stops login CSRF)
+      res.setHeader('Set-Cookie', `gh_state=${state}; HttpOnly; SameSite=Lax; Path=/auth; Max-Age=600${secure}`);
+      res.redirect(`${web}/login/oauth/authorize?${new URLSearchParams({ client_id: clientId, redirect_uri: redirectUri, state })}`);
+    });
+    app.get('/auth/github/callback', async (req, res) => {
+      const state = String(req.query.state ?? '');
+      if (!state || state !== cookie(req, 'gh_state')) return void res.status(400).send('Login expired or not started here. Try again from /dashboard.');
+      try {
+        const t = await fetch(`${web}/login/oauth/access_token`, {
+          method: 'POST',
+          headers: { Accept: 'application/json', 'Content-Type': 'application/json' },
+          body: JSON.stringify({ client_id: clientId, client_secret: clientSecret, code: String(req.query.code ?? ''), redirect_uri: redirectUri }),
+        }).then((r) => r.json());
+        if (!t.access_token) return void res.status(401).send('GitHub refused the login. Try again.');
+        const { login } = await call('/user', { auth: t.access_token });
+        // The user token is used only here and never stored. No repos yet → the dashboard shows how to install the App.
+        const projects = (await maintainedRepos(t.access_token)).map((repo) => ({ id: cfg.projectFor(repo), repo }));
+        const sid = randomBytes(32).toString('hex');
+        sessions.set(hash(sid), { login, until: Date.now() + SESSION_MS, projects });
+        // SameSite=Strict: other sites can't make the browser send decisions with this cookie (CSRF).
+        res.setHeader('Set-Cookie', [`gh_state=; Path=/auth; Max-Age=0`, `inbox_session=${sid}; HttpOnly; SameSite=Strict; Path=/; Max-Age=${SESSION_MS / 1000}${secure}`]);
+        res.redirect('/dashboard');
+      } catch (e) {
+        console.error('GitHub login failed:', e);
+        res.status(502).send('GitHub login failed. Try again.');
+      }
+    });
+    app.get('/auth/me', async (req, res) => {
+      const s = session(req);
+      if (!s) return void res.status(401).json({ login: null });
+      res.json({ login: s.login, projects: s.projects, installUrl: await appInstallUrl() });
+    });
+    app.get('/auth/logout', (req, res) => {
+      const sid = cookie(req, 'inbox_session');
+      if (sid) sessions.delete(hash(sid));
+      res.setHeader('Set-Cookie', `inbox_session=; Path=/; Max-Age=0`);
+      res.redirect('/dashboard');
+    });
+  }
+
+  // For the inbox: the projects this request's GitHub session may manage.
+  const sessionProjects = (req: express.Request) => session(req)?.projects.map((p) => p.id) ?? [];
+
+  return { mount, onEvent, sessionProjects };
 }

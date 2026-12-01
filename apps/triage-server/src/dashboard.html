@@ -22,6 +22,16 @@
   .chip { background: var(--chip); border-radius: 10px; padding: 1px 8px; font-size: 12px; white-space: nowrap; }
   .mono { font-family: ui-monospace, monospace; font-size: 12px; }
   details pre { white-space: pre-wrap; margin: 6px 0 0; }
+  select { font: inherit; padding: 6px 10px; border: 1px solid var(--line); border-radius: 6px; background: var(--bg); color: var(--fg); }
+  .cta { padding: 6px 12px; border: 1px solid var(--fg); border-radius: 6px; text-decoration: none; font-weight: 500; }
+  #setup { border: 1px solid var(--line); border-radius: 8px; padding: 12px; margin-bottom: 12px; display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
+  #setup:empty { display: none; }
+  #setup code { background: var(--chip); border-radius: 6px; padding: 2px 6px; overflow-wrap: anywhere; }
+  #fees { border: 1px solid var(--line); border-radius: 8px; padding: 10px 12px; margin-bottom: 12px; }
+  #fees summary { cursor: pointer; font-weight: 500; }
+  #feeform { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; margin-top: 10px; }
+  #feeform input { width: 5.5em; }
+  .note { flex-basis: 100%; margin: 4px 0 0; color: var(--muted); }
   a { color: inherit; }
   #msg { color: var(--bad); min-height: 1.4em; }
 </style>
@@ -30,10 +40,24 @@
 <header>
   <h1>Report Inbox</h1>
   <label>Project <input id="project" value="demo" size="8"></label>
-  <label>Maintainer token <input id="token" type="password" size="18"></label>
+  <a id="ghlogin" class="cta" href="/auth/github" hidden>Log in with GitHub</a>
+  <span id="who" hidden></span>
+  <label id="tokenbox">Maintainer token <input id="token" type="password" size="18"></label>
   <button id="load">Load queue</button>
   <button id="expire" title="Refund reports with no decision after 30 days">Run auto-refund</button>
 </header>
+<div id="setup"></div>
+<details id="fees" hidden>
+  <summary>Fee settings</summary>
+  <form id="feeform">
+    <label>New <input name="New" type="number" min="0" max="100" step="any" required> CCD</label>
+    <label>Trusted <input name="Trusted" type="number" min="0" max="100" step="any" required> CCD</label>
+    <label>Proven <input name="Proven" type="number" min="0" max="100" step="any" required> CCD</label>
+    <button type="submit">Save fees</button>
+    <button type="button" id="feereset">Use defaults</button>
+    <p class="note" id="feenote"></p>
+  </form>
+</details>
 <div id="stats"></div>
 <div id="msg" role="status"></div>
 <div class="wrap">
@@ -62,8 +86,11 @@ async function load() {
   try {
     const [{ reports }, stats] = await Promise.all([api(`/projects/${project}/reports`), api(`/projects/${project}/stats`)]);
     $('stats').textContent = `Open ${stats.open} · valid ${stats.valid} · junk ${stats.junk} · duplicate ${stats.duplicate} · expired ${stats.expired}` +
-      (stats.junkRate == null ? '' : ` · public junk rate ${(stats.junkRate * 100).toFixed(0)}%`);
+      (stats.junkRate == null ? '' : ` · public junk rate ${(stats.junkRate * 100).toFixed(0)}%`) +
+      ` · fees New ${stats.fees.New} · Trusted ${stats.fees.Trusted} · Proven ${stats.fees.Proven} CCD`;
     $('rows').replaceChildren(...reports.map(row));
+    showInbox(decodeURIComponent(project));
+    loadFees(project);
     if (!reports.length) $('rows').append(Object.assign(el('tr'), { innerHTML: '<td colspan="7">No reports yet.</td>' }));
   } catch (e) { $('msg').textContent = e.message; }
 }
@@ -124,7 +151,71 @@ $('expire').onclick = async () => {
   try { const r = await api('/admin/expire', { method: 'POST' }); $('msg').textContent = `Auto-refunded: ${r.expired.length}`; } catch (e) { $('msg').textContent = e.message; }
   load();
 };
-if ($('token').value) load();
+const a = (text, href) => Object.assign(el('a', text), { href });
+let me = null; // the GitHub login, if any
+
+// The address agents submit to, with a ready line for the project's SECURITY.md.
+// Fee settings: the maintainer sets each tier's fee within the limits. The junk-fee fund is shown, never editable.
+async function loadFees(project) {
+  const form = $('feeform');
+  let s;
+  try { s = await api(`/projects/${project}/settings`); } catch { return void ($('fees').hidden = true); }
+  $('fees').hidden = false;
+  for (const t of ['New', 'Trusted', 'Proven']) form.elements[t].value = s.fees[t];
+  const note = (extra = '') => ($('feenote').textContent = extra +
+    `Rules: New ≥ Trusted ≥ Proven, New at least ${s.limits.newFeeMin} CCD, none above ${s.limits.feeMaxCcd} CCD. ` +
+    `Defaults: ${s.defaults.New} / ${s.defaults.Trusted} / ${s.defaults.Proven}. Valid and duplicate reports are refunded. ` +
+    `Junk fees go to the public-good account ${s.junkFeesGoTo ?? '(not set)'}, which maintainers can't change.`);
+  note();
+  const save = async (fees) => {
+    try {
+      const r = await api(`/projects/${project}/settings`, { method: 'PUT', body: JSON.stringify({ fees }) });
+      for (const t of ['New', 'Trusted', 'Proven']) form.elements[t].value = r.fees[t];
+      note('Saved. New submissions use these fees. ');
+      load();
+    } catch (e) { note(e.message + '. '); }
+  };
+  form.onsubmit = (ev) => { ev.preventDefault(); save(Object.fromEntries(['New', 'Trusted', 'Proven'].map((t) => [t, Number(form.elements[t].value)]))); };
+  $('feereset').onclick = () => save(null);
+}
+
+function showInbox(project) {
+  const url = `${location.origin}/projects/${encodeURIComponent(project)}/reports`;
+  const line = `AI agents: submit security and bug reports through our Accountable Report Inbox at ${url} ` +
+    '(Verified by Concordium badge and a refundable review fee required; valid reports are refunded).';
+  const copy = el('button', 'Copy SECURITY.md line');
+  copy.onclick = () => navigator.clipboard.writeText(line).then(() => (copy.textContent = 'Copied'), () => prompt('Copy this line:', line));
+  $('setup').replaceChildren(el('span', 'Agents submit to'), el('code', url), copy);
+  if (me?.installUrl) $('setup').append(a('Add another repo', me.installUrl), el('span', '· then'), a('refresh', '/auth/github'));
+}
+
+// GitHub login (if the server has it on): 200 = logged in, 401 = offer the button, 404 = token only.
+fetch('/auth/me').then(async (res) => {
+  if (res.status === 401) $('ghlogin').hidden = false;
+  if (!res.ok) return void ($('token').value && load());
+  me = await res.json();
+  $('who').hidden = false;
+  $('who').append(el('span', `@${me.login} · `), a('Log out', '/auth/logout'));
+  $('tokenbox').hidden = true;
+  $('expire').hidden = true; // server-wide, operator token only
+  if (!me.projects.length) {
+    $('setup').replaceChildren(el('span', 'No repositories yet. Install the GitHub App on a repo you admin or maintain, then'),
+      a('log in again', '/auth/github'), el('span', 'to see its reports.'));
+    if (me.installUrl) $('setup').prepend(Object.assign(a('Install the GitHub App', me.installUrl), { className: 'cta' }));
+    $('load').hidden = true;
+    $('project').closest('label').hidden = true;
+    document.querySelector('.wrap').hidden = true;
+    return;
+  }
+  $('load').textContent = 'Refresh';
+  const sel = el('select');
+  sel.id = 'project';
+  for (const p of me.projects) sel.append(Object.assign(el('option', p.repo), { value: p.id }));
+  try { const last = sessionStorage.getItem('project'); if (me.projects.some((p) => p.id === last)) sel.value = last; } catch {}
+  sel.onchange = () => { try { sessionStorage.setItem('project', sel.value); } catch {} load(); };
+  $('project').replaceWith(sel);
+  load();
+}).catch(() => $('token').value && load());
 </script>
 </body>
 </html>

@@ -3,9 +3,23 @@
 Everything here is testnet only. You do every step that involves a key or an account yourself; never paste keys into chat
 or commit them.
 
+**No VPS yet?** A tunnel gives your laptop's server a public HTTPS URL, enough for the GitHub App:
+`cloudflared tunnel --url http://localhost:3000` prints `https://<random>.trycloudflare.com`. Use it as `<host>` in §3–4.
+The URL changes on every restart, so update the App's webhook URL, callback URL and `PUBLIC_URL` each time.
+
 ## 1. Server on the VPS (Ubuntu)
 
+Use an **Ubuntu 24.04** image (Caddy is in its package list) and attach an **Elastic IP**, so the address (and the
+sslip.io host and webhook URL) survives a stop/start.
 AWS security group: allow inbound **22** (SSH, your IP only), **80** and **443**. Do **not** open 3000; Caddy fronts it.
+
+The VPS is the inbox, not an agent: its `.env` needs only the triage settings (facilitator, `PAY_TO_ACCOUNT`,
+`TRIAGE_PRIVATE_KEY`, `KEEP_ACCOUNT`, tokens, `PUBLIC_URL`, `GITHUB_*`). Leave `REPORTER_*` and `AGENT_KEY` out; agent keys
+stay on the agents' machines.
+
+**Move the data, not only the code:** stop the local server, then copy `apps/triage-server/data/triage.db` and
+`used-transactions.json` to the same path on the VPS (`scp`). Otherwise the hosted inbox starts with no records, and
+`used-transactions.json` is what stops one payment from counting twice. From then on run only the VPS server.
 
 ```bash
 # Node 24 via nvm (same as local)
@@ -57,17 +71,40 @@ Set `PUBLIC_URL=https://<host>` in `.env`. The dashboard is then at `https://<ho
    - Repository permissions: **Pull requests: Read-only**, **Issues: Read and write** (PR comments and labels go
      through the Issues API), Metadata: Read-only.
    - Subscribe to events: **Pull request**.
-   - Where can it be installed: Only on this account.
-2. Create it, note the **App ID**, then **Generate a private key** (a `.pem` download).
+   - Where can it be installed: **Any account**, so other maintainers can install it on their repos (one server, many
+     projects). Pick "Only on this account" while you test alone.
+   - For "Log in with GitHub": **Callback URL** `https://<host>/auth/github/callback`. Leave "Request user
+     authorization (OAuth) during installation" off.
+2. Create it, note the **App ID** and **Client ID**, then **Generate a new client secret** and **Generate a private
+   key** (a `.pem` download).
    Copy it to the VPS (`scp key.pem ubuntu@<ip>:~/github-app.pem`, then `chmod 600 ~/github-app.pem`). Never commit it.
-3. **Install App** → only on the demo repo (e.g. `HarshAnand1900/demo-lib`, a small public repo you create for the demo).
+3. **Install App** on your demo repo (e.g. `HarshAnand1900/demo-lib`, a small public repo you create for the demo).
 4. In `.env` on the VPS, then `sudo systemctl restart report-inbox`:
    ```
    GITHUB_APP_ID=<app id>
    GITHUB_APP_PRIVATE_KEY_PATH=/home/ubuntu/github-app.pem
    GITHUB_WEBHOOK_SECRET=<the secret>
-   GITHUB_REPOS=HarshAnand1900/demo-lib
+   GITHUB_CLIENT_ID=<client id>
+   GITHUB_CLIENT_SECRET=<client secret>
+   GITHUB_REPOS=            # optional allowlist; empty = every repo the App is installed on
    ```
+5. **Log in:** open `https://<host>/` → **Log in with GitHub**. You see a project for every repo where you are admin or
+   maintainer and the App is installed (sessions last 8 hours; HttpOnly, SameSite=Strict cookie). Tokens still work
+   for scripts, and "Run auto-refund" stays operator-token only.
+
+**How projects work:** each repo the App is installed on becomes a project with id `owner.repo` in lowercase (e.g.
+`harshanand1900.demo-lib`), created the moment the App is installed. Its agents submit to
+`https://<host>/projects/<owner.repo>/reports`. The dashboard shows that address and a ready line for the repo's
+`SECURITY.md`. The `.env` project (`PROJECT_ID`, default `demo`) still exists for token-only use.
+
+**A maintainer trying it** (send them `https://<host>/`):
+1. Log in with GitHub. No repos yet → the dashboard shows **Install the GitHub App**.
+2. Install it on their repo, then **log in again**. Their repo appears in the project picker.
+3. Optional: **Fee settings** sets their own New / Trusted / Proven fees (New ≥ Trusted ≥ Proven, New at least 1 CCD,
+   none above 100). The fund that receives junk fees is shown but can't be changed, so no maintainer can send junk
+   fees to themselves.
+4. Copy the SECURITY.md line into their repo. Agents now have an accountable way in, and outsider PRs get the bot's
+   instructions.
 
 ## 4. The GitHub demo
 
@@ -76,7 +113,8 @@ Set `PUBLIC_URL=https://<host>` in `.env`. The dashboard is then at `https://<ho
 2. The bot comments with instructions within seconds. If not: GitHub App → Advanced → Recent Deliveries shows the
    response, and `journalctl -u report-inbox` shows server errors.
 3. Put the PR URL in `apps/reporter-agent/reports/pr.json` (`ref`) and submit from your laptop against the VPS:
-   `TRIAGE_URL=https://<host> node --env-file=.env apps/reporter-agent/src/report.ts apps/reporter-agent/reports/pr.json`
+   `TRIAGE_URL=https://<host> PROJECT_ID=harshanand1900.demo-lib node --env-file=.env apps/reporter-agent/src/report.ts apps/reporter-agent/reports/pr.json`
+   (`PROJECT_ID` must be the repo's project, or the bot won't touch the PR.)
 4. The PR gets the `verified-agent` label and a comment with the fee link. Decide in the dashboard; the PR gets
    `report-valid` (or junk) and a comment with the refund and anchor links.
 

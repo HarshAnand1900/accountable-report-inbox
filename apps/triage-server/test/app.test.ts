@@ -79,6 +79,7 @@ beforeEach(async () => {
     config: { payTo: PAY_TO, network: 'ccd:test', feePayer: 'sponsor', adminToken: TOKEN, keepAccount: KEEP, explorer: 'https://x', payoutWaitMs: 0 },
     now: () => clock,
     onEvent: (e) => void events.push(`${e.type}:${e.report.id}:${e.report.status}`),
+    sessionProjects: (req) => (req.header('Cookie') === 'session=demo-maintainer' ? ['demo'] : []),
   });
   expireOld = made.expireOld;
   const server = made.app.listen(0);
@@ -408,6 +409,48 @@ test("a project's own maintainer token works only for that project", async () =>
   assert.equal((await decideAs(TOKEN)).status, 401, 'the operator token no longer works once the project has its own');
   assert.equal((await decideAs('demo-token')).status, 200);
   assert.equal((await fetch(`${base}/reports/99999/decision`, { method: 'POST', headers: as('demo-token'), body: '{}' })).status, 401, 'unknown ids look the same');
+});
+
+test('a GitHub login session manages its own project only, never server-wide routes', async () => {
+  db.addProject('other', 'Other project');
+  const id = await paidReport();
+  const cookie = { Cookie: 'session=demo-maintainer', 'Content-Type': 'application/json' };
+  assert.equal((await fetch(`${base}/projects/demo/reports`, { headers: cookie })).status, 200);
+  assert.equal((await fetch(`${base}/projects/other/reports`, { headers: cookie })).status, 401);
+  assert.equal((await fetch(`${base}/admin/expire`, { method: 'POST', headers: cookie })).status, 401);
+  assert.equal((await fetch(`${base}/projects/demo/reports`, { headers: { Cookie: 'session=forged' } })).status, 401);
+  const d = await fetch(`${base}/reports/${id}/decision`, { method: 'POST', headers: cookie, body: JSON.stringify({ decision: 'valid' }) });
+  assert.equal(d.status, 200);
+});
+
+test('a maintainer sets the project fees within the limits; the fund stays fixed; the 402 uses the new fee', async () => {
+  const put = (body: unknown, headers: object = admin) =>
+    fetch(`${base}/projects/demo/settings`, { method: 'PUT', headers: { ...headers, 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
+  assert.equal((await put({ fees: { New: 3, Trusted: 1, Proven: 0 } }, {})).status, 401, 'login or token required');
+  for (const fees of [{ New: 0.5, Trusted: 0, Proven: 0 }, { New: 3, Trusted: 4, Proven: 0 }, { New: 500, Trusted: 1, Proven: 0 }, { New: 'x', Trusted: 1, Proven: 0 }])
+    assert.equal((await put({ fees })).status, 400, JSON.stringify(fees));
+
+  const ok = await put({ fees: { New: 2.5, Trusted: 1, Proven: 0 }, junkFeesGoTo: 'maintainer-own-account' });
+  assert.equal(ok.status, 200);
+  const s = await (await fetch(`${base}/projects/demo/settings`, { headers: admin })).json();
+  assert.deepEqual(s.fees, { New: 2.5, Trusted: 1, Proven: 0 });
+  assert.equal(s.junkFeesGoTo, KEEP, 'the fund cannot be changed through settings');
+  assert.deepEqual((await (await fetch(`${base}/projects/demo/stats`)).json()).fees, s.fees, 'fees are public');
+
+  const r = await submit(submission()); // DEV is New
+  assert.equal(r.status, 402);
+  assert.equal(r.body.accepts[0].amount, '2500000', 'asks 2.5 CCD in microCCD');
+
+  assert.deepEqual((await (await put({ fees: null })).json()).fees, { New: 5, Trusted: 2, Proven: 0 }, 'reset to defaults');
+});
+
+test('each GitHub repo gets one project, made once and found again', async () => {
+  assert.equal(db.repoProject('Maria/Demo-Lib'), 'maria.demo-lib');
+  assert.equal(db.repoProject('Maria/Demo-Lib'), 'maria.demo-lib');
+  const p = db.project('maria.demo-lib')!;
+  assert.equal(p.name, 'Maria/Demo-Lib');
+  assert.equal(p.github_repo, 'Maria/Demo-Lib');
+  assert.equal((await fetch(`${base}/projects/maria.demo-lib/stats`)).status, 200);
 });
 
 test('3 junk reports block the owner', async () => {
