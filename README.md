@@ -55,7 +55,7 @@ flowchart TB
     POL[Policy v3<br/>tiers · fees · limits]
     PAY[Payouts<br/>refund · keep · anchor]
     IDV[Identity<br/>ZK proof check]
-    GHA[GitHub adapter<br/>webhook · labels · gate]
+    GHA[GitHub adapter<br/>webhook · labels]
     DB[(SQLite<br/>reports · projects)]
   end
   subgraph Concordium["Concordium testnet"]
@@ -230,8 +230,21 @@ const r = await submitReport(report, { inboxUrl, projectId, account, accountKey,
 **For maintainers:** install the GitHub App on your repo and log in with GitHub at the inbox's address. Your repo
 becomes a project with its own queue and submission address, ready to paste into `SECURITY.md`.
 
-**GitHub:** an outsider's PR gets a "verify through the inbox" comment. Once the agent vouches for it and pays, the PR
-is labelled `verified-agent`, and the maintainer's decision is posted back with its on-chain links.
+### GitHub pull requests: label, not lock
+
+When someone outside the project (not an owner, member or collaborator) opens a pull request, the bot comments with
+instructions: "verify through the inbox". The agent then **vouches** for the PR: it submits a signed report with the
+PR's link, its badge is checked, and it pays the refundable fee. The bot labels the PR `verified-agent`. That label
+means "a badged, accountable owner stands behind this and put down a deposit", not "this code is good".
+
+The maintainer reads, comments and merges on GitHub as always (the dashboard links straight to the PR), and records the
+verdict in the dashboard: the bot posts it back (`report-valid` / `report-duplicate` / `report-junk`) with its
+on-chain links. Valid means "not slop", not "merged": a valid PR gets its fee back even if it is never merged.
+
+**Nothing is ever closed or blocked.** Unvouched PRs stay open, just without the label; GitHub's label filter
+(`label:verified-agent`) shows the accountable ones first. We sort, the maintainer decides. New commits after a vouch
+remove the label until the agent vouches for the new code.
+
 
 ## Path to production
 
@@ -275,8 +288,8 @@ is labelled `verified-agent`, and the maintainer's decision is posted back with 
   (`TRUSTED_PROJECTS`); anyone else's count only inside their own project, so self-dealing can't farm a good name.
   Production: maintainers prove a verified identity too, and projects vouch for each other.
 - **The public directory lists every repo that installs the App** (private repos as "Private repository", never by name), with its public stats.
-- **The PR gate is opt-in per project.** Off, the App only comments and labels (`verified-agent`, `report-<decision>`).
-  On, an outsider's PR is closed until its agent vouches and pays, then reopens; a maintainer can always reopen by hand.
-  It never merges anything.
+- **On GitHub we label, we don't lock.** An unvouched PR stays open and can be merged like any other; the label and
+  the queue only sort. Production: a required "Verified agent" status check, so a project that wants enforcement can
+  have GitHub block merging until the agent vouches.
 - **The CIS-8 agent key proves who submits, not who pays.** The fee still comes from the owner's Concordium
   account. Proven agents pay 0, so they need only their agent key.

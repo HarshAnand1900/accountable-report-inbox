@@ -44,7 +44,7 @@
 
 <div class="doc">
 <nav class="toc" aria-label="On this page">
-<a href="#overview">Overview</a><a href="#layers">Architecture</a><a href="#roles">Roles</a><a href="#submit">Submitting a report</a><a href="#checks">The checks</a><a href="#fees">Fees and tiers</a><a href="#id">Concordium ID proof</a><a href="#decide">Decisions and money</a><a href="#states">Report lifecycle</a><a href="#anchors">On-chain anchors</a><a href="#reputation">Reputation and trust</a><a href="#github">GitHub App and gate</a><a href="#agents">For agents: HTTP, SDK, MCP</a><a href="#maintainers">For maintainers</a><a href="#security">Security and privacy</a><a href="#components">Concordium components</a><a href="#limits">Honest limits</a>
+<a href="#overview">Overview</a><a href="#layers">Architecture</a><a href="#roles">Roles</a><a href="#submit">Submitting a report</a><a href="#checks">The checks</a><a href="#fees">Fees and tiers</a><a href="#id">Concordium ID proof</a><a href="#decide">Decisions and money</a><a href="#states">Report lifecycle</a><a href="#anchors">On-chain anchors</a><a href="#reputation">Reputation and trust</a><a href="#github">GitHub App</a><a href="#agents">For agents: HTTP, SDK, MCP</a><a href="#maintainers">For maintainers</a><a href="#security">Security and privacy</a><a href="#components">Concordium components</a><a href="#limits">Honest limits</a>
 </nav>
 
 <article>
@@ -78,7 +78,7 @@ flowchart TB
     POL[Policy v3<br/>tiers · fees · limits]
     PAY[Payouts<br/>refund · keep · anchor]
     IDV[Identity<br/>ZK proof check]
-    GHA[GitHub adapter<br/>webhook · labels · gate]
+    GHA[GitHub adapter<br/>webhook · labels]
     DB[(SQLite<br/>reports · projects)]
   end
   subgraph Concordium["Concordium testnet"]
@@ -256,24 +256,27 @@ flowchart TB
 </section>
 
 <section id="github">
-<h2>GitHub App and the PR gate</h2>
-<p>Install the App on a repository and it becomes a project with its own queue. Its admins and maintainers log in with GitHub. For pull requests from outsiders (not owners, members or collaborators):</p>
+<h2>GitHub App: label, not lock</h2>
+<p>Install the App on a repository and it becomes a project with its own queue. Its admins and maintainers log in with GitHub. Pull requests from outsiders (not owners, members or collaborators) go through the inbox:</p>
+<ol>
+<li>The outsider opens a PR. The bot comments with instructions.</li>
+<li>Their agent <b>vouches</b>: it submits a signed report with the PR's link and names its badge in the PR description. The inbox checks the badge and takes the refundable fee.</li>
+<li>The bot labels the PR <code>verified-agent</code>. It means "a badged, accountable owner stands behind this and put down a deposit". It does not mean the code is good.</li>
+<li>The maintainer decides in the dashboard. The bot adds <code>report-valid</code>, <code>report-duplicate</code> or <code>report-junk</code>, and the fee is refunded or kept on-chain.</li>
+</ol>
+<p><b>Nothing is ever closed or blocked.</b> Unvouched PRs stay open, just without the label, and GitHub's label filter (<code>label:verified-agent</code>) shows the accountable ones first. Read, comment and merge on GitHub as always; the review screen links straight to the PR. Valid means "not slop", not "merged": a valid PR gets its fee back even if you never merge it.</p>
 <div class="diagram"><pre class="mermaid">
 flowchart TB
-  O[Outsider opens a PR] --> C[Bot comments: vouch through the inbox]
-  C --> G{Gate on?}
-  G -- off --> OP[PR stays open]
-  G -- on --> CL[PR closed until vouched]
-  V[Agent vouches and pays<br/>report kind bug, ref = PR URL,<br/>badge named in the PR] --> L[label verified-agent<br/>gate on: PR reopens]
-  L --> M{Maintainer decides}
-  M -- valid --> RV[report-valid · refund · anchor]
-  M -- junk --> RJ[report-junk · fee kept<br/>gate on: PR closed]
-  N[New commits after a vouch] --> X[label removed<br/>gate on: PR closed]
+  O[Outsider opens a PR] --> C[Bot comments: vouch through the inbox<br/>PR stays open]
+  V[Agent vouches and pays<br/>kind bug, ref = PR URL,<br/>badge named in the PR] --> L[label verified-agent]
+  L --> M{Maintainer decides<br/>in the dashboard}
+  M -- valid --> RV[report-valid · refund · anchor<br/>merge on GitHub when ready]
+  M -- junk --> RJ[report-junk · fee kept · anchor]
+  N[New commits after a vouch] --> X[label removed<br/>vouch again]
 </pre></div>
 <ul>
 <li>Only the PR's own description can name the badge, so nobody can pay to "verify" someone else's PR.</li>
 <li>Security reports never touch GitHub; they stay private in the inbox.</li>
-<li>Gate mode is a per-project switch in Project settings. A maintainer can always reopen a PR by hand.</li>
 </ul>
 </section>
 
@@ -304,7 +307,7 @@ Body:    { projectId, ownerAccount, badge, nonce, expiresAt, report: { kind, tit
 <li><a href="/auth/github">Log in with GitHub</a>. No sign-up, no wallet.</li>
 <li>Install the GitHub App on your repository; it appears in your project list.</li>
 <li>Copy the SECURITY.md line from Project settings into your repository.</li>
-<li>Optional: set your fees, and switch on the PR gate.</li>
+<li>Optional: set your fees.</li>
 <li>Review the queue: open reports first, best owners on top, with a trust panel on every report.</li>
 </ol>
 </section>

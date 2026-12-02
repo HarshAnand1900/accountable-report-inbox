@@ -358,6 +358,11 @@ function renderReview(id) {
             statusChip(r)),
           h('h1', { class: 'serif', style: 'margin:16px 0 0;font-size:44px;line-height:1.05;overflow-wrap:anywhere' }, r.title),
           h('div', { class: 'muted', style: 'font-size:13px;margin-top:12px' }, `Agent #${r.agent_id} · ${new Date(r.created_at).toLocaleString()}`),
+          // PRs live on GitHub: read the diff, discuss and merge there. The decision here only settles the fee and the record.
+          r.ref ? h('div', { style: 'margin-top:20px;border-radius:14px;padding:16px;background:var(--surface2);display:flex;gap:14px;align-items:center;justify-content:space-between;flex-wrap:wrap' },
+            h('div', { style: 'font-size:14px;line-height:1.5;flex:1 1 260px' }, h('b', { style: 'font-weight:600' }, 'This report vouches for a pull request.'), h('br'),
+              h('span', { class: 'muted', style: 'font-size:13px' }, 'Read the code, comment and merge on GitHub. Your decision here sets the fee and the agent\'s record, and is posted to the PR.')),
+            h('a', { class: 'pill pill-dark', href: r.ref, target: '_blank', rel: 'noopener' }, 'Open on GitHub ', h('span', { 'aria-hidden': 'true' }, '↗'))) : null,
           h('div', { class: 'untrusted' }, 'AGENT-SUBMITTED TEXT · UNTRUSTED · SHOWN AS PLAIN TEXT'),
           h('div', { class: 'body report-text' }, r.description),
           h('div', { style: 'display:flex;gap:8px;flex-wrap:wrap;margin-top:20px;align-items:center' },
@@ -370,7 +375,8 @@ function renderReview(id) {
             h('button', { class: 'pill pill-dark pill-choice', type: 'button', onclick: () => decide(r, 'valid') }, h('span', null, 'Mark valid'), h('small', null, `Refund ${fee} · owner +1 valid`)),
             h('button', { class: 'pill pill-junk pill-choice', type: 'button', onclick: () => { S.confirmJunk = r.id; render(); } }, h('span', null, 'Mark as junk'), h('small', null, `${fee} to public good · +1 junk`)),
             h('button', { class: 'pill pill-line pill-choice', type: 'button', onclick: () => decide(r, 'duplicate') }, h('span', null, 'Duplicate'), h('small', null, `Refund ${fee} · no points`))),
-          h('p', { class: 'muted', style: 'margin:0;font-size:13px' }, 'Every decision is anchored on Concordium and shown on the owner\'s public record.')) : null,
+          h('p', { class: 'muted', style: 'margin:0;font-size:13px' }, 'Every decision is anchored on Concordium and shown on the owner\'s public record.' +
+            (r.ref ? ' Valid means "not slop", not "merged": merging stays your call on GitHub.' : ''))) : null,
 
         ds === 'conflict' ? h('section', { class: 'card', role: 'alert', style: 'padding:28px;display:flex;flex-direction:column;gap:14px;box-shadow:0 0 0 2px var(--badLine)' },
           h('div', { style: 'display:flex;justify-content:space-between;align-items:center' }, h('h2', { style: 'margin:0;font-size:20px;font-weight:500' }, 'Already decided differently'), h('span', { class: 'chip bad mono' }, '409')),
@@ -658,21 +664,6 @@ function renderSettings() {
     ? h('p', { class: 'body', style: 'margin:0;font-size:14px' }, '✓ A maintainer proved a verified human: ' + m.proves + '. Valid until ' + new Date(m.validUntil).toLocaleDateString() + '.')
     : h('p', { class: 'muted', style: 'margin:0;font-size:14px;line-height:1.55' }, 'Agents prove who stands behind them; you can too. Prove with your Concordium Wallet that a verified human maintains this project (zero-knowledge, nothing else revealed). It shows as "Maintainer ID ✓" on your public stats.'),
     h('div', null, h('a', { class: 'pill pill-line', href: '/verify-owner?project=' + encodeURIComponent(S.project) }, m?.verified ? 'Renew the proof' : 'Prove with my wallet')));
-  // Gate mode: a real gate for pull requests, built on GitHub's own close/reopen.
-  const gate = h('section', { class: 'card', style: 'padding:28px;display:flex;flex-direction:column;gap:14px' }, h('h2', { style: 'margin:0;font-size:18px;font-weight:600' }, 'Pull request gate'), h('div', { class: 'muted' }, 'Loading…'));
-  page.append(gate);
-  const fillGate = (on) => {
-    const box = h('input', { type: 'checkbox', checked: on || null, style: 'width:20px;height:20px;margin:2px 0 0;accent-color:#22B05E' });
-    box.onchange = async () => {
-      try { const r = await api(`/projects/${encodeURIComponent(S.project)}/settings`, { method: 'PUT', body: JSON.stringify({ prGate: box.checked }) }); settingsCache = { ...settingsCache, prGate: r.prGate }; toast(r.prGate ? 'Gate on: outsider PRs wait for a vouch' : 'Gate off: labels only'); }
-      catch (e) { box.checked = !box.checked; toast(e.message); }
-    };
-    put(gate, h('h2', { style: 'margin:0;font-size:18px;font-weight:600' }, 'Pull request gate'),
-      h('label', { style: 'display:flex;gap:12px;align-items:start;font-size:14px;line-height:1.5;padding:14px 16px;border-radius:14px;background:var(--surface2);cursor:pointer' }, box,
-        h('span', null, h('b', { style: 'font-weight:600' }, 'Hold outsider pull requests until an agent vouches'), h('br'),
-          h('span', { class: 'muted', style: 'font-size:13px' }, 'On: a pull request from someone outside the project is closed with instructions, and reopens automatically, labelled verified-agent, once its agent pays the refundable fee. Junk closes it again. Off: the bot only comments and labels.'))));
-  };
-  api(`/projects/${encodeURIComponent(S.project)}/settings`).then((s) => fillGate(s.prGate), (e) => put(gate, h('div', { class: 'bad', style: 'border-radius:12px;padding:12px' }, e.message)));
   const fill = (s) => {
     const inputs = {};
     const msg = h('p', { class: 'muted', style: 'margin:0;font-size:13px', role: 'status' });

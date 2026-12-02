@@ -128,7 +128,6 @@ open report **per project**.
 4. The PR gets the `verified-agent` label and a comment with the fee link. Decide in the dashboard; the PR gets
    `report-valid` (or junk) and a comment with the refund and anchor links.
 
-**Gate mode** (Project settings → Pull request gate): an outsider PR is closed with instructions and reopens once its agent vouches and pays; junk closes it again. Uses the same Pull requests: Read and write permission.
 this should work (the fork restriction applies to Actions tokens, not Apps), but it isn't proven yet.
 
 ## 5. Give an AI agent the inbox as a tool (MCP)

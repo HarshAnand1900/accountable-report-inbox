@@ -19,7 +19,7 @@ flowchart TB
     POL[Policy v3<br/>tiers · fees · limits]
     PAY[Payouts<br/>refund · keep · anchor]
     IDV[Identity<br/>ZK proof check]
-    GHA[GitHub adapter<br/>webhook · labels · gate]
+    GHA[GitHub adapter<br/>webhook · labels]
     DB[(SQLite<br/>reports · projects)]
   end
   subgraph Concordium["Concordium testnet"]
@@ -52,7 +52,7 @@ flowchart TB
 | Chain: signatures, transfers, RegisterData | [`chain.ts`](../apps/triage-server/src/chain.ts) |
 | Payouts and anchors | [`payouts.ts`](../apps/triage-server/src/payouts.ts) |
 | Concordium ID proofs | [`identity.ts`](../apps/triage-server/src/identity.ts) |
-| GitHub App, login, PR gate | [`github.ts`](../apps/triage-server/src/github.ts) |
+| GitHub App, login | [`github.ts`](../apps/triage-server/src/github.ts) |
 | Storage | [`db.ts`](../apps/triage-server/src/db.ts) |
 | Web pages | [`web/`](../apps/triage-server/src/web) |
 
@@ -154,17 +154,14 @@ flowchart TB
 
 Anchor bytes: `ARI` + `{"v":1,"r":<report>,"p":<project>,"a":<agent>,"o":<owner>,"d":<decision>,"h":<content sha256>}`.
 
-## 8. GitHub App and the PR gate
+## 8. GitHub App: label, not lock
 
 ```mermaid
 flowchart TB
-  O[Outsider opens a PR] --> C[Bot comments: vouch through the inbox]
-  C --> G{Gate on?}
-  G -- off --> OP[PR stays open]
-  G -- on --> CL[PR closed until vouched]
-  V[Agent vouches and pays<br/>kind bug, ref = PR URL,<br/>badge named in the PR] --> L[label verified-agent<br/>gate on: PR reopens]
-  L --> M{Maintainer decides}
-  M -- valid --> RV[report-valid · refund · anchor]
-  M -- junk --> RJ[report-junk · fee kept<br/>gate on: PR closed]
-  N[New commits after a vouch] --> X[label removed<br/>gate on: PR closed]
+  O[Outsider opens a PR] --> C[Bot comments: vouch through the inbox<br/>PR stays open]
+  V[Agent vouches and pays<br/>kind bug, ref = PR URL,<br/>badge named in the PR] --> L[label verified-agent]
+  L --> M{Maintainer decides<br/>in the dashboard}
+  M -- valid --> RV[report-valid · refund · anchor<br/>merge on GitHub when ready]
+  M -- junk --> RJ[report-junk · fee kept · anchor]
+  N[New commits after a vouch] --> X[label removed<br/>vouch again]
 ```

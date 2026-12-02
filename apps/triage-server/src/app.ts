@@ -577,21 +577,21 @@ export function createApp(deps: Deps) {
   app.get('/projects/:id/settings', (req, res) => {
     const id = String(req.params.id);
     if (!db.project(id) || !isAdmin(req, id)) return void fail(res, 401, "This project's maintainer login is required");
-    res.json({ fees: feesOf(policyFor(id)), prGate: !!db.project(id)!.pr_gate, defaults: feesOf(policy), limits: { paidFeeMin: FEE_LIMITS.paidFeeMin, feeMaxCcd: FEE_LIMITS.feeMaxCcd },
-      junkFeesGoTo: db.project(id)!.keep_account ?? config.keepAccount });
+    const p = db.project(id)!;
+    res.json({ fees: feesOf(policyFor(id)), defaults: feesOf(policy), limits: { paidFeeMin: FEE_LIMITS.paidFeeMin, feeMaxCcd: FEE_LIMITS.feeMaxCcd },
+      junkFeesGoTo: p.keep_account ?? config.keepAccount });
   });
   app.put('/projects/:id/settings', (req, res) => {
     const id = String(req.params.id);
     if (!db.project(id) || !isAdmin(req, id)) return void fail(res, 401, "This project's maintainer login is required");
     const b = req.body ?? {};
-    if (!('fees' in b) && !('prGate' in b)) return void fail(res, 400, 'Send fees and/or prGate');
+    if (!('fees' in b)) return void fail(res, 400, 'Send fees');
     if ('fees' in b && b.fees !== null) {
       const fees = { New: Number(b.fees?.New), Trusted: Number(b.fees?.Trusted), Proven: Number(b.fees?.Proven) };
       try { policyWithFees(fees); } catch (e) { return void fail(res, 400, (e as Error).message); }
       db.setProjectFees(id, fees);
     } else if ('fees' in b) db.setProjectFees(id, null); // back to the defaults
-    if ('prGate' in b) db.setProjectGate(id, b.prGate === true);
-    res.json({ fees: feesOf(policyFor(id)), prGate: !!db.project(id)!.pr_gate });
+    res.json({ fees: feesOf(policyFor(id)) });
   });
 
   // The web pages (plain HTML/CSS/JS in ./web): landing, the maintainer app, and the owner's ID proof page.

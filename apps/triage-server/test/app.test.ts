@@ -475,8 +475,6 @@ test('a maintainer sets the project fees within the limits; the fund stays fixed
 
   assert.deepEqual((await (await put({ fees: null })).json()).fees, { New: 100, Trusted: 50, Proven: 0 }, 'reset to defaults');
   assert.equal((await put({})).status, 400, 'nothing to change');
-  assert.equal((await (await put({ prGate: true })).json()).prGate, true, 'gate mode on, fees untouched');
-  assert.equal((await (await fetch(`${base}/projects/demo/settings`, { headers: admin })).json()).prGate, true);
 });
 
 test('each GitHub repo gets one project keyed by its permanent id; a rename keeps the project', async () => {

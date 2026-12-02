@@ -79,7 +79,6 @@ export function openDb(path: string) {
   addColumn('reports', 'ref', 'TEXT');                 // optional link (e.g. a GitHub PR)
   addColumn('projects', 'github_repo', 'TEXT');        // "owner/repo" for projects created by the GitHub App
   addColumn('projects', 'fees', 'TEXT');
-  addColumn('projects', 'pr_gate', 'INTEGER NOT NULL DEFAULT 0'); // 1: outsider PRs stay closed until vouched
   addColumn('owner_identity', 'claim', "TEXT NOT NULL DEFAULT 'age'"); // what the ID proof showed: 'age' | 'doc'               // JSON {New, Trusted, Proven} in CCD; null = default policy
 
   const s = {
@@ -102,7 +101,6 @@ export function openDb(path: string) {
         claim = excluded.claim, verified_at = excluded.verified_at`),
     projectIdentity: db.prepare('SELECT account, login, issuer, claim, verified_at FROM project_identity WHERE project_id = ?'),
     setProjectFees: db.prepare('UPDATE projects SET fees = ? WHERE id = ?'),
-    setProjectGate: db.prepare('UPDATE projects SET pr_gate = ? WHERE id = ?'),
     // ?1 = JSON list of the project ids whose decisions count (null = all projects).
     recentDecisions: db.prepare(`SELECT decision FROM reports WHERE owner_account = ?2 AND decision IN ('valid', 'junk', 'duplicate')
       AND (?1 IS NULL OR project_id IN (SELECT value FROM json_each(?1))) ORDER BY decided_at DESC, id DESC LIMIT ?3`),
@@ -172,10 +170,9 @@ export function openDb(path: string) {
       (s.projectIdentity.get(projectId) as { account: string; login: string | null; issuer: number; claim: string; verified_at: number } | undefined) ?? null,
     setOwnerIdentity: (account: string, issuer: number, at: number, claim: string) => void s.setIdentity.run(account, issuer, at, claim),
     ownerIdentity: (account: string) => (s.identity.get(account) as { issuer: number; verified_at: number; claim: string } | undefined) ?? null,
-    setProjectGate: (id: string, on: boolean) => void s.setProjectGate.run(on ? 1 : 0, id),
     setProjectFees: (id: string, fees: object | null) => s.setProjectFees.run(fees ? JSON.stringify(fees) : null, id),
     project: (id: string) =>
-      s.project.get(id) as { id: string; name: string; keep_account: string | null; admin_token_sha256: string | null; github_repo: string | null; fees: string | null; pr_gate: number } | undefined,
+      s.project.get(id) as { id: string; name: string; keep_account: string | null; admin_token_sha256: string | null; github_repo: string | null; fees: string | null } | undefined,
     // Reputation counts only decisions from `projects` (omitted = all). The inbox passes its trusted projects plus the
     // one being submitted to, so a self-run project can't farm a reputation that counts anywhere else.
     recentDecisions: (account: string, limit: number, projects?: string[]) =>
