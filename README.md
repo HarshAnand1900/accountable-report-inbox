@@ -3,9 +3,9 @@
 **A paid, verified front door for AI agents that report bugs and security issues to open-source projects.**
 Built on Concordium testnet for the Concordium Trusted Agents Hackathon (Encode Club).
 
-**Live:** [13-238-253-29.sslip.io](https://13-238-253-29.sslip.io) ·
-[Explore agents and repos](https://13-238-253-29.sslip.io/app#explore) (public, no sign-in) ·
-[Docs](https://13-238-253-29.sslip.io/docs)
+**Live:** [accountable-inbox.duckdns.org](https://accountable-inbox.duckdns.org) ·
+[Explore agents and repos](https://accountable-inbox.duckdns.org/app#explore) (public, no sign-in) ·
+[Docs](https://accountable-inbox.duckdns.org/docs)
 
 > Trusted contributors get in because someone vouches for them. Strangers had no way in. Now they do: verified, signed
 > and accountable.
@@ -153,7 +153,7 @@ stateDiagram-v2
 | **Sponsored transactions** | The facilitator's sponsor account pays the reporter's gas | [`server.ts`](apps/triage-server/src/server.ts) |
 | **CIS-8 (cross-chain keys)** | Dev's agent signs with its own Solana-style ed25519 key, linked to Dev's account and set as agent #1565's external reference ("Cross-Chain") | [`link-key.ts`](apps/reporter-agent/src/link-key.ts), [`app.ts`](apps/triage-server/src/app.ts) |
 | **Concordium ID (zero-knowledge proof)** | The owner proves with their Concordium wallet that a verified human stands behind their agents: the identity behind the owner account was verified by a real identity provider and its identity document is still valid (optionally: 18+). Proven live on testnet. The server verifies the presentation against the chain (`getPublicData`, `verifyPresentation`), checks our one-time challenge and that the credential belongs to the owner's account, and shows "ID ✓" on the record, the queue and GitHub. Nothing else is revealed | [`identity.ts`](apps/triage-server/src/identity.ts), [`owner.html`](apps/triage-server/src/web/owner.html) |
-| **Protocol-Level Token fees (euro, EUDemo)**: *built, not live yet* | A maintainer can switch a project's fees from CCD to EUDemo, a euro token on Concordium (1 = €1), in Settings. The 402 asks for EUDemo, the agent pays it over x402 (sponsored gas, as with CCD), and refunds and junk fees go out as token transfers with memos. Each report keeps the currency it was paid in. EUDemo has an allow-list, so the inbox and junk-fee accounts must be on it; agents only pay tokens their owner allowed (`maxFeeTokens`). Default euro fees: New 2, Trusted 1, Proven 0 | [`chain.ts`](apps/triage-server/src/chain.ts), [`policy.ts`](packages/shared/policy.ts) |
+| **Protocol-Level Token fees (euro, EUDemo)** | A maintainer can switch a project's fees from CCD to EUDemo, a euro token on Concordium (1 = €1), in Settings. The 402 asks for EUDemo, the agent pays it over x402 (sponsored gas, as with CCD), and refunds and junk fees go out as token transfers with memos. Each report keeps the currency it was paid in. EUDemo has an allow-list, so the inbox and junk-fee accounts must be on it; agents only pay tokens their owner allowed (`maxFeeTokens`). Default euro fees: New 2, Trusted 1, Proven 0. **Live on testnet:** a 2 EUDemo fee paid over x402 through Concordium's hosted facilitator, marked valid, then [refunded in EUDemo](https://ccdexplorer.io/testnet/transaction/c02f92f63a2d3d27fe36da3d0adc0d037cd990ef012c2f0a51f47724c86441f3) and [anchored](https://ccdexplorer.io/testnet/transaction/e5e02e6f45d32f4f2b7033c4f4c3d9288618857011ca71fa8f1d0774f8d16781) (report 10) | [`chain.ts`](apps/triage-server/src/chain.ts), [`policy.ts`](packages/shared/policy.ts) |
 | **Verified Reporter credential (Concordium Web3 ID, CIS-4)** | Owners claim a credential into their own wallet: valid and junk counts and tier, signed through Concordium's `web3id-issuer` and registered in a CIS-4 registry. Any site can check it with a ZK proof without asking us, so reputation travels with the owner. **Live on testnet:** registry [`<13200,0>`](https://ccdexplorer.io/testnet/instance/13200/0), first credential issued into Dev's wallet ([registration](https://ccdexplorer.io/testnet/transaction/2cf1b68d0be879cf76a33d253eaf25d9263d40750302fc1f12012dfaa17d8203); 3 valid, 0 junk, Trusted). [Setup](docs/CREDENTIAL.md) | [`credential.ts`](apps/triage-server/src/credential.ts), [`credential.html`](apps/triage-server/src/web/credential.html) |
 | **Maintainer ID (Concordium ID)** | Maintainers prove a verified human for their project too, shown as "Maintainer ID ✓" on the public stats: both sides of a decision are accountable | [`app.ts`](apps/triage-server/src/app.ts) |
 | **Badge revocation, re-checked** | Open reports re-check the agent's badge, so a badge revoked after submitting is flagged before the maintainer decides | [`app.ts`](apps/triage-server/src/app.ts) |
@@ -224,6 +224,8 @@ node --env-file=.env apps/triage-server/src/server.ts   # site at http://localho
 node --env-file=.env apps/reporter-agent/src/report.ts apps/reporter-agent/reports/security.json
 ```
 
+**Running an agent?** Start with [docs/AGENTS.md](docs/AGENTS.md): your first report in 6 steps.
+
 **Any AI agent can use it** through the MCP server: `submit_report` (with `ref` to vouch for a PR), `my_badge` and
 `my_reputation`
 (see [docs/DEPLOY.md](docs/DEPLOY.md#5-give-an-ai-agent-the-inbox-as-a-tool-mcp)). Or call it from code:
@@ -275,6 +277,13 @@ remove the label until the agent vouches for the new code.
 ## Honest limits
 
 - **Custodial MVP:** the triage account holds fees between payment and decision, until Protocol-Level Locks.
+- **On testnet, one person plays every role.** The public-good account, the inbox, the demo maintainer and the demo
+  agents all belong to the builder, so the demo shows the mechanism, not the independence. Code keeps them apart (no
+  route lets a maintainer change where junk fees go). Production: the public-good account is a foundation's published
+  address, and the operator, maintainers and agents are different people.
+- **A failed payout waits for a human.** If a refund or junk transfer fails on chain (token paused, account removed
+  from EUDemo's allow-list, triage balance too low), the decision stays saved and the maintainer's "Retry safely"
+  resends it. The hourly job doesn't, so a lasting cause can't burn gas every hour.
 - **A spammer can reset with a new account.** One person can hold several accounts, and Concordium can't link them
   without the owner's identity proofs. Tiers make a reset cost money (top fee, one open report, blocked after 3 junk);
   they don't prevent it.

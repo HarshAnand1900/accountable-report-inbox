@@ -75,7 +75,7 @@ test('pays a token fee only when that token is allowed, within its own limit', a
   assert.match((await submitReport(report, opts)).body.error, /unsupported payment option \(EUDemo\)/, 'not allowed by default');
   assert.equal(got.length, 1, 'nothing paid');
   replies = [euro];
-  assert.match((await submitReport(report, { ...opts, maxFeeTokens: { eudemo: 1 } })).body.error, /2 EUDemo is above the limit of 1/);
+  assert.match((await submitReport(report, { ...opts, maxFeeTokens: { eudemo: 1 }, tokenDecimals: async () => 6 })).body.error, /2 EUDemo is above the limit of 1/);
 });
 
 test('refuses a project that marks most reports junk; a fresh project is fine', async () => {
@@ -107,4 +107,30 @@ test('with agentKey, the submission carries a valid CIS-8 agent signature over t
 test('MAX_FEE_TOKENS parses, skipping broken entries', () => {
   assert.deepEqual(parseFeeTokens(' EUDemo:10, bad, X:-1, Y:'), { EUDemo: 10 });
   assert.deepEqual(parseFeeTokens(undefined), {});
+});
+
+test('an unreachable inbox is a plain answer, and nothing is paid', async () => {
+  const r = await submitReport(report, { ...opts, inboxUrl: 'http://127.0.0.1:1/' });
+  assert.equal(r.status, 0);
+  assert.match(r.body.error, /could not reach the inbox .*Nothing was paid/);
+});
+
+test('a token fee is judged with the decimals read from the chain, not assumed to be 6', async () => {
+  const odd = ask(2, BADGED); // amount "2000000"
+  odd.body.accepts[0].asset = 'ODD';
+  replies = [odd];
+  got.length = 0;
+  const r = await submitReport(report, { ...opts, maxFeeTokens: { ODD: 10 }, tokenDecimals: async () => 0 });
+  assert.match(r.body.error, /fee 2000000 ODD is above the limit of 10/, 'a 0-decimal token: 2,000,000 tokens, not 2');
+  assert.equal(got.length, 1, 'nothing paid');
+  replies = [odd];
+  assert.match((await submitReport(report, { ...opts, maxFeeTokens: { ODD: 10 }, tokenDecimals: async () => { throw new Error('node down'); } })).body.error, /could not read ODD's decimals/);
+});
+
+test('with inboxAgent pinned, an inbox owning a different badged agent is refused', async () => {
+  replies = [ask(5, BADGED)]; // BADGED owns agent 1502
+  got.length = 0;
+  const r = await submitReport(report, { ...opts, inboxAgent: 1648 });
+  assert.match(r.body.error, /does not own the expected inbox agent #1648/);
+  assert.equal(got.length, 1, 'nothing paid');
 });

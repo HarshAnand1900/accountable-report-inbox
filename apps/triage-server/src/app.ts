@@ -40,6 +40,7 @@ export interface Deps {
     // A euro token (Protocol-Level Token, e.g. EUDemo, 6 decimals) projects may charge in instead of CCD. Unset: CCD only.
     // payTo and the junk-fee account must be allowed to hold it (EUDemo has an allow-list).
     euroToken?: string;
+    inboxAgent?: number | null; // this inbox's own badged agent id, published so agents can pin it
   };
   now?: () => number;
   // Adapters (e.g. GitHub) hear about accepted reports and finished decisions. Errors there never affect the inbox.
@@ -100,10 +101,10 @@ export function createApp(deps: Deps) {
   // One payout run per report at a time: two overlapping runs (double-click, retry, the hourly job) could both send a
   // refund before either saved its transaction hash.
   const finishing = new Map<number, Promise<ReportRow>>();
-  function finish(id: number): Promise<ReportRow> {
+  function finish(id: number, retryFailed = false): Promise<ReportRow> {
     let run = finishing.get(id);
     if (!run) {
-      run = finishReport(db, chain, id, config.payoutWaitMs, now).finally(() => finishing.delete(id));
+      run = finishReport(db, chain, id, config.payoutWaitMs, now, retryFailed).finally(() => finishing.delete(id));
       finishing.set(id, run);
     }
     return run;
@@ -374,7 +375,7 @@ export function createApp(deps: Deps) {
       return void fail(res, 409, `Report already decided as ${r.decision}`);
     }
     try {
-      const done = await finish(r.id);
+      const done = await finish(r.id, true); // a maintainer's click may resend a transfer that failed on-chain
       if (r.status !== 'ANCHORED' && done.status === 'ANCHORED') emit('decided', done);
       res.json({ report: done, links: { payout: txLink(done.payout_tx), anchor: txLink(done.anchor_tx) }, complete: done.status === 'ANCHORED' });
     } catch (e) {
@@ -626,7 +627,7 @@ export function createApp(deps: Deps) {
     if (!db.project(id) || !isAdmin(req, id)) return void fail(res, 401, "This project's maintainer login is required");
     const p = db.project(id)!;
     const rules = FEE_RULES[currencyOf(id)];
-    res.json({ currency: assetOf(id), euroToken: config.euroToken ?? null, fees: feesOf(policyFor(id)), defaults: rules.defaults,
+    res.json({ currency: assetOf(id), euroToken: config.euroToken ?? null, inboxAgent: config.inboxAgent ?? null, fees: feesOf(policyFor(id)), defaults: rules.defaults,
       limits: { paidFeeMin: rules.paidFeeMin, feeMax: rules.feeMax }, junkFeesGoTo: p.keep_account ?? config.keepAccount });
   });
   app.put('/projects/:id/settings', (req, res) => {

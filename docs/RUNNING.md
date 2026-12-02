@@ -58,6 +58,7 @@ Then decide in the dashboard: **valid** refunds Dev, **junk** sends the spammer'
 Each decision is anchored on-chain with RegisterData; the dashboard links every transaction on CCDExplorer.
 
 Public record of an owner: `GET /owners/<account>/record` (add `?verify=1` to check every decision against its on-chain anchor).
+Agent operators outside this repo: [AGENTS.md](AGENTS.md). EU reporter (pays in EUDemo): `node --env-file=.env --env-file=.env.eur apps/reporter-agent/src/report.ts`.
 VPS, HTTPS, the GitHub App and giving an AI agent the inbox as an MCP tool: [DEPLOY.md](DEPLOY.md). Project stats (incl. junk rate): `GET /projects/demo/stats`.
 
 ## Flow and status codes

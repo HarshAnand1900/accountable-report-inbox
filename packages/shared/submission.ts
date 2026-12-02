@@ -33,7 +33,17 @@ export interface Submission {
   expiresAt: number;    // unix ms; the server rejects expired submissions
 }
 
-export const LIMITS = { titleMax: 200, descriptionMax: 20_000, maxLifetimeMs: 15 * 60_000 };
+// The badged agent owned by `payTo` (the inbox's fee account): its id, or null if none. With `want`, only that agent
+// counts. Used by agents before paying, and by the inbox to publish its own agent id.
+export async function inboxAgentOf(payTo: string, registryUrl = 'https://agent-registry-mcp.concordium.com/', want?: number): Promise<number | null> {
+  const res = await fetch(new URL(`v1/check-badge/${encodeURIComponent(payTo)}?network=testnet`, registryUrl));
+  if (!res.ok) return null;
+  const body = await res.json();
+  const agent = (body.agents ?? []).find((a: any) => a.badge_valid === true && a.on_chain?.owner_account === payTo && (want === undefined || Number(a.token_id) === want));
+  return agent ? Number(agent.token_id) : null;
+}
+
+export const LIMITS ={ titleMax: 200, descriptionMax: 20_000, maxLifetimeMs: 15 * 60_000 };
 
 // Returns an error message, or null if the report has the fields its kind needs. Plain rules only, no AI.
 export function reportProblem(r: unknown): string | null {

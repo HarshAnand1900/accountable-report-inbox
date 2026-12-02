@@ -78,6 +78,7 @@ async function callTool(name: string, args: any): Promise<{ text: string; isErro
       agentKey: env.AGENT_KEY || undefined,
       maxFeeCcd: MAX_FEE,
       maxFeeTokens: MAX_FEE_TOKENS,
+      inboxAgent: env.INBOX_AGENT ? Number(env.INBOX_AGENT) : undefined,
       log: (m) => steps.push(m),
     });
     return { text: JSON.stringify({ accepted: r.ok, status: r.status, steps, paid: r.paid ?? null, inbox: r.body }, null, 2), isError: !r.ok };

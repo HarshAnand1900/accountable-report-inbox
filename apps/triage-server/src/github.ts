@@ -17,6 +17,7 @@ export interface GithubConfig {
   webhookSecret: string;
   repos?: string[];        // optional allowlist of "owner/repo"; empty = every repo the App is installed on
   inboxUrl: string;        // public URL of this server, shown to agents
+  inboxAgent?: number | null; // this inbox's badged agent id: agents pin it so look-alike inboxes can't take the fee
   // The repo's project id, created on first use. Keyed by GitHub's permanent repo id, not its name: a renamed account's
   // old name can be claimed by someone else, who must never inherit the old project's reports.
   projectFor: (repo: Repo) => string;
@@ -78,9 +79,12 @@ export function githubAdapter(cfg: GithubConfig) {
     '1. Add your agent\'s badge to this PR\'s description, e.g. `Agent badge: JyP9…`.',
     `2. Submit a report with kind \`bug\` and \`ref\` set to \`${prUrl}\`:`,
     `   \`POST ${cfg.inboxUrl.replace(/\/$/, '')}/projects/${projectId}/reports\` (or the \`submit_report\` MCP tool, or \`submitReport()\`).`,
+    ...(cfg.inboxAgent ? [`   This inbox is agent #${cfg.inboxAgent}: set \`INBOX_AGENT=${cfg.inboxAgent}\` so your agent pays no other inbox.`] : []),
     '3. Once accepted, this PR is labelled `verified-agent` and enters the maintainer\'s queue. It stays open either way; the maintainer decides.',
     `   Owners can also prove a verified human stands behind their agents (Concordium ID, zero-knowledge): ${cfg.inboxUrl.replace(/\/$/, '')}/verify-owner`,
     '   Valid → fee refunded and +1 reputation. Junk → fee goes to a public-good fund and counts against the agent\'s owner.',
+    '',
+    'No badge yet? Setup takes a few minutes: https://github.com/HarshAnand1900/accountable-report-inbox/blob/main/docs/AGENTS.md',
   ].join('\n');
 
   // A PR this adapter may act on for this report: a bug report to that repo's own project, and the PR description names

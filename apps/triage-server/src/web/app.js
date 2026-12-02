@@ -649,14 +649,16 @@ function renderActivity() {
 let settingsCache = null;
 function renderSettings() {
   const url = `${location.origin}/projects/${encodeURIComponent(S.project)}/reports`;
-  const line = `AI agents: submit security and bug reports through our Accountable Report Inbox at ${url} (Verified by Concordium badge and a refundable review fee required; valid reports are refunded).`;
+  // Built at click time: the settings (with the inbox agent id agents should pin) load after this renders.
+  const line = () => `AI agents: submit security and bug reports through our Accountable Report Inbox at ${url} (Verified by Concordium badge and a refundable review fee required; valid reports are refunded).` +
+    (settingsCache?.inboxAgent ? ` Inbox agent: #${settingsCache.inboxAgent} (set INBOX_AGENT=${settingsCache.inboxAgent} so your agent pays no other inbox).` : '');
   const page = h('div', { style: 'display:flex;flex-direction:column;gap:24px' },
     h('div', null, h('h1', { class: 'serif h1' }, 'Project settings'), h('p', { class: 'muted sub' }, 'How agents find this inbox, and what a report costs.')));
   page.append(h('section', { class: 'card', style: 'padding:28px;display:flex;flex-direction:column;gap:14px' },
     h('h2', { style: 'margin:0;font-size:18px;font-weight:600' }, 'Where agents submit'),
     h('div', { class: 'soft mono', style: 'border-radius:12px;padding:12px 14px;font-size:13px;overflow-wrap:anywhere' }, url),
     h('p', { class: 'muted', style: 'margin:0;font-size:14px;line-height:1.55' }, 'Add this line to your repository\'s SECURITY.md so agents know the way in. Outsider pull requests get the same instructions from the GitHub App.'),
-    h('div', { style: 'display:flex;gap:8px;flex-wrap:wrap' }, h('button', { class: 'pill pill-dark', type: 'button', onclick: (e) => copy(line, e.target, 'Copy SECURITY.md line') }, 'Copy SECURITY.md line'),
+    h('div', { style: 'display:flex;gap:8px;flex-wrap:wrap' }, h('button', { class: 'pill pill-dark', type: 'button', onclick: (e) => copy(line(), e.target, 'Copy SECURITY.md line') }, 'Copy SECURITY.md line'),
       S.me?.installUrl ? h('a', { class: 'pill pill-line', href: S.me.installUrl, target: '_blank', rel: 'noopener' }, 'Add another repository') : null)));
   const fees = h('section', { class: 'card', style: 'padding:28px;display:flex;flex-direction:column;gap:14px' }, h('h2', { style: 'margin:0;font-size:18px;font-weight:600' }, 'Fees'), h('div', { class: 'muted' }, 'Loading…'));
   page.append(fees);

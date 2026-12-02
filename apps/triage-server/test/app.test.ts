@@ -22,6 +22,8 @@ let verifyReply: any, settleReply: any, onChainPayer: string | null;
 let onChainMicro: number | null = null; // amount the fake on-chain payment carries (null = exactly the asked fee)
 let sent: { kind: 'transfer' | 'anchor'; hash: string; to?: string; micro?: number; memo?: string; asset?: string; data?: string }[] = [];
 let failNextSubmit = false;
+let rejectNextOnChain = false; // the next transfer is included on-chain but fails
+const rejectedTx = new Set<string>();
 let clock = Date.now();
 const keyOwners: Record<string, { owner: string; agentId: number | null }> = {}; // fake CIS-8 registry: key -> owner + agent
 let keyRegistryDown = false;
@@ -37,13 +39,13 @@ const fakeChain: Chain = {
   verifySignature: async (account, message, sig: any) => sig?.by === account && sig?.msg === message,
   prepareTransfer: async (to, micro, memo, asset = 'CCD') => {
     const hash = (++txCounter).toString(16).padStart(64, '0');
-    return { hash, submit: async () => { if (failNextSubmit) { failNextSubmit = false; throw new Error('node unreachable'); } sent.push({ kind: 'transfer', hash, to, micro, memo, asset }); } };
+    return { hash, submit: async () => { if (failNextSubmit) { failNextSubmit = false; throw new Error('node unreachable'); } if (rejectNextOnChain) { rejectNextOnChain = false; rejectedTx.add(hash); return; } sent.push({ kind: 'transfer', hash, to, micro, memo, asset }); } };
   },
   prepareAnchor: async (data) => {
     const hash = (++txCounter).toString(16).padStart(64, '0');
     return { hash, submit: async () => void sent.push({ kind: 'anchor', hash, data: Buffer.from(data).toString('utf8') }) };
   },
-  txState: async (hash) => (hash === 'f'.repeat(64) ? credTx : sent.some((s) => s.hash === hash) ? 'finalized' : 'unknown'),
+  txState: async (hash) => (rejectedTx.has(hash) ? 'failed' : hash === 'f'.repeat(64) ? credTx : sent.some((s) => s.hash === hash) ? 'finalized' : 'unknown'),
   readAnchor: async (hash) => {
     const a = sent.find((s) => s.hash === hash && s.kind === 'anchor');
     return a ? { sender: anchorSender, data: Buffer.from(a.data!, 'utf8') } : null;
@@ -73,6 +75,7 @@ beforeEach(async () => {
   sent = [];
   issued = [];
   failNextSubmit = false;
+  rejectNextOnChain = false;
   clock = Date.now();
   credTx = 'finalized';
   issueGate = null;
@@ -875,4 +878,17 @@ test('euro fees: an inbox without a euro token stays CCD only', async () => {
   const res = await fetch(`${base}/projects/demo/settings`, { method: 'PUT', headers: admin, body: JSON.stringify({ currency: 'EUR' }) });
   lastDeps.config.euroToken = 'EUDemo';
   assert.equal(res.status, 400);
+});
+
+test('a refund that fails on-chain is not retried by the hourly job, and is resent once on the maintainer\'s retry', async () => {
+  const id = await paidReport();
+  rejectedTx.clear();
+  rejectNextOnChain = true; // e.g. token paused or the payer taken off the allow-list
+  assert.equal((await decide(id, 'valid')).body.report.status, 'DECIDED');
+  await expireOld(); // hourly job: must not resend while the cause may still be there
+  assert.equal(sent.filter((s) => s.kind === 'transfer').length, 0, 'no automatic resend');
+  assert.equal(rejectedTx.size, 1);
+  const retry = await decide(id); // the maintainer clicks again
+  assert.equal(retry.body.report.status, 'ANCHORED');
+  assert.equal(sent.filter((s) => s.kind === 'transfer').length, 1, 'resent exactly once');
 });

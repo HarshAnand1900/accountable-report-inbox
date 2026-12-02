@@ -57,14 +57,18 @@ async function step(
   prepare: () => Promise<PreparedTx>,
   save: (hash: string) => void,
   waitMs: number,
+  retryFailed: boolean,
 ): Promise<boolean> {
-  let hash = saved;
-  if (hash) {
-    const state = await waitFinal(chain, hash, waitMs);
+  if (saved) {
+    const state = await waitFinal(chain, saved, waitMs);
     if (state === 'finalized') return true;
-    if (state === 'failed') throw new Error(`transaction ${hash} failed on-chain`);
-    if (state === 'pending' || ageMs < RESEND_AFTER_MS) return false; // still on its way: check again later
-    hash = null; // never seen for a long time: it was never sent
+    // A failed transaction moved nothing, so sending a new one is safe. Only on a maintainer's retry: an automatic
+    // retry while the cause lasts (token paused, account off the allow-list, low balance) would burn gas every hour.
+    if (state === 'failed') {
+      if (!retryFailed) throw new Error(`transaction ${saved} failed on-chain; the maintainer can retry it from the dashboard`);
+    } else if (state === 'pending' || ageMs < RESEND_AFTER_MS) {
+      return false; // still on its way: check again later
+    } // else: never seen for a long time, so it was never sent
   }
   const tx = await prepare();
   save(tx.hash);
@@ -74,7 +78,8 @@ async function step(
 }
 
 // Returns the report after doing as much as possible. Status ANCHORED means fully done.
-export async function finishReport(db: Db, chain: Chain, id: number, waitMs = 60_000, now = Date.now): Promise<ReportRow> {
+// retryFailed: resend a step whose transaction failed on-chain (a maintainer's retry, never the hourly job).
+export async function finishReport(db: Db, chain: Chain, id: number, waitMs = 60_000, now = Date.now, retryFailed = false): Promise<ReportRow> {
   let r = db.report(id)!;
   const decidedAt = r.decided_at ?? 0;
 
@@ -82,7 +87,7 @@ export async function finishReport(db: Db, chain: Chain, id: number, waitMs = 60
     const needsTransfer = r.fee_micro > 0 && r.payout_to;
     if (needsTransfer) {
       const memo = `ARI ${r.decision === 'junk' ? 'keep' : 'refund'} report ${r.id}`;
-      const done = await step(chain, r.payout_tx, now() - decidedAt, () => chain.prepareTransfer(r.payout_to!, r.fee_micro, memo, r.currency), (h) => db.setPayoutTx(id, h), waitMs);
+      const done = await step(chain, r.payout_tx, now() - decidedAt, () => chain.prepareTransfer(r.payout_to!, r.fee_micro, memo, r.currency), (h) => db.setPayoutTx(id, h), waitMs, retryFailed);
       if (!done) return db.report(id)!;
     }
     db.setStatus(id, 'PAID_OUT');
@@ -90,7 +95,7 @@ export async function finishReport(db: Db, chain: Chain, id: number, waitMs = 60
   }
 
   if (r.status === 'PAID_OUT') {
-    const done = await step(chain, r.anchor_tx, now() - decidedAt, () => chain.prepareAnchor(anchorBytes(r)), (h) => db.setAnchorTx(id, h), waitMs);
+    const done = await step(chain, r.anchor_tx, now() - decidedAt, () => chain.prepareAnchor(anchorBytes(r)), (h) => db.setAnchorTx(id, h), waitMs, retryFailed);
     if (!done) return db.report(id)!;
     db.setStatus(id, 'ANCHORED');
   }

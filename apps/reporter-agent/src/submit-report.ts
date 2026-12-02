@@ -3,10 +3,11 @@
 // It signs the submission, and if the inbox asks for a fee (HTTP 402) it checks the inbox first, then pays over x402
 // (gas paid by the facilitator's sponsor) and resends. Nothing is paid when the inbox rejects the agent.
 import { createPrivateKey, createPublicKey, randomUUID, sign } from 'node:crypto';
-import { AccountAddress, buildBasicAccountSigner, signMessage } from '@concordium/web-sdk';
+import { AccountAddress, TokenId, buildBasicAccountSigner, signMessage } from '@concordium/web-sdk';
+import { ConcordiumGRPCNodeClient, credentials } from '@concordium/web-sdk/nodejs';
 import { ExactConcordiumScheme } from '@x402/concordium/exact/client';
 import { encodePaymentSignatureHeader } from '@x402/core/http';
-import { signedMessage, type Report, type Submission } from '../../../packages/shared/submission.ts';
+import { inboxAgentOf, signedMessage, type Report, type Submission } from '../../../packages/shared/submission.ts';
 
 export interface SubmitOptions {
   inboxUrl: string;        // e.g. http://localhost:3000
@@ -20,6 +21,10 @@ export interface SubmitOptions {
   // inbox can't switch an agent to a currency its owner never agreed to.
   maxFeeTokens?: Record<string, number>;
   verifyInbox?: boolean;   // check that the fee goes to an account with a valid agent badge (default true)
+  // Pin the inbox: the fee must go to the account that owns this agent id (from the project's SECURITY.md line).
+  // Without it, any badged account passes, and anyone can mint a badge, so a look-alike inbox could take the fee.
+  inboxAgent?: number;
+  tokenDecimals?: (tokenId: string) => Promise<number>; // default: read from the chain
   maxJunkRate?: number;    // refuse a project that marked more than this share of its decided reports junk (default 0.5, from 3 decisions)
   registryUrl?: string;
   log?: (message: string) => void;
@@ -32,20 +37,36 @@ export interface SubmitResult {
   paid?: { feeCcd: number; asset: string; payTo: string; inboxAgent: number | null }; // feeCcd: the fee in `asset`
 }
 
-// Is `payTo` an account that owns at least one agent with a valid badge? Returns that agent's id, or null.
-export async function inboxAgentOf(payTo: string, registryUrl = 'https://agent-registry-mcp.concordium.com/'): Promise<number | null> {
-  const res = await fetch(new URL(`v1/check-badge/${encodeURIComponent(payTo)}?network=testnet`, registryUrl));
-  if (!res.ok) return null;
-  const body = await res.json();
-  const agent = (body.agents ?? []).find((a: any) => a.badge_valid === true && a.on_chain?.owner_account === payTo);
-  return agent ? Number(agent.token_id) : null;
+export { inboxAgentOf };
+
+// A token's decimals, read from the chain (never from the inbox): the fee in whole tokens is amount / 10^decimals.
+async function chainDecimals(tokenId: string): Promise<number> {
+  const grpc = new ConcordiumGRPCNodeClient('grpc.testnet.concordium.com', 20000, credentials.createSsl());
+  return (await grpc.getTokenInfo(TokenId.fromString(tokenId))).state.decimals;
 }
 
 // "EUDemo:10,Other:5" → { EUDemo: 10, Other: 5 } (the MAX_FEE_TOKENS env format).
 export const parseFeeTokens = (s = '') =>
   Object.fromEntries(s.split(',').map((p) => p.split(':')).filter(([t, n]) => t?.trim() && n?.trim() && Number(n) >= 0).map(([t, n]) => [t.trim(), Number(n)]));
 
+// Network failures (DNS, connection lost, a non-JSON reply from a proxy) become a plain answer instead of a crash.
+// Before the payment is sent, retrying is safe; after it, a retry signs a new submission and could pay twice.
 export async function submitReport(report: Report, o: SubmitOptions): Promise<SubmitResult> {
+  const step = { paying: false };
+  try {
+    return await send(report, o, step);
+  } catch (e: any) {
+    if (!(e?.message === 'fetch failed' || e instanceof SyntaxError)) throw e;
+    const why = e.cause?.code ?? e.cause?.message ?? e.message;
+    const error = step.paying
+      ? `lost the connection after sending the payment (${why}). Don't resend yet: check the inbox first, the report may already be accepted`
+      : `could not reach the inbox (${why}). Nothing was paid; it is safe to try again`;
+    o.log?.(error);
+    return { ok: false, status: 0, body: { error } };
+  }
+}
+
+async function send(report: Report, o: SubmitOptions, step: { paying: boolean }): Promise<SubmitResult> {
   const log = o.log ?? (() => {});
   const account = AccountAddress.fromBase58(o.account);
   const signer = buildBasicAccountSigner(o.accountKey);
@@ -78,12 +99,16 @@ export async function submitReport(report: Report, o: SubmitOptions): Promise<Su
 
   // 3. The inbox wants a fee. Check it before paying: an agent should never pay an unknown or greedy inbox.
   const option = firstBody.accepts?.[0];
-  const feeCcd = Number(option?.amount) / 1e6;
   const refuse = (error: string): SubmitResult => (log(`not paying: ${error}`), { ok: false, status: 0, body: { error, inbox: firstBody } });
   const asset = !option?.asset || option.asset.toUpperCase() === 'CCD' ? 'CCD' : String(option.asset);
   const tokenLimit = Object.entries(o.maxFeeTokens ?? {}).find(([t]) => t.toLowerCase() === asset.toLowerCase())?.[1];
   const limit = asset === 'CCD' ? (o.maxFeeCcd ?? 150) : tokenLimit;
   if (!option || limit === undefined) return refuse(`unsupported payment option (${asset}); allow it in maxFeeTokens to pay in it`);
+  // The amount is in the asset's smallest unit. x402 pays it with the token's real decimals, so judge it with them too:
+  // otherwise a 0-decimal token asked as "2000000" would look like 2 and cost two million.
+  const decimals = asset === 'CCD' ? 6 : await (o.tokenDecimals ?? chainDecimals)(asset).catch(() => null);
+  if (decimals === null) return refuse(`could not read ${asset}'s decimals from the chain`);
+  const feeCcd = Number(option.amount) / 10 ** decimals;
   if (!(feeCcd >= 0) || feeCcd > limit) return refuse(`fee ${feeCcd} ${asset} is above the limit of ${limit} ${asset}`);
   // A project that marks most reports junk keeps most fees (for the public-good fund): don't pay one.
   const proj = firstBody.project;
@@ -92,8 +117,11 @@ export async function submitReport(report: Report, o: SubmitOptions): Promise<Su
   if (proj && !proj.trusted) log(`note: project ${proj.id} is not on this inbox's trusted list; its decisions count only there`);
   let inboxAgent: number | null = null;
   if (o.verifyInbox !== false) {
-    inboxAgent = await inboxAgentOf(option.payTo, o.registryUrl).catch(() => null);
-    if (inboxAgent === null) return refuse(`the fee would go to ${option.payTo}, which has no valid agent badge`);
+    inboxAgent = await inboxAgentOf(option.payTo, o.registryUrl, o.inboxAgent).catch(() => null);
+    if (inboxAgent === null)
+      return refuse(o.inboxAgent === undefined
+        ? `the fee would go to ${option.payTo}, which has no valid agent badge`
+        : `the fee would go to ${option.payTo}, which does not own the expected inbox agent #${o.inboxAgent}`);
     log(`inbox ${option.payTo} is badged agent #${inboxAgent}`);
   }
   log(`tier ${firstBody.tier}: paying ${feeCcd} ${asset} to ${option.payTo} (gas paid by sponsor ${option.extra?.feePayer})`);
@@ -103,6 +131,7 @@ export async function submitReport(report: Report, o: SubmitOptions): Promise<Su
   const partial = await scheme.createPaymentPayload(firstBody.x402Version, option);
   const paymentPayload = { x402Version: firstBody.x402Version, resource: firstBody.resource, accepted: option, payload: partial.payload };
   const paid = { feeCcd, asset, payTo: option.payTo, inboxAgent };
+  step.paying = true;
   const second = await fetch(url, { method: 'POST', headers: { ...headers, 'PAYMENT-SIGNATURE': encodePaymentSignatureHeader(paymentPayload) }, body });
   const result = await second.json();
 

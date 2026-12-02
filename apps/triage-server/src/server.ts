@@ -12,6 +12,7 @@ import { web3idIssuer } from './credential.ts';
 import { ConcordiumGRPCNodeClient, credentials } from '@concordium/web-sdk/nodejs';
 import { TokenId } from '@concordium/web-sdk';
 import { keyRegistryClient, registryClient } from './registry.ts';
+import { inboxAgentOf } from '../../../packages/shared/submission.ts';
 
 const env = (name: string, fallback?: string) => {
   const v = process.env[name] || fallback;
@@ -74,6 +75,10 @@ const post = (path: string, body: unknown) =>
 const supported = await fetch(new URL('supported', FACILITATOR_URL), { headers: { 'X-API-KEY': FACILITATOR_KEY } }).then((r) => r.json());
 const FEE_PAYER: string = supported.kinds[0].extra.feePayer;
 
+// This inbox's own badged agent, published in the SECURITY.md line and bot comments so agents can pin it.
+const INBOX_AGENT = await inboxAgentOf(PAY_TO, env('REGISTRY_URL', 'https://agent-registry-mcp.concordium.com/')).catch(() => null);
+if (INBOX_AGENT === null) console.warn(`PAY_TO_ACCOUNT owns no badged agent: agents will refuse to pay this inbox`);
+
 // Optional GitHub App adapter (see docs/DEPLOY.md). Off unless GITHUB_APP_ID is set.
 const github = process.env.GITHUB_APP_ID
   ? githubAdapter({
@@ -87,6 +92,7 @@ const github = process.env.GITHUB_APP_ID
       projectFor: (repo) => db.repoProject(repo.id, repo.private ? 'Private repository' : repo.full_name),
       clientId: process.env.GITHUB_CLIENT_ID || undefined,
       clientSecret: process.env.GITHUB_CLIENT_SECRET || undefined,
+      inboxAgent: INBOX_AGENT,
     })
   : null;
 
@@ -119,6 +125,7 @@ const { app, expireOld } = createApp({
     trustedProjects: [env('PROJECT_ID', 'demo'), ...(process.env.TRUSTED_PROJECTS ?? '').split(',').map((s) => s.trim()).filter(Boolean)],
     submitsPerMinute: Number(process.env.SUBMITS_PER_MINUTE ?? 30),
     euroToken: EURO_TOKEN,
+    inboxAgent: INBOX_AGENT,
   },
 });
 
