@@ -84,7 +84,9 @@ export function identityProofs(client: ConcordiumGRPCClient, network: 'Testnet' 
         }
         // The credential must be one of the owner's account's own credentials.
         const info = await client.getAccountInfo(CredentialRegistrationId.fromHexString(cred[2]));
-        if (info.accountAddress.address !== account) return { error: 'The proof comes from a different account than the owner' };
+        // The wallet lets the user pick any of their accounts in the proof window, so say which one answered.
+        if (info.accountAddress.address !== account)
+          return { error: `Your wallet answered with account ${info.accountAddress.address}, not ${account}. In the wallet's proof window, pick the owner account and try again` };
         return { issuer: Number(idp[2]) };
       } catch (e) {
         return { error: `The proof did not verify: ${(e as Error).message}` };
