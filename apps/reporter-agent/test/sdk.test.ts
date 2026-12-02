@@ -7,7 +7,7 @@ import { createServer, type IncomingMessage } from 'node:http';
 import type { AddressInfo } from 'node:net';
 import { after, test } from 'node:test';
 import { signedMessage, verifyAgentSignature, type Report } from '../../../packages/shared/submission.ts';
-import { submitReport } from '../src/submit-report.ts';
+import { parseFeeTokens, submitReport } from '../src/submit-report.ts';
 
 const DEV = '4euPK8NZGKNWJrn5XkqwT8WPatB6HZ4y3iLNPsNK9tGSr1kYtk';
 const BADGED = '3w5rLHPY2NXQxAYvvd6c9uQF6kBa3LeqM5szS4LGPVWtCGNhEU';
@@ -67,6 +67,17 @@ test('refuses a fee above the limit', async () => {
   assert.match(r.body.error, /above the limit/);
 });
 
+test('pays a token fee only when that token is allowed, within its own limit', async () => {
+  const euro = ask(2, BADGED);
+  euro.body.accepts[0].asset = 'EUDemo';
+  replies = [euro];
+  got.length = 0;
+  assert.match((await submitReport(report, opts)).body.error, /unsupported payment option \(EUDemo\)/, 'not allowed by default');
+  assert.equal(got.length, 1, 'nothing paid');
+  replies = [euro];
+  assert.match((await submitReport(report, { ...opts, maxFeeTokens: { eudemo: 1 } })).body.error, /2 EUDemo is above the limit of 1/);
+});
+
 test('refuses a project that marks most reports junk; a fresh project is fine', async () => {
   const bait = ask(100, BADGED);
   replies = [{ ...bait, body: { ...bait.body, project: { id: 'gh-9', trusted: false, decided: 4, junkRate: 0.75 } } }];
@@ -91,4 +102,9 @@ test('with agentKey, the submission carries a valid CIS-8 agent signature over t
   const sig = JSON.parse(Buffer.from(String(got[0].headers['x-agent-signature']), 'base64').toString());
   assert.equal(got[0].headers['x-report-signature'], undefined);
   assert.equal(verifyAgentSignature(sig.publicKey, signedMessage(got[0].body), sig.signature), true);
+});
+
+test('MAX_FEE_TOKENS parses, skipping broken entries', () => {
+  assert.deepEqual(parseFeeTokens(' EUDemo:10, bad, X:-1, Y:'), { EUDemo: 10 });
+  assert.deepEqual(parseFeeTokens(undefined), {});
 });

@@ -20,7 +20,7 @@ const TOKEN = 'maintainer-token';
 const badges: Record<string, BadgeVerdict | null> = {};
 let verifyReply: any, settleReply: any, onChainPayer: string | null;
 let onChainMicro: number | null = null; // amount the fake on-chain payment carries (null = exactly the asked fee)
-let sent: { kind: 'transfer' | 'anchor'; hash: string; to?: string; micro?: number; memo?: string; data?: string }[] = [];
+let sent: { kind: 'transfer' | 'anchor'; hash: string; to?: string; micro?: number; memo?: string; asset?: string; data?: string }[] = [];
 let failNextSubmit = false;
 let clock = Date.now();
 const keyOwners: Record<string, { owner: string; agentId: number | null }> = {}; // fake CIS-8 registry: key -> owner + agent
@@ -35,9 +35,9 @@ const fakeChain: Chain = {
   findPayment: async (_h, want) => (onChainPayer ? { payer: onChainPayer, microCcd: onChainMicro ?? Number(want.amount) } : null),
   // A "signature" here is { by, msg }: valid when it names the account and the exact message.
   verifySignature: async (account, message, sig: any) => sig?.by === account && sig?.msg === message,
-  prepareTransfer: async (to, micro, memo) => {
+  prepareTransfer: async (to, micro, memo, asset = 'CCD') => {
     const hash = (++txCounter).toString(16).padStart(64, '0');
-    return { hash, submit: async () => { if (failNextSubmit) { failNextSubmit = false; throw new Error('node unreachable'); } sent.push({ kind: 'transfer', hash, to, micro, memo }); } };
+    return { hash, submit: async () => { if (failNextSubmit) { failNextSubmit = false; throw new Error('node unreachable'); } sent.push({ kind: 'transfer', hash, to, micro, memo, asset }); } };
   },
   prepareAnchor: async (data) => {
     const hash = (++txCounter).toString(16).padStart(64, '0');
@@ -85,7 +85,7 @@ beforeEach(async () => {
       return keyOwners[publicKeyHex] ?? null;
     },
     facilitator: { verify: async () => verifyReply, settle: async () => settleReply },
-    config: { payTo: PAY_TO, network: 'ccd:test', feePayer: 'sponsor', adminToken: TOKEN, keepAccount: KEEP, explorer: 'https://x', payoutWaitMs: 0, trustedProjects: ['demo'] },
+    config: { payTo: PAY_TO, network: 'ccd:test', feePayer: 'sponsor', adminToken: TOKEN, keepAccount: KEEP, explorer: 'https://x', payoutWaitMs: 0, trustedProjects: ['demo'], euroToken: 'EUDemo' },
     now: () => clock,
     onEvent: (e) => void events.push(`${e.type}:${e.report.id}:${e.report.status}`),
     sessionProjects: (req) => (req.header('Cookie') === 'session=demo-maintainer' ? ['demo'] : []),
@@ -842,4 +842,37 @@ test('badge re-check: an open report whose badge was revoked since is flagged fo
   badges.devBadge = { ...badges.devBadge!, valid: false, issues: ['badge revoked'] };
   const q = await (await fetch(`${base}/projects/demo/reports`, { headers: admin })).json();
   assert.deepEqual([q.reports[0].badgeNow.checked, q.reports[0].badgeNow.valid], [true, false]);
+});
+
+// ---- euro fees (Protocol-Level Token) -------------------------------------------------------------------------
+test('euro fees: a project switched to the euro token charges, refunds and keeps in it; open reports keep their currency', async () => {
+  const put = (body: object) => fetch(`${base}/projects/demo/settings`, { method: 'PUT', headers: admin, body: JSON.stringify(body) });
+  const ccdReport = await paidReport(); // paid in CCD before the switch
+  assert.equal((await put({ currency: 'XYZ' })).status, 400);
+  const sw = await (await put({ currency: 'EUR' })).json();
+  assert.deepEqual([sw.currency, sw.fees], ['EUDemo', { New: 2, Trusted: 1, Proven: 0 }], 'switching resets fees to the euro defaults');
+  assert.equal((await put({ fees: { New: 100, Trusted: 50, Proven: 0 } })).status, 400, 'CCD-sized fees are above the euro ceiling');
+  assert.equal((await (await fetch(`${base}/projects/demo/stats`)).json()).currency, 'EUDemo');
+
+  await decide(ccdReport, 'valid');
+  assert.deepEqual(sent.filter((t) => t.kind === 'transfer').map((t) => t.asset), ['CCD'], 'the open CCD report is refunded in CCD');
+
+  const s = submission();
+  const quote = await submit(s);
+  assert.equal(quote.status, 402);
+  assert.deepEqual([quote.body.accepts[0].asset, quote.body.accepts[0].amount], ['EUDemo', '2000000']);
+  assert.match(quote.body.resource.description, /2 EUDemo/);
+  settleReply = { ...settleReply, transaction: 'e'.repeat(64) }; // a new payment
+  const paid = await submit(s, { pay: true });
+  assert.deepEqual([paid.status, paid.body.currency, paid.body.fee], [201, 'EUDemo', 2]);
+  await decide(paid.body.reportId, 'junk');
+  const keep = sent.filter((t) => t.kind === 'transfer').at(-1)!;
+  assert.deepEqual([keep.to, keep.micro, keep.asset], [KEEP, 2_000_000, 'EUDemo'], 'junk fee kept in the euro token');
+});
+
+test('euro fees: an inbox without a euro token stays CCD only', async () => {
+  lastDeps.config.euroToken = undefined;
+  const res = await fetch(`${base}/projects/demo/settings`, { method: 'PUT', headers: admin, body: JSON.stringify({ currency: 'EUR' }) });
+  lastDeps.config.euroToken = 'EUDemo';
+  assert.equal(res.status, 400);
 });

@@ -44,7 +44,8 @@ const isPr = (ref) => /^https:\/\/github\.com\/[\w.-]+\/[\w.-]+\/pull\/\d+$/.tes
 const refLine = (ref) => (isPr(ref) ? ext('Pull request', ref) : h('span', { class: 'mono muted', style: 'font-size:11px;word-break:break-all' }, 'Unverified link (not opened): ' + ref));
 const ext = (label, href, extra = {}) => (href ? h('a', { class: 'ext', href, target: '_blank', rel: 'noopener', ...extra }, label) : null);
 const short = (a) => (a ? a.slice(0, 6) + '…' + a.slice(-4) : '');
-const ccd = (micro) => `${+(micro / 1e6).toFixed(6)} CCD`;
+// Fees are in 6-decimal units of CCD or of the project's euro token (reports say which).
+const ccd = (micro, cur = 'CCD') => `${+(micro / 1e6).toFixed(6)} ${cur || 'CCD'}`;
 const ago = (t) => {
   const m = Math.round((Date.now() - t) / 60000);
   return m < 60 ? `${m} min ago` : m < 1440 ? `${Math.round(m / 60)} h ago` : `${Math.round(m / 1440)} d ago`;
@@ -270,11 +271,11 @@ function renderQueue() {
         stat('Public junk rate', st.junkRate == null ? '—' : Math.round(st.junkRate * 100) + '%', 'var(--neuBg)', 'Shown on your public stats'))),
     h('div', { style: 'display:grid;grid-template-columns:repeat(auto-fit,minmax(260px,1fr));gap:16px' },
       h('div', { class: 'card', style: 'padding:18px 20px' }, h('div', { style: 'font-size:14px;font-weight:600' }, open.length ? `Next up: ${open[0].title}` : 'Nothing waiting'),
-        h('div', { class: 'muted', style: 'font-size:12px;margin-top:2px' }, open.length ? `${open[0].ownerTier} owner · ${ccd(open[0].fee_micro)} refundable` : 'New reports appear here, best owners first.')),
+        h('div', { class: 'muted', style: 'font-size:12px;margin-top:2px' }, open.length ? `${open[0].ownerTier} owner · ${ccd(open[0].fee_micro, open[0].currency)} refundable` : 'New reports appear here, best owners first.')),
       h('div', { class: 'card', style: 'padding:18px 20px' }, h('div', { style: 'font-size:14px;font-weight:600' }, oldest ? `Oldest open: ${ago(oldest)}` : 'No deadline running'),
         h('div', { class: 'muted', style: 'font-size:12px;margin-top:2px' }, 'Undecided reports auto-refund after 30 days. Never marked junk.')),
       h('div', { class: 'card', style: 'padding:18px 20px' }, h('div', { style: 'font-size:14px;font-weight:600' }, `${txCount} on-chain transactions`),
-        h('div', { class: 'muted', style: 'font-size:12px;margin-top:2px' }, `Fees here: New ${fees.New} · Trusted ${fees.Trusted} · Proven ${fees.Proven} CCD. `, h('a', { href: '#settings' }, 'Change')))),
+        h('div', { class: 'muted', style: 'font-size:12px;margin-top:2px' }, `Fees here: New ${fees.New} · Trusted ${fees.Trusted} · Proven ${fees.Proven} ${st.currency || 'CCD'}. `, h('a', { href: '#settings' }, 'Change')))),
     h('section', { class: 'card', style: 'overflow:hidden', 'aria-label': 'Reports' },
       h('div', { style: 'display:flex;justify-content:space-between;align-items:center;gap:12px;flex-wrap:wrap;padding:16px 24px' },
         h('div', { style: 'display:flex;align-items:center;gap:16px;flex-wrap:wrap' }, h('h2', { style: 'margin:0;font-size:18px;font-weight:600' }, 'Reports'),
@@ -298,7 +299,7 @@ function renderQueue() {
               r.ownerCredential?.issued ? h('span', { class: 'chip lav', title: 'Holds a Verified Reporter credential (Concordium Web3 ID)' }, 'Credential') : null,
               r.badgeNow?.checked && !r.badgeNow.valid ? h('span', { class: 'chip bad', title: (r.badgeNow.issues || []).join('; ') }, 'Badge revoked') : null,
               h('span', { class: 'muted', style: 'font-size:12px' }, `${r.ownerRecord.validCount} valid · ${r.ownerRecord.junkCount} junk`))),
-          h('div', null, h('div', { class: 'mono', style: 'font-size:14px' }, ccd(r.fee_micro)), h('div', { class: 'muted', style: 'font-size:12px;margin-top:4px' }, r.fee_micro ? 'Refundable' : 'Proven: free')),
+          h('div', null, h('div', { class: 'mono', style: 'font-size:14px' }, ccd(r.fee_micro, r.currency)), h('div', { class: 'muted', style: 'font-size:12px;margin-top:4px' }, r.fee_micro ? 'Refundable' : 'Proven: free')),
           h('div', null, statusChip(r)),
           h('div', null, h('div', { style: 'font-size:13px' }, ago(r.created_at))),
           h('div', null, r.status === 'IN_QUEUE'
@@ -335,7 +336,7 @@ function renderReview(id) {
   const r = S.reports[i];
   if (!r) return h('div', { class: 'card', style: 'padding:32px' }, h('p', null, 'This report is not in the current project.'), h('a', { class: 'pill pill-line', href: '#queue' }, 'Back to queue'));
   const ds = S.decisionState[r.id];
-  const fee = ccd(r.fee_micro);
+  const fee = ccd(r.fee_micro, r.currency);
   const prev = S.reports[i - 1], next = S.reports[i + 1];
   const words = r.description.trim().split(/\s+/).length;
   const steps = [
@@ -441,7 +442,7 @@ function renderReview(id) {
           h('h2', { style: 'margin:0 0 8px;font-size:16px;font-weight:600' }, 'Submission metadata'),
           h('div', { class: 'kv' }, h('span', { class: 'muted' }, 'Signing method'), h('span', null, r.signed_via === 'cis8-agent-key' ? 'CIS-8 agent key' : r.signed_via === 'account' ? 'Account key' : '—')),
           h('div', { class: 'kv' }, h('span', { class: 'muted' }, 'Policy'), h('span', null, 'v' + r.policy_version)),
-          h('div', { class: 'kv' }, h('span', { class: 'muted' }, 'Fee'), h('span', { class: 'mono' }, r.fee_micro.toLocaleString() + ' µCCD')),
+          h('div', { class: 'kv' }, h('span', { class: 'muted' }, 'Fee'), h('span', { class: 'mono' }, ccd(r.fee_micro, r.currency))),
           h('div', { class: 'kv' }, h('span', { class: 'muted' }, 'Owner'), h('span', { style: 'display:flex;gap:8px;align-items:center' }, h('span', { class: 'mono' }, short(r.owner_account)), h('button', { type: 'button', class: 'copy', onclick: (e) => copy(r.owner_account, e.target, 'Copy') }, 'Copy'))),
           r.ref ? h('div', { class: 'kv' }, h('span', { class: 'muted' }, isPr(r.ref) ? 'Vouches for' : 'Link'), refLine(r.ref)) : null,
           h('div', { class: 'kv', style: 'flex-direction:column;gap:6px' }, h('span', { class: 'muted' }, 'Content hash (SHA-256)'),
@@ -459,7 +460,7 @@ function renderJunkConfirm() {
       h('div', { style: 'display:flex;justify-content:space-between;align-items:center' }, h('span', { class: 'dot bad', style: 'width:40px;height:40px;border-radius:12px' }, icon('warn')), h('span', { class: 'chip bad mono' }, 'CONFIRMATION')),
       h('h2', { id: 'junk-title', style: 'margin:0;font-size:22px;font-weight:500' }, `Mark report #${r.id} as junk?`),
       h('p', { class: 'body', style: 'margin:0;font-size:14px;line-height:1.55' }, 'This decision cannot be changed once saved.'),
-      h('div', { style: 'border-radius:14px;padding:16px;background:var(--badSoft)' }, h('div', { style: 'font-size:14px;font-weight:600;color:var(--bad)' }, `${ccd(r.fee_micro)} → public-good account`),
+      h('div', { style: 'border-radius:14px;padding:16px;background:var(--badSoft)' }, h('div', { style: 'font-size:14px;font-weight:600;color:var(--bad)' }, `${ccd(r.fee_micro, r.currency)} → public-good account`),
         h('div', { class: 'body', style: 'font-size:13px;line-height:1.5;margin-top:6px' }, 'The owner gets +1 junk on their public record. Three bad decisions can block the owner.')),
       h('div', { style: 'display:flex;gap:8px' }, h('button', { class: 'pill pill-line', type: 'button', style: 'flex:1', onclick: close }, 'Cancel'),
         h('button', { class: 'pill pill-red', type: 'button', style: 'flex:2', onclick: () => decide(r, 'junk') }, 'Confirm junk'))));
@@ -501,7 +502,7 @@ function renderExplore(lookup) {
         p.maintainerId?.verified ? h('span', { class: 'chip ok', title: 'A maintainer proved a verified human (Concordium ID)' }, 'Maintainer ID ✓') : null)),
     h('div', null, p.open), h('div', null, p.valid), h('div', { style: p.junk ? 'color:var(--bad)' : '' }, p.junk), h('div', null, p.duplicate),
     h('div', null, p.junkRate == null ? h('span', { class: 'muted' }, '—') : [h('div', null, Math.round(p.junkRate * 100) + '%'), h('div', { style: 'height:6px;border-radius:4px;background:var(--neuBg);margin-top:6px' }, h('div', { style: `width:${Math.round(p.junkRate * 100)}%;height:6px;border-radius:4px;background:#F79A3B` }))]),
-    h('div', null, h('div', { class: 'mono', style: 'font-size:12px' }, `${p.fees.New} / ${p.fees.Trusted} / ${p.fees.Proven} CCD`),
+    h('div', null, h('div', { class: 'mono', style: 'font-size:12px' }, `${p.fees.New} / ${p.fees.Trusted} / ${p.fees.Proven} ${p.currency || 'CCD'}`),
       h('button', { type: 'button', class: 'copy', style: 'margin-top:6px', onclick: (e) => copy(`${location.origin}/projects/${encodeURIComponent(p.id)}/reports`, e.target, 'Copy submit URL') }, 'Copy submit URL')));
   return h('div', { style: 'display:flex;flex-direction:column;gap:24px' },
     h('div', { style: 'display:flex;justify-content:space-between;align-items:end;gap:20px;flex-wrap:wrap' },
@@ -622,8 +623,8 @@ function renderOwner(account) {
 function renderActivity() {
   const ev = [];
   for (const r of S.reports) {
-    if (r.payment_tx) ev.push({ micro: r.fee_micro, t: r.created_at, kind: 'payment', label: `Fee received · report #${r.id}`, sub: `${ccd(r.fee_micro)} from ${short(r.payer)} over x402`, tx: r.payment_tx, link: r.links.payment });
-    if (r.payout_tx) ev.push({ micro: r.fee_micro, t: r.decided_at, kind: r.decision === 'junk' ? 'keep' : 'refund', label: `${r.decision === 'junk' ? 'Fee kept for public good' : 'Fee refunded'} · report #${r.id}`, sub: `${ccd(r.fee_micro)} · ${cap(r.decision)}`, tx: r.payout_tx, link: r.links.payout });
+    if (r.payment_tx) ev.push({ micro: r.fee_micro, t: r.created_at, kind: 'payment', label: `Fee received · report #${r.id}`, sub: `${ccd(r.fee_micro, r.currency)} from ${short(r.payer)} over x402`, tx: r.payment_tx, link: r.links.payment });
+    if (r.payout_tx) ev.push({ micro: r.fee_micro, t: r.decided_at, kind: r.decision === 'junk' ? 'keep' : 'refund', label: `${r.decision === 'junk' ? 'Fee kept for public good' : 'Fee refunded'} · report #${r.id}`, sub: `${ccd(r.fee_micro, r.currency)} · ${cap(r.decision)}`, tx: r.payout_tx, link: r.links.payout });
     if (r.anchor_tx) ev.push({ t: r.decided_at + 1, kind: 'anchor', label: `Decision anchored · report #${r.id}`, sub: 'RegisterData on Concordium', tx: r.anchor_tx, link: r.links.anchor });
   }
   ev.sort((a, b) => b.t - a.t);
@@ -671,18 +672,23 @@ function renderSettings() {
     const inputs = {};
     const msg = h('p', { class: 'muted', style: 'margin:0;font-size:13px', role: 'status' });
     const save = async (body) => {
-      try { const r = await api(`/projects/${encodeURIComponent(S.project)}/settings`, { method: 'PUT', body: JSON.stringify(body) }); settingsCache = { ...s, fees: r.fees }; toast('Fees saved'); load(); }
+      try { const r = await api(`/projects/${encodeURIComponent(S.project)}/settings`, { method: 'PUT', body: JSON.stringify(body) }); settingsCache = 'currency' in body ? null : { ...s, fees: r.fees }; toast('currency' in body ? 'Currency switched' : 'Fees saved'); load(); }
       catch (e) { msg.textContent = e.message; msg.style.color = 'var(--bad)'; }
     };
     put(fees, 
-      h('div', { style: 'display:flex;justify-content:space-between;align-items:center;gap:12px;flex-wrap:wrap' }, h('h2', { style: 'margin:0;font-size:18px;font-weight:600' }, 'Fees'), h('span', { class: 'chip neu' }, `Defaults ${s.defaults.New} / ${s.defaults.Trusted} / ${s.defaults.Proven} CCD`)),
+      h('div', { style: 'display:flex;justify-content:space-between;align-items:center;gap:12px;flex-wrap:wrap' }, h('h2', { style: 'margin:0;font-size:18px;font-weight:600' }, 'Fees'), h('span', { class: 'chip neu' }, `Defaults ${s.defaults.New} / ${s.defaults.Trusted} / ${s.defaults.Proven} ${s.currency}`)),
+      // Fee currency: CCD, or the inbox's euro token (a Protocol-Level Token) when it has one.
+      s.euroToken ? h('div', { style: 'display:flex;align-items:center;gap:8px;flex-wrap:wrap' }, h('span', { class: 'muted', style: 'font-size:13px' }, 'Agents pay in'),
+        ['CCD', s.euroToken].map((c) => h('button', { type: 'button', class: 'pill pill-sm ' + (c === s.currency ? 'pill-dark' : 'pill-line'), 'aria-pressed': String(c === s.currency),
+          onclick: () => c !== s.currency && confirm(`Charge new reports in ${c}? Fees reset to its defaults. Reports already waiting are refunded in what they paid.`) && save({ currency: c === 'CCD' ? 'CCD' : 'EUR' }) }, c)),
+        h('span', { class: 'muted', style: 'font-size:12px' }, s.euroToken + ' is a euro token on Concordium (1 = €1).')) : null,
       h('form', { style: 'display:grid;grid-template-columns:repeat(auto-fit,minmax(150px,1fr));gap:12px;align-items:end', onsubmit: (e) => { e.preventDefault(); save({ fees: Object.fromEntries(Object.entries(inputs).map(([k, i]) => [k, Number(i.value)])) }); } },
-        ['New', 'Trusted', 'Proven'].map((t) => h('label', { class: 'label' }, t + ' (CCD)', (inputs[t] = h('input', { class: 'input mono', type: 'number', min: '0', max: String(s.limits.feeMaxCcd), step: 'any', required: true, value: s.fees[t] })))),
+        ['New', 'Trusted', 'Proven'].map((t) => h('label', { class: 'label' }, t + ` (${s.currency})`, (inputs[t] = h('input', { class: 'input mono', type: 'number', min: '0', max: String(s.limits.feeMax), step: 'any', required: true, value: s.fees[t] })))),
         h('div', { style: 'display:flex;gap:8px' }, h('button', { class: 'pill pill-dark', type: 'submit' }, 'Save fees'), h('button', { class: 'pill pill-line', type: 'button', onclick: () => save({ fees: null }) }, 'Use defaults'))),
       msg,
       h('div', { class: 'soft', style: 'border-radius:14px;padding:4px 16px' },
         h('div', { class: 'kv' }, h('span', { class: 'muted' }, 'Rule'), h('span', null, 'New ≥ Trusted ≥ Proven: a better record never costs more')),
-        h('div', { class: 'kv' }, h('span', { class: 'muted' }, 'Limits'), h('span', null, `New and Trusted ${s.limits.paidFeeMin}–${s.limits.feeMaxCcd} CCD · Proven 0–${s.limits.feeMaxCcd} CCD`)),
+        h('div', { class: 'kv' }, h('span', { class: 'muted' }, 'Limits'), h('span', null, `New and Trusted ${s.limits.paidFeeMin}–${s.limits.feeMax} ${s.currency} · Proven 0–${s.limits.feeMax} ${s.currency}`)),
         h('div', { class: 'kv' }, h('span', { class: 'muted' }, 'Junk fees go to'), h('span', { class: 'mono', style: 'font-size:12px;overflow-wrap:anywhere;text-align:right' }, s.junkFeesGoTo || 'not set')),
         h('div', { class: 'kv' }, h('span', { class: 'muted' }, ''), h('span', { class: 'muted', style: 'font-size:12px' }, 'The public-good account is fixed by the inbox. Maintainers can\'t change it, so junk never pays the person deciding.'))));
   };

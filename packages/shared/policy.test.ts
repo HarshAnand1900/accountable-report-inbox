@@ -85,3 +85,11 @@ test('duplicates count half toward blocking', () => {
   assert.equal(tierFor({ validCount: 0, junkCount: 0, duplicateCount: 6 }, P), 'Blocked', '6 duplicates = 3 bad');
   assert.equal(tierFor({ validCount: 0, junkCount: 2, duplicateCount: 2 }, P), 'Blocked', '2 junk + 2 duplicates = 3 bad');
 });
+
+test('euro fees have their own defaults and limits', () => {
+  assert.deepEqual(policyWithFees(null, 'EUR').tiers.New.feeCcd, 2);
+  assert.equal(policyWithFees({ New: 5, Trusted: 1, Proven: 0 }, 'EUR').tiers.New.feeCcd, 5);
+  assert.throws(() => policyWithFees({ New: 100, Trusted: 50, Proven: 0 }, 'EUR'), /between 0 and 10 EUR/);
+  assert.throws(() => policyWithFees({ New: 0.2, Trusted: 0.1, Proven: 0 }, 'EUR'), /at least 0.5 EUR/);
+  assert.equal(policyWithFees(null).tiers.New.feeCcd, 100, 'CCD stays the default');
+});

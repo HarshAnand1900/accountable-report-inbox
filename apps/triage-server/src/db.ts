@@ -17,7 +17,8 @@ export interface ReportRow {
   description: string;
   severity: string | null;
   content_hash: string;
-  fee_micro: number;
+  fee_micro: number;    // 6-decimal units of `currency`
+  currency: string;     // what the fee was paid in: 'CCD' or a token id (e.g. EUDemo); refunds go out in the same
   payer: string | null;
   payment_tx: string | null;
   status: Status;
@@ -79,6 +80,8 @@ export function openDb(path: string) {
   addColumn('reports', 'ref', 'TEXT');                 // optional link (e.g. a GitHub PR)
   addColumn('projects', 'github_repo', 'TEXT');        // "owner/repo" for projects created by the GitHub App
   addColumn('projects', 'fees', 'TEXT');
+  addColumn('projects', 'currency', "TEXT NOT NULL DEFAULT 'CCD'"); // 'CCD' or 'EUR' (the server's euro token)
+  addColumn('reports', 'currency', "TEXT NOT NULL DEFAULT 'CCD'");  // 'CCD' or the token id the fee was paid in
   addColumn('owner_identity', 'claim', "TEXT NOT NULL DEFAULT 'age'"); // what the ID proof showed: 'age' | 'doc'               // JSON {New, Trusted, Proven} in CCD; null = default policy
 
   const s = {
@@ -101,6 +104,7 @@ export function openDb(path: string) {
         claim = excluded.claim, verified_at = excluded.verified_at`),
     projectIdentity: db.prepare('SELECT account, login, issuer, claim, verified_at FROM project_identity WHERE project_id = ?'),
     setProjectFees: db.prepare('UPDATE projects SET fees = ? WHERE id = ?'),
+    setProjectCurrency: db.prepare('UPDATE projects SET currency = ?, fees = NULL WHERE id = ?'),
     // ?1 = JSON list of the project ids whose decisions count (null = all projects).
     recentDecisions: db.prepare(`SELECT decision FROM reports WHERE owner_account = ?2 AND decision IN ('valid', 'junk', 'duplicate')
       AND (?1 IS NULL OR project_id IN (SELECT value FROM json_each(?1))) ORDER BY decided_at DESC, id DESC LIMIT ?3`),
@@ -117,8 +121,8 @@ export function openDb(path: string) {
     forgetNonces: db.prepare('DELETE FROM used_nonces WHERE expires_at < ?'),
     openCount: db.prepare("SELECT COUNT(*) AS n FROM reports WHERE owner_account = ? AND project_id = ? AND status = 'IN_QUEUE'"),
     insertReport: db.prepare(`INSERT INTO reports (project_id, owner_account, badge, agent_id, kind, title, description, severity,
-      content_hash, fee_micro, payer, payment_tx, status, policy_version, created_at, signed_via, ref)
-      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'IN_QUEUE', ?, ?, ?, ?)`),
+      content_hash, fee_micro, currency, payer, payment_tx, status, policy_version, created_at, signed_via, ref)
+      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'IN_QUEUE', ?, ?, ?, ?)`),
     report: db.prepare('SELECT * FROM reports WHERE id = ?'),
     projectReports: db.prepare('SELECT * FROM reports WHERE project_id = ? ORDER BY created_at'),
     ownerReports: db.prepare('SELECT * FROM reports WHERE owner_account = ? ORDER BY created_at'),
@@ -171,8 +175,10 @@ export function openDb(path: string) {
     setOwnerIdentity: (account: string, issuer: number, at: number, claim: string) => void s.setIdentity.run(account, issuer, at, claim),
     ownerIdentity: (account: string) => (s.identity.get(account) as { issuer: number; verified_at: number; claim: string } | undefined) ?? null,
     setProjectFees: (id: string, fees: object | null) => s.setProjectFees.run(fees ? JSON.stringify(fees) : null, id),
+    // Switching currency resets the fees to that currency's defaults (100 CCD is not 100 EUR).
+    setProjectCurrency: (id: string, currency: 'CCD' | 'EUR') => s.setProjectCurrency.run(currency, id),
     project: (id: string) =>
-      s.project.get(id) as { id: string; name: string; keep_account: string | null; admin_token_sha256: string | null; github_repo: string | null; fees: string | null } | undefined,
+      s.project.get(id) as { id: string; name: string; keep_account: string | null; admin_token_sha256: string | null; github_repo: string | null; fees: string | null; currency: 'CCD' | 'EUR' } | undefined,
     // Reputation counts only decisions from `projects` (omitted = all). The inbox passes its trusted projects plus the
     // one being submitted to, so a self-run project can't farm a reputation that counts anywhere else.
     recentDecisions: (account: string, limit: number, projects?: string[]) =>
@@ -196,7 +202,7 @@ export function openDb(path: string) {
         s.useNonce.run(nonce, nonceExpiresAt);
         if (r.payment_tx) s.usePayment.run(r.payment_tx);
         const res = s.insertReport.run(r.project_id, r.owner_account, r.badge, r.agent_id, r.kind, r.title, r.description,
-          r.severity, r.content_hash, r.fee_micro, r.payer, r.payment_tx, r.policy_version, r.created_at, r.signed_via, r.ref);
+          r.severity, r.content_hash, r.fee_micro, r.currency, r.payer, r.payment_tx, r.policy_version, r.created_at, r.signed_via, r.ref);
         return Number(res.lastInsertRowid);
       });
     },

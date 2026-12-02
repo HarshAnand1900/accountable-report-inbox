@@ -4,7 +4,7 @@
 export type Tier = 'Blocked' | 'New' | 'Trusted' | 'Proven';
 
 export interface PaidTier {
-  feeCcd: number;        // fee the reporter pays per report
+  feeCcd: number;        // fee the reporter pays per report, in the project's currency (CCD, or the euro token)
   maxOpenReports: number; // how many reports can be waiting for a decision
 }
 
@@ -27,14 +27,25 @@ export const LIMITS = {
 
 export type FeeSettings = Record<'New' | 'Trusted' | 'Proven', number>;
 
-// A project's own fees on top of the default policy. Throws if they break the limits.
-export const policyWithFees = (fees: FeeSettings): Policy => effectivePolicy({
-  tiers: {
-    New: { ...DEFAULT_POLICY.tiers.New, feeCcd: fees.New },
-    Trusted: { ...DEFAULT_POLICY.tiers.Trusted, feeCcd: fees.Trusted },
-    Proven: { ...DEFAULT_POLICY.tiers.Proven, feeCcd: fees.Proven },
-  },
-});
+// A project charges in CCD or in a euro token (a Protocol-Level Token such as EUDemo). Each has its own default fees
+// and limits; everything else in the policy is the same. Both have 6 decimals, so amounts are stored the same way.
+export type Currency = 'CCD' | 'EUR';
+export const FEE_RULES: Record<Currency, { defaults: FeeSettings; paidFeeMin: number; feeMax: number }> = {
+  CCD: { defaults: { New: 100, Trusted: 50, Proven: 0 }, paidFeeMin: LIMITS.paidFeeMin, feeMax: LIMITS.feeMaxCcd },
+  EUR: { defaults: { New: 2, Trusted: 1, Proven: 0 }, paidFeeMin: 0.5, feeMax: 10 },
+};
+
+// A project's own fees (or its currency's defaults) on top of the default policy. Throws if they break the limits.
+export const policyWithFees = (fees: FeeSettings | null, currency: Currency = 'CCD'): Policy => {
+  const f = fees ?? FEE_RULES[currency].defaults;
+  return effectivePolicy({
+    tiers: {
+      New: { ...DEFAULT_POLICY.tiers.New, feeCcd: f.New },
+      Trusted: { ...DEFAULT_POLICY.tiers.Trusted, feeCcd: f.Trusted },
+      Proven: { ...DEFAULT_POLICY.tiers.Proven, feeCcd: f.Proven },
+    },
+  }, currency);
+};
 
 export const DEFAULT_POLICY: Policy = {
   version: 3, // v3: Trusted/Proven fees need a current Concordium ID proof. v2: recent window, duplicates half, recent junk demotes Proven
@@ -49,7 +60,9 @@ export const DEFAULT_POLICY: Policy = {
   },
 };
 
-export function effectivePolicy(overrides: Partial<Policy> = {}): Policy {
+export function effectivePolicy(overrides: Partial<Policy> = {}, currency: Currency = 'CCD'): Policy {
+  const { paidFeeMin, feeMax } = FEE_RULES[currency];
+  const unit = currency === 'CCD' ? 'CCD' : 'EUR';
   const p: Policy = {
     ...DEFAULT_POLICY,
     ...overrides,
@@ -57,16 +70,16 @@ export function effectivePolicy(overrides: Partial<Policy> = {}): Policy {
   };
 
   for (const [tier, t] of Object.entries(p.tiers)) {
-    if (!(Number.isFinite(t.feeCcd) && t.feeCcd >= 0 && t.feeCcd <= LIMITS.feeMaxCcd)) {
-      throw new Error(`${tier} fee must be between 0 and ${LIMITS.feeMaxCcd} CCD, got ${t.feeCcd}`);
+    if (!(Number.isFinite(t.feeCcd) && t.feeCcd >= 0 && t.feeCcd <= feeMax)) {
+      throw new Error(`${tier} fee must be between 0 and ${feeMax} ${unit}, got ${t.feeCcd}`);
     }
   }
   // A better record must never cost more, or reputation stops being worth earning.
   if (p.tiers.Trusted.feeCcd > p.tiers.New.feeCcd || p.tiers.Proven.feeCcd > p.tiers.Trusted.feeCcd) {
     throw new Error('Fees must not rise with reputation: New ≥ Trusted ≥ Proven');
   }
-  if (p.tiers.New.feeCcd < LIMITS.paidFeeMin || p.tiers.Trusted.feeCcd < LIMITS.paidFeeMin) {
-    throw new Error(`New and Trusted fees must be at least ${LIMITS.paidFeeMin} CCD, got ${p.tiers.New.feeCcd} and ${p.tiers.Trusted.feeCcd}`);
+  if (p.tiers.New.feeCcd < paidFeeMin || p.tiers.Trusted.feeCcd < paidFeeMin) {
+    throw new Error(`New and Trusted fees must be at least ${paidFeeMin} ${unit}, got ${p.tiers.New.feeCcd} and ${p.tiers.Trusted.feeCcd}`);
   }
   if (p.tiers.New.maxOpenReports > LIMITS.newMaxOpenMax) {
     throw new Error(`New max open reports must be at most ${LIMITS.newMaxOpenMax}, got ${p.tiers.New.maxOpenReports}`);

@@ -3,7 +3,7 @@ import express, { type Request, type Response } from 'express';
 import { createHash, randomBytes, timingSafeEqual } from 'node:crypto';
 import { readFile } from 'node:fs/promises';
 import { fileURLToPath } from 'node:url';
-import { effectivePolicy, LIMITS as FEE_LIMITS, policyWithFees, tierFor, type FeeSettings, type Tier } from '../../../packages/shared/policy.ts';
+import { effectivePolicy, FEE_RULES, policyWithFees, tierFor, type Currency, type FeeSettings, type Tier } from '../../../packages/shared/policy.ts';
 import { AGENT_KEY, LIMITS, reportHash, reportProblem, signedMessage, verifyAgentSignature, type Submission } from '../../../packages/shared/submission.ts';
 import type { Chain } from './chain.ts';
 import type { Db, Decision, ReportRow } from './db.ts';
@@ -37,6 +37,9 @@ export interface Deps {
     trustedProjects?: string[];
     publicUrl?: string; // this inbox's public address (credential documents point here); default: the request's host
     submitsPerMinute?: number; // per IP, on the submit routes; default: no limit
+    // A euro token (Protocol-Level Token, e.g. EUDemo, 6 decimals) projects may charge in instead of CCD. Unset: CCD only.
+    // payTo and the junk-fee account must be allowed to hold it (EUDemo has an allow-list).
+    euroToken?: string;
   };
   now?: () => number;
   // Adapters (e.g. GitHub) hear about accepted reports and finished decisions. Errors there never affect the inbox.
@@ -117,13 +120,18 @@ export function createApp(deps: Deps) {
     return given.length > 0 && (projectHash != null || config.adminToken.length > 0) && timingSafeEqual(Buffer.from(sha256(given), 'hex'), want);
   }
 
-  // The project's own fees (set by its maintainer, within the policy limits), else the default policy.
+  // A project charges in CCD or, when the server has a euro token, in that token. The asset is what x402 and the chain
+  // use: 'CCD' or the token id.
+  const currencyOf = (projectId?: string): Currency => (projectId && db.project(projectId)?.currency === 'EUR' && config.euroToken ? 'EUR' : 'CCD');
+  const assetOf = (projectId?: string) => (currencyOf(projectId) === 'EUR' ? config.euroToken! : 'CCD');
+  // The project's own fees (set by its maintainer, within the policy limits), else its currency's defaults.
   function policyFor(projectId?: string) {
+    const currency = currencyOf(projectId);
     const fees = projectId ? db.project(projectId)?.fees : null;
     try {
-      return fees ? policyWithFees(JSON.parse(fees)) : policy;
+      return policyWithFees(fees ? JSON.parse(fees) : null, currency);
     } catch {
-      return policy; // saved fees that break a later, stricter limit fall back to the defaults
+      return policyWithFees(null, currency); // saved fees that break a later, stricter limit fall back to the defaults
     }
   }
   const feesOf = (p: typeof policy): FeeSettings => ({ New: p.tiers.New.feeCcd, Trusted: p.tiers.Trusted.feeCcd, Proven: p.tiers.Proven.feeCcd });
@@ -143,12 +151,12 @@ export function createApp(deps: Deps) {
     return { record, tier, earnedTier, idNeeded, fee: tier === 'Blocked' ? null : p.tiers[tier].feeCcd, maxOpen: tier === 'Blocked' ? 0 : p.tiers[tier].maxOpenReports };
   }
 
-  function requirementsFor(feeCcd: number) {
+  function requirementsFor(fee: number, asset: string) {
     return {
       scheme: 'exact',
       network: config.network,
-      asset: 'CCD',
-      amount: String(Math.round(feeCcd * 1_000_000)), // 1 CCD = 1,000,000 microCCD
+      asset,
+      amount: String(Math.round(fee * 1_000_000)), // 6 decimals: 1 CCD = 1,000,000 microCCD, same for the euro token
       payTo: config.payTo,
       maxTimeoutSeconds: 600,
       extra: { feePayer: config.feePayer },
@@ -156,7 +164,7 @@ export function createApp(deps: Deps) {
   }
 
   // Every check that happens before any money moves. Cheapest checks first; each failure stops here.
-  type Admitted = { sub: Submission; agentId: number; fee: number; tier: Tier; idNeeded: boolean; signedVia: 'account' | 'cis8-agent-key' };
+  type Admitted = { sub: Submission; agentId: number; fee: number; asset: string; tier: Tier; idNeeded: boolean; signedVia: 'account' | 'cis8-agent-key' };
   const claimed = new Map<string, number>(); // "owner project" → submissions in flight that will store a report
   const paying = new Set<string>(); // nonces of paying requests still in flight
   // `storing`: this request carries a payment, so it will store a report unless something fails.
@@ -235,7 +243,7 @@ export function createApp(deps: Deps) {
       });
     }
 
-    return { sub, agentId: badge.agentId, fee, tier, idNeeded, signedVia: agentHeader ? 'cis8-agent-key' : 'account' };
+    return { sub, agentId: badge.agentId, fee, asset: assetOf(sub.projectId), tier, idNeeded, signedVia: agentHeader ? 'cis8-agent-key' : 'account' };
   }
 
   function accept(a: Admitted, payment: { payer: string | null; tx: string | null }, paidMicro = Math.round(a.fee * 1_000_000)): ReportRow {
@@ -244,7 +252,7 @@ export function createApp(deps: Deps) {
       {
         project_id: a.sub.projectId, owner_account: a.sub.ownerAccount, badge: a.sub.badge, agent_id: a.agentId,
         kind: r.kind, title: r.title, description: r.description, severity: r.severity ?? null, content_hash: reportHash(r),
-        fee_micro: paidMicro, payer: payment.payer, payment_tx: payment.tx, policy_version: policy.version, created_at: now(),
+        fee_micro: paidMicro, currency: a.asset, payer: payment.payer, payment_tx: payment.tx, policy_version: policy.version, created_at: now(),
         signed_via: a.signedVia,
         ref: r.ref ?? null,
       },
@@ -263,7 +271,7 @@ export function createApp(deps: Deps) {
     identityOf(account).verified ? { idVerified: true } : { idVerified: false, ...(deps.identity ? { verifyAt: `${req.protocol}://${req.get('host')}/verify-owner` } : {}) };
   const accepted = (res: Response, r: ReportRow, how: string) => {
     emit('accepted', r);
-    res.status(201).json({ status: 'report accepted', how, reportId: r.id, fee: r.fee_micro / 1e6, payer: r.payer, transaction: r.payment_tx, explorer: txLink(r.payment_tx), network: config.network, owner: ownerHint(res.req, r.owner_account) });
+    res.status(201).json({ status: 'report accepted', how, reportId: r.id, fee: r.fee_micro / 1e6, currency: r.currency, payer: r.payer, transaction: r.payment_tx, explorer: txLink(r.payment_tx), network: config.network, owner: ownerHint(res.req, r.owner_account) });
   };
 
   app.get('/health', (_req, res) => {
@@ -277,7 +285,7 @@ export function createApp(deps: Deps) {
 
     if (a.fee === 0) return void accepted(res, accept(a, { payer: null, tx: null }), 'free for tier Proven');
 
-    const requirements = requirementsFor(a.fee);
+    const requirements = requirementsFor(a.fee, a.asset);
     const header = req.header('PAYMENT-SIGNATURE');
     if (!header) {
       return void res.status(402).json({
@@ -285,7 +293,7 @@ export function createApp(deps: Deps) {
         error: 'Payment required to submit a report',
         tier: a.tier,
         ...(a.idNeeded ? { idNeeded: 'This owner earned a cheaper tier: prove a verified human once at /verify-owner to pay it' } : {}),
-        resource: { url: req.originalUrl, description: `Refundable review fee (${a.fee} CCD)` },
+        resource: { url: req.originalUrl, description: `Refundable review fee (${a.fee} ${a.asset})` },
         owner: ownerHint(req, a.sub.ownerAccount),
         project: projectHint(a.sub.projectId), // so an agent can refuse an inbox that marks most reports junk, before paying
         accepts: [requirements],
@@ -328,8 +336,8 @@ export function createApp(deps: Deps) {
     if (db.paymentUsed(transaction)) return void fail(res, 409, 'This payment was already used for a report');
     // At least the current fee: a payment made before the maintainer lowered the fee still counts, and its full
     // amount is what gets refunded.
-    const paid = await chain.findPayment(transaction, requirementsFor(a.fee));
-    if (!paid) return void fail(res, 402, `No finalized payment of at least ${a.fee} CCD to the inbox was found on-chain`);
+    const paid = await chain.findPayment(transaction, requirementsFor(a.fee, a.asset));
+    if (!paid) return void fail(res, 402, `No finalized payment of at least ${a.fee} ${a.asset} to the inbox was found on-chain`);
     if (paid.payer !== a.sub.ownerAccount) return void fail(res, 403, 'The payment was sent by a different account than ownerAccount');
     accepted(res, accept(a, { payer: paid.payer, tx: transaction }, paid.microCcd), 'confirmed on-chain');
   });
@@ -585,7 +593,7 @@ export function createApp(deps: Deps) {
     const counts: Record<string, number> = { open: 0, valid: 0, junk: 0, duplicate: 0, expired: 0 };
     for (const r of db.projectReports(projectId)) counts[r.decision ?? 'open']++;
     const decided = counts.valid + counts.junk + counts.duplicate;
-    return { project: projectId, ...counts, junkRate: decided ? counts.junk / decided : null, fees: feesOf(policyFor(projectId)), maintainerId: maintainerIdOf(projectId) };
+    return { project: projectId, ...counts, junkRate: decided ? counts.junk / decided : null, fees: feesOf(policyFor(projectId)), currency: assetOf(projectId), maintainerId: maintainerIdOf(projectId) };
   }
   function projectHint(projectId: string) {
     const s = statsOf(projectId);
@@ -617,20 +625,27 @@ export function createApp(deps: Deps) {
     const id = String(req.params.id);
     if (!db.project(id) || !isAdmin(req, id)) return void fail(res, 401, "This project's maintainer login is required");
     const p = db.project(id)!;
-    res.json({ fees: feesOf(policyFor(id)), defaults: feesOf(policy), limits: { paidFeeMin: FEE_LIMITS.paidFeeMin, feeMaxCcd: FEE_LIMITS.feeMaxCcd },
-      junkFeesGoTo: p.keep_account ?? config.keepAccount });
+    const rules = FEE_RULES[currencyOf(id)];
+    res.json({ currency: assetOf(id), euroToken: config.euroToken ?? null, fees: feesOf(policyFor(id)), defaults: rules.defaults,
+      limits: { paidFeeMin: rules.paidFeeMin, feeMax: rules.feeMax }, junkFeesGoTo: p.keep_account ?? config.keepAccount });
   });
   app.put('/projects/:id/settings', (req, res) => {
     const id = String(req.params.id);
     if (!db.project(id) || !isAdmin(req, id)) return void fail(res, 401, "This project's maintainer login is required");
     const b = req.body ?? {};
-    if (!('fees' in b)) return void fail(res, 400, 'Send fees');
+    if (!('fees' in b) && !('currency' in b)) return void fail(res, 400, 'Send fees or currency');
+    // Open reports keep the currency they were paid in; only new submissions use the new one.
+    if ('currency' in b) {
+      if (b.currency !== 'CCD' && b.currency !== 'EUR') return void fail(res, 400, "currency must be 'CCD' or 'EUR'");
+      if (b.currency === 'EUR' && !config.euroToken) return void fail(res, 400, 'This inbox has no euro token set up');
+      db.setProjectCurrency(id, b.currency); // also resets the fees to that currency's defaults
+    }
     if ('fees' in b && b.fees !== null) {
       const fees = { New: Number(b.fees?.New), Trusted: Number(b.fees?.Trusted), Proven: Number(b.fees?.Proven) };
-      try { policyWithFees(fees); } catch (e) { return void fail(res, 400, (e as Error).message); }
+      try { policyWithFees(fees, currencyOf(id)); } catch (e) { return void fail(res, 400, (e as Error).message); }
       db.setProjectFees(id, fees);
     } else if ('fees' in b) db.setProjectFees(id, null); // back to the defaults
-    res.json({ fees: feesOf(policyFor(id)) });
+    res.json({ currency: assetOf(id), fees: feesOf(policyFor(id)) });
   });
 
   // The web pages (plain HTML/CSS/JS in ./web): landing, the maintainer app, and the owner's ID proof page.

@@ -146,13 +146,14 @@ stateDiagram-v2
 
 | Component | How it is used | Code |
 |---|---|---|
-| **Agent Registry (CIS-8004)** | Triage agent #1502, Dev's agent #1565 and the spammer #1573 are registered with Agent Cards | [`agent-card/`](agent-card/) |
+| **Agent Registry (CIS-8004)** | Triage agent #1648 (the inbox since euro fees; #1502 before), Dev's agent #1565, the spammer #1573 and the EU reporter #1650 are registered with Agent Cards | [`agent-card/`](agent-card/) |
 | **Verified by Concordium badge** | Checked for every submission. The badge owner must be the signer. The reporter also checks the *inbox's* badge before paying | [`registry.ts`](apps/triage-server/src/registry.ts), [`submit-report.ts`](apps/reporter-agent/src/submit-report.ts) |
 | **Hosted Agent Registry MCP server** | `check_badge` (with REST fallback), `owner_of_key`, `agent_by_external_reference`, plus the CIS-8 `build_*` tools | [`registry.ts`](apps/triage-server/src/registry.ts), [`link-key.ts`](apps/reporter-agent/src/link-key.ts) |
 | **x402 payments** | `@x402/concordium` `exact` scheme: the refundable review fee, through Concordium's hosted facilitator | [`app.ts`](apps/triage-server/src/app.ts) |
 | **Sponsored transactions** | The facilitator's sponsor account pays the reporter's gas | [`server.ts`](apps/triage-server/src/server.ts) |
 | **CIS-8 (cross-chain keys)** | Dev's agent signs with its own Solana-style ed25519 key, linked to Dev's account and set as agent #1565's external reference ("Cross-Chain") | [`link-key.ts`](apps/reporter-agent/src/link-key.ts), [`app.ts`](apps/triage-server/src/app.ts) |
 | **Concordium ID (zero-knowledge proof)** | The owner proves with their Concordium wallet that a verified human stands behind their agents: the identity behind the owner account was verified by a real identity provider and its identity document is still valid (optionally: 18+). Proven live on testnet. The server verifies the presentation against the chain (`getPublicData`, `verifyPresentation`), checks our one-time challenge and that the credential belongs to the owner's account, and shows "ID ✓" on the record, the queue and GitHub. Nothing else is revealed | [`identity.ts`](apps/triage-server/src/identity.ts), [`owner.html`](apps/triage-server/src/web/owner.html) |
+| **Protocol-Level Token fees (euro, EUDemo)**: *built, not live yet* | A maintainer can switch a project's fees from CCD to EUDemo, a euro token on Concordium (1 = €1), in Settings. The 402 asks for EUDemo, the agent pays it over x402 (sponsored gas, as with CCD), and refunds and junk fees go out as token transfers with memos. Each report keeps the currency it was paid in. EUDemo has an allow-list, so the inbox and junk-fee accounts must be on it; agents only pay tokens their owner allowed (`maxFeeTokens`). Default euro fees: New 2, Trusted 1, Proven 0 | [`chain.ts`](apps/triage-server/src/chain.ts), [`policy.ts`](packages/shared/policy.ts) |
 | **Verified Reporter credential (Concordium Web3 ID, CIS-4)** | Owners claim a credential into their own wallet: valid and junk counts and tier, signed through Concordium's `web3id-issuer` and registered in a CIS-4 registry. Any site can check it with a ZK proof without asking us, so reputation travels with the owner. **Live on testnet:** registry [`<13200,0>`](https://ccdexplorer.io/testnet/instance/13200/0), first credential issued into Dev's wallet ([registration](https://ccdexplorer.io/testnet/transaction/2cf1b68d0be879cf76a33d253eaf25d9263d40750302fc1f12012dfaa17d8203); 3 valid, 0 junk, Trusted). [Setup](docs/CREDENTIAL.md) | [`credential.ts`](apps/triage-server/src/credential.ts), [`credential.html`](apps/triage-server/src/web/credential.html) |
 | **Maintainer ID (Concordium ID)** | Maintainers prove a verified human for their project too, shown as "Maintainer ID ✓" on the public stats: both sides of a decision are accountable | [`app.ts`](apps/triage-server/src/app.ts) |
 | **Badge revocation, re-checked** | Open reports re-check the agent's badge, so a badge revoked after submitting is flagged before the maintainer decides | [`app.ts`](apps/triage-server/src/app.ts) |
@@ -260,8 +261,8 @@ remove the label until the agent vouches for the new code.
   spam defense can't be switched off.
 - **No custody: Protocol-Level Locks** (Concordium testnet Dec 2026, mainnet ~Jan 2027). The fee stays locked in the
   reporter's own account until the decision, so nobody, including us, holds anyone's money.
-- **Fees in euros: EURQ.** `@x402/concordium` already supports Protocol-Level Tokens, and EURQ is on testnet. The
-  inbox needs token-denominated payouts, and the reporter needs testnet EURQ.
+- **Fees in a regulated euro stablecoin (EURQ) on mainnet.** The euro path is built (EUDemo on testnet, see Components);
+  mainnet swaps the token id.
 - **Mainnet identity:** real identity providers, so every owner is genuinely verified.
 - **Portable reputation.** Today, reputation lives on one inbox, with an on-chain receipt for every decision
   (`?verify=1` re-checks the decisions this inbox lists against their anchors). Each anchor carries the agent, owner,
@@ -286,7 +287,7 @@ remove the label until the agent vouches for the new code.
 - **Gas per decision is about 2 euro cents, on testnet and mainnet alike.** A refund (523 energy) plus an anchor (648
   energy) is about 10 CCD at today's chain parameters (EUR 0.00002 per energy, ~428 CCD per EUR on both networks),
   paid by the inbox. Default fees are 100 CCD (New) and 50 CCD (Trusted), about 23 and 12 cents, so gas is 10–20% of a fee;
-  euro fees of EUR 1–5 (EURQ, path to production) would bring it near 1%. (The proof transactions above are from earlier
+  euro fees (EUDemo on testnet, EURQ on mainnet) of EUR 1–5 bring it near 1%. (The proof transactions above are from earlier
   runs with 2–5 CCD fees.)
   Any repo can install the App, so a busy or abusive project costs the operator gas. Production: projects fund their own
   gas, or the sponsor covers it.

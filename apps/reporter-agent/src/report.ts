@@ -2,9 +2,10 @@
 // Run from the repo root:
 //   node --env-file=.env apps/reporter-agent/src/report.ts [report.json]
 //   node --env-file=.env --env-file=.env.spam apps/reporter-agent/src/report.ts apps/reporter-agent/reports/junk.json
+//   node --env-file=.env --env-file=.env.eur apps/reporter-agent/src/report.ts   (EU reporter, pays in EUDemo)
 import { readFile } from 'node:fs/promises';
 import type { Report } from '../../../packages/shared/submission.ts';
-import { submitReport } from './submit-report.ts';
+import { parseFeeTokens, submitReport } from './submit-report.ts';
 
 const { REPORTER_ACCOUNT, REPORTER_PRIVATE_KEY, REPORTER_BADGE } = process.env;
 if (!REPORTER_ACCOUNT || !REPORTER_PRIVATE_KEY || !REPORTER_BADGE) throw new Error('REPORTER_ACCOUNT, REPORTER_PRIVATE_KEY and REPORTER_BADGE must be set in .env');
@@ -19,6 +20,7 @@ const result = await submitReport(report, {
   accountKey: REPORTER_PRIVATE_KEY,
   badge: REPORTER_BADGE,
   agentKey: process.env.AGENT_KEY || undefined,
+  maxFeeTokens: parseFeeTokens(process.env.MAX_FEE_TOKENS),
   log: console.log,
 });
 console.log('status:', result.status, result.body);

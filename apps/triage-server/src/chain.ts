@@ -3,7 +3,13 @@
 import {
   AccountAddress,
   CcdAmount,
+  Cbor,
+  CborAccountAddress,
+  CborMemo,
   DataBlob,
+  TokenAmount,
+  TokenId,
+  TokenOperationType,
   Transaction,
   TransactionHash,
   buildBasicAccountSigner,
@@ -24,10 +30,11 @@ export interface PreparedTx {
 }
 
 export interface Chain {
-  // A finalized CCD transfer to want.payTo of at least want.amount (microCCD): its sender and the amount, else null.
-  findPayment(txHash: string, want: { payTo: string; amount: string }, waitMs?: number): Promise<{ payer: string; microCcd: number } | null>;
+  // A finalized transfer to want.payTo of at least want.amount (6-decimal units) in want.asset (default CCD, else a
+  // token id): its sender and the amount, else null.
+  findPayment(txHash: string, want: { payTo: string; amount: string; asset?: string }, waitMs?: number): Promise<{ payer: string; microCcd: number } | null>;
   verifySignature(account: string, message: string, signature: unknown): Promise<boolean>;
-  prepareTransfer(to: string, microCcd: number, memo: string): Promise<PreparedTx>;
+  prepareTransfer(to: string, microCcd: number, memo: string, asset?: string): Promise<PreparedTx>;
   prepareAnchor(data: Uint8Array): Promise<PreparedTx>;
   txState(txHash: string): Promise<TxState>;
   // A finalized RegisterData transaction's sender and bytes, or null if it isn't one (or isn't finalized).
@@ -41,10 +48,26 @@ export function cborText(s: string): Buffer {
   return Buffer.concat([b.length < 24 ? Buffer.from([0x60 + b.length]) : Buffer.from([0x78, b.length]), b]);
 }
 
+// What a finalized transaction paid `want.payTo`: a CCD transfer, or (when want.asset is a token id) a token transfer
+// of that token. Amounts are in 6-decimal units (microCCD, or the token's smallest unit). Null if it doesn't pay enough.
+export function paymentIn(summary: any, want: { payTo: string; amount: string; asset?: string }): { payer: string; microCcd: number } | null {
+  let paid = 0n;
+  if (!want.asset || want.asset === 'CCD') {
+    if (String(summary?.transfer?.to) === want.payTo) paid = BigInt(summary?.transfer?.amount?.microCcdAmount ?? 0);
+  } else if (summary?.transactionType === 'tokenUpdate') {
+    for (const ev of summary.events ?? []) {
+      const token = String(ev?.tokenId?.value ?? ev?.tokenId ?? '');
+      if (ev?.tag === 'TokenTransfer' && token.toLowerCase() === want.asset.toLowerCase() && String(ev.to?.address) === want.payTo && ev.amount?.decimals === 6)
+        paid += BigInt(ev.amount.value);
+    }
+  }
+  return paid > 0n && paid >= BigInt(want.amount) ? { payer: String(summary?.sender), microCcd: Number(paid) } : null;
+}
+
 export function concordiumChain(opts: { host: string; port: number; sender?: string; senderKey?: string }): Chain {
   const client = new ConcordiumGRPCNodeClient(opts.host, opts.port, credentials.createSsl());
 
-  async function prepare(build: () => ReturnType<typeof Transaction.transfer> | ReturnType<typeof Transaction.registerData>): Promise<PreparedTx> {
+  async function prepare(build: () => ReturnType<typeof Transaction.transfer> | ReturnType<typeof Transaction.registerData> | ReturnType<typeof Transaction.tokenUpdate>): Promise<PreparedTx> {
     if (!opts.sender || !opts.senderKey) throw new Error('TRIAGE_ACCOUNT and TRIAGE_PRIVATE_KEY must be set to send transactions');
     const sender = AccountAddress.fromBase58(opts.sender);
     const { nonce } = await client.getNextAccountNonce(sender);
@@ -67,12 +90,7 @@ export function concordiumChain(opts: { host: string; port: number; sender?: str
       const deadline = Date.now() + waitMs;
       for (;;) {
         const status = await client.getBlockItemStatus(hash).catch(() => undefined);
-        if (status?.status === 'finalized') {
-          const summary: any = status.outcome?.summary;
-          const paid = BigInt(summary?.transfer?.amount?.microCcdAmount ?? 0);
-          const ok = String(summary?.transfer?.to) === want.payTo && paid >= BigInt(want.amount);
-          return ok ? { payer: String(summary?.sender), microCcd: Number(paid) } : null;
-        }
+        if (status?.status === 'finalized') return paymentIn(status.outcome?.summary, want);
         if (Date.now() >= deadline) return null;
         await new Promise((r) => setTimeout(r, 3000));
       }
@@ -88,12 +106,21 @@ export function concordiumChain(opts: { host: string; port: number; sender?: str
       }
     },
 
-    prepareTransfer: (to, microCcd, memo) =>
+    prepareTransfer: (to, microCcd, memo, asset = 'CCD') =>
       prepare(() =>
-        Transaction.transfer(
-          { amount: CcdAmount.fromMicroCcd(BigInt(microCcd)), toAddress: AccountAddress.fromBase58(to) },
-          new DataBlob(cborText(memo)),
-        ),
+        asset === 'CCD'
+          ? Transaction.transfer(
+              { amount: CcdAmount.fromMicroCcd(BigInt(microCcd)), toAddress: AccountAddress.fromBase58(to) },
+              new DataBlob(cborText(memo)),
+            )
+          : Transaction.tokenUpdate({
+              tokenId: TokenId.fromString(asset),
+              operations: Cbor.encode([{ [TokenOperationType.Transfer]: {
+                amount: TokenAmount.create(BigInt(microCcd), 6),
+                recipient: CborAccountAddress.fromAccountAddress(AccountAddress.fromBase58(to)),
+                memo: CborMemo.fromString(memo),
+              } }]),
+            }),
       ),
 
     prepareAnchor: (data) => prepare(() => Transaction.registerData({ data: new DataBlob(Buffer.from(data)) })),

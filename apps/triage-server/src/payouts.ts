@@ -82,7 +82,7 @@ export async function finishReport(db: Db, chain: Chain, id: number, waitMs = 60
     const needsTransfer = r.fee_micro > 0 && r.payout_to;
     if (needsTransfer) {
       const memo = `ARI ${r.decision === 'junk' ? 'keep' : 'refund'} report ${r.id}`;
-      const done = await step(chain, r.payout_tx, now() - decidedAt, () => chain.prepareTransfer(r.payout_to!, r.fee_micro, memo), (h) => db.setPayoutTx(id, h), waitMs);
+      const done = await step(chain, r.payout_tx, now() - decidedAt, () => chain.prepareTransfer(r.payout_to!, r.fee_micro, memo, r.currency), (h) => db.setPayoutTx(id, h), waitMs);
       if (!done) return db.report(id)!;
     }
     db.setStatus(id, 'PAID_OUT');

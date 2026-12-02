@@ -4,11 +4,13 @@
 // The agent never sees keys: they come from .env. The agent decides WHAT to submit; the inbox's human decides if it's valid.
 import { createInterface } from 'node:readline';
 import { SEVERITIES, type Report } from '../../../packages/shared/submission.ts';
-import { submitReport } from './submit-report.ts';
+import { parseFeeTokens, submitReport } from './submit-report.ts';
 
 const env = process.env;
 const INBOX = env.TRIAGE_URL ?? 'http://localhost:3000';
 const MAX_FEE = Number(env.MAX_FEE_CCD ?? 150); // the agent may not spend more than this per report
+// Optional euro token fees, e.g. MAX_FEE_TOKENS=EUDemo:10. Tokens not listed are never paid.
+const MAX_FEE_TOKENS = parseFeeTokens(env.MAX_FEE_TOKENS);
 
 const tools = [
   {
@@ -75,6 +77,7 @@ async function callTool(name: string, args: any): Promise<{ text: string; isErro
       badge: env.REPORTER_BADGE,
       agentKey: env.AGENT_KEY || undefined,
       maxFeeCcd: MAX_FEE,
+      maxFeeTokens: MAX_FEE_TOKENS,
       log: (m) => steps.push(m),
     });
     return { text: JSON.stringify({ accepted: r.ok, status: r.status, steps, paid: r.paid ?? null, inbox: r.body }, null, 2), isError: !r.ok };

@@ -10,6 +10,7 @@ import { githubAdapter } from './github.ts';
 import { identityProofs } from './identity.ts';
 import { web3idIssuer } from './credential.ts';
 import { ConcordiumGRPCNodeClient, credentials } from '@concordium/web-sdk/nodejs';
+import { TokenId } from '@concordium/web-sdk';
 import { keyRegistryClient, registryClient } from './registry.ts';
 
 const env = (name: string, fallback?: string) => {
@@ -53,6 +54,14 @@ const issuer = process.env.CREDENTIAL_ISSUER_URL && registry && process.env.PUBL
   ? web3idIssuer(process.env.CREDENTIAL_ISSUER_URL, { index: Number(registry[1]), subindex: Number(registry[2]) }, 'testnet')
   : undefined;
 if (process.env.CREDENTIAL_ISSUER_URL && !issuer) console.warn('Credentials stay off: set CREDENTIAL_REGISTRY and PUBLIC_URL too');
+
+// Optional euro fees: a Protocol-Level Token (e.g. EUDemo) projects can charge in. Amounts are stored like microCCD,
+// so only a 6-decimal token works. PAY_TO_ACCOUNT and KEEP_ACCOUNT must be on the token's allow-list.
+const EURO_TOKEN = process.env.EURO_TOKEN || undefined;
+if (EURO_TOKEN) {
+  const decimals = (await grpc.getTokenInfo(TokenId.fromString(EURO_TOKEN))).state.decimals;
+  if (decimals !== 6) throw new Error(`EURO_TOKEN ${EURO_TOKEN} has ${decimals} decimals; only 6 is supported`);
+}
 
 const post = (path: string, body: unknown) =>
   fetch(new URL(path, FACILITATOR_URL), {
@@ -109,6 +118,7 @@ const { app, expireOld } = createApp({
     publicUrl: process.env.PUBLIC_URL || undefined,
     trustedProjects: [env('PROJECT_ID', 'demo'), ...(process.env.TRUSTED_PROJECTS ?? '').split(',').map((s) => s.trim()).filter(Boolean)],
     submitsPerMinute: Number(process.env.SUBMITS_PER_MINUTE ?? 30),
+    euroToken: EURO_TOKEN,
   },
 });
 
