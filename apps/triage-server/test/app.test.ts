@@ -227,6 +227,7 @@ test('verified new owner gets 402 asking 100 CCD; claimed counts in the body are
   assert.equal(r.body.accepts[0].amount, '100000000');
   assert.equal(r.body.accepts[0].payTo, PAY_TO);
   assert.equal(r.body.accepts[0].extra.feePayer, 'sponsor');
+  assert.deepEqual(r.body.project, { id: 'demo', trusted: true, decided: 0, junkRate: null }, 'the project record, before paying');
 });
 
 // ---- checkpoint 2: payment ------------------------------------------------------------------------------------
@@ -354,6 +355,21 @@ test('interrupted refund: retry finishes it without paying twice', async () => {
   const third = await decide(id);
   assert.equal(third.body.report.status, 'ANCHORED');
   assert.equal(sent.filter((s) => s.kind === 'transfer').length, 1, 'refund sent exactly once');
+});
+
+test('node unavailable on a retry: the refund is not sent again', async () => {
+  const id = await paidReport();
+  failNextSubmit = true;
+  await decide(id, 'valid'); // hash saved, send failed
+  const orig = fakeChain.txState;
+  fakeChain.txState = async () => { throw Object.assign(new Error('unavailable'), { code: 'UNAVAILABLE' }); };
+  try {
+    clock += 11 * 60_000;
+    assert.equal((await decide(id)).status, 502, 'an outage stops the run instead of looking like "never sent"');
+  } finally {
+    fakeChain.txState = orig;
+  }
+  assert.equal(sent.filter((s) => s.kind === 'transfer').length, 0, 'no second refund');
 });
 
 test('if the node reports a different hash, that one is saved and a later retry does not pay twice', async () => {
@@ -499,6 +515,23 @@ test('double-click on valid (overlapping payout runs) sends one refund', async (
     fakeChain.prepareTransfer = orig;
   }
   assert.equal(sent.filter((s) => s.kind === 'transfer').length, 1);
+});
+
+test('the same signed submission sent twice at once is charged once', async () => {
+  const orig = lastDeps.facilitator.settle;
+  let n = 0;
+  lastDeps.facilitator.settle = async () => {
+    await new Promise((r) => setTimeout(r, 50));
+    return { ...settleReply, transaction: String(++n).padStart(64, 'b') };
+  };
+  try {
+    const s = submission();
+    const results = await Promise.all([submit(s, { pay: true }), submit(s, { pay: true })]);
+    assert.deepEqual(results.map((r) => r.status).sort(), [201, 409]);
+  } finally {
+    lastDeps.facilitator.settle = orig;
+  }
+  assert.equal(n, 1, 'only one payment settled');
 });
 
 test('parallel paid submissions cannot beat the open-report limit while settle is slow', async () => {

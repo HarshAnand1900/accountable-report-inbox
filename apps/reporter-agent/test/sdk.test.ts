@@ -67,6 +67,17 @@ test('refuses a fee above the limit', async () => {
   assert.match(r.body.error, /above the limit/);
 });
 
+test('refuses a project that marks most reports junk; a fresh project is fine', async () => {
+  const bait = ask(100, BADGED);
+  replies = [{ ...bait, body: { ...bait.body, project: { id: 'gh-9', trusted: false, decided: 4, junkRate: 0.75 } } }];
+  got.length = 0;
+  const r = await submitReport(report, opts);
+  assert.match(r.body.error, /75% of 4 decided reports junk/);
+  assert.equal(got.length, 1, 'nothing paid');
+  replies = [{ ...bait, body: { ...bait.body, project: { id: 'gh-9', trusted: false, decided: 2, junkRate: 1 } } }];
+  assert.doesNotMatch(String((await submitReport(report, { ...opts, maxFeeCcd: 10 })).body.error), /junk/, 'under 3 decisions: no verdict yet');
+});
+
 test('a free (Proven) acceptance needs no payment', async () => {
   replies = [{ status: 201, body: { status: 'report accepted', reportId: 7 } }];
   const r = await submitReport(report, opts);

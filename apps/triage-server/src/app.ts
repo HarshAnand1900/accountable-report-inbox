@@ -65,6 +65,11 @@ export function createApp(deps: Deps) {
   const trustedAnchorers = config.trustedAnchorers ?? [config.payTo];
   const app = express();
   app.set('trust proxy', 'loopback'); // behind Caddy or a tunnel on this machine, req.ip is the real client address
+  app.disable('x-powered-by');
+  app.use((_req, res, next) => {
+    res.set({ 'X-Content-Type-Options': 'nosniff', 'X-Frame-Options': 'DENY', 'Referrer-Policy': 'same-origin' });
+    next();
+  });
   deps.mountRaw?.(app);
   app.use(express.json({ limit: '256kb' })); // an ID presentation (ZK proofs) is the largest body
 
@@ -152,6 +157,7 @@ export function createApp(deps: Deps) {
   // Every check that happens before any money moves. Cheapest checks first; each failure stops here.
   type Admitted = { sub: Submission; agentId: number; fee: number; tier: Tier; idNeeded: boolean; signedVia: 'account' | 'cis8-agent-key' };
   const claimed = new Map<string, number>(); // "owner project" → submissions in flight that will store a report
+  const paying = new Set<string>(); // nonces of paying requests still in flight
   // `storing`: this request carries a payment, so it will store a report unless something fails.
   async function admit(req: Request, res: Response, storing: boolean): Promise<Admitted | null> {
     if (tooMany(req)) return stop(res, 429, 'Too many requests from this address; wait a minute');
@@ -170,7 +176,13 @@ export function createApp(deps: Deps) {
     const t = now();
     if (sub.expiresAt <= t) return stop(res, 401, 'Submission expired; sign a new one');
     if (sub.expiresAt > t + LIMITS.maxLifetimeMs) return stop(res, 400, 'expiresAt is too far in the future (max 15 minutes)');
-    if (db.nonceUsed(sub.nonce)) return stop(res, 409, 'This signed submission was already used');
+    // A paying request holds its nonce until it answers: the same signed submission sent twice at once (a client retry)
+    // would otherwise pay twice and store once.
+    if (db.nonceUsed(sub.nonce) || paying.has(sub.nonce)) return stop(res, 409, 'This signed submission was already used');
+    if (storing) {
+      paying.add(sub.nonce);
+      res.on('close', () => paying.delete(sub.nonce));
+    }
 
     // Proof the owner sent this, over the exact submission. Either the agent's own CIS-8-linked key signed it,
     // or the owner account's on-chain keys did.
@@ -274,6 +286,7 @@ export function createApp(deps: Deps) {
         ...(a.idNeeded ? { idNeeded: 'This owner earned a cheaper tier: prove a verified human once at /verify-owner to pay it' } : {}),
         resource: { url: req.originalUrl, description: `Refundable review fee (${a.fee} CCD)` },
         owner: ownerHint(req, a.sub.ownerAccount),
+        project: projectHint(a.sub.projectId), // so an agent can refuse an inbox that marks most reports junk, before paying
         accepts: [requirements],
       });
     }
@@ -551,6 +564,10 @@ export function createApp(deps: Deps) {
     for (const r of db.projectReports(projectId)) counts[r.decision ?? 'open']++;
     const decided = counts.valid + counts.junk + counts.duplicate;
     return { project: projectId, ...counts, junkRate: decided ? counts.junk / decided : null, fees: feesOf(policyFor(projectId)), maintainerId: maintainerIdOf(projectId) };
+  }
+  function projectHint(projectId: string) {
+    const s = statsOf(projectId);
+    return { id: projectId, trusted: trusted.includes(projectId), decided: s.valid + s.junk + s.duplicate, junkRate: s.junkRate };
   }
   app.get('/projects/:id/stats', (req, res) => {
     if (!db.project(String(req.params.id))) return void fail(res, 404, 'Unknown project');

@@ -39,6 +39,9 @@ const contour = () => {
   t.innerHTML = '<svg class="contour" viewBox="0 0 1200 220" preserveAspectRatio="none" fill="none" stroke="rgba(255,255,255,.3)" stroke-width="1.1" aria-hidden="true"><path d="M-20 20 C 200 -10, 360 70, 600 30 S 1000 -10, 1220 25"/><path d="M-20 55 C 220 25, 380 105, 620 65 S 1020 25, 1220 60"/><path d="M-20 90 C 240 60, 400 140, 640 100 S 1040 60, 1220 95"/><path d="M-20 125 C 260 95, 420 175, 660 135 S 1060 95, 1220 130"/><path d="M-20 160 C 240 135, 440 210, 680 170 S 1040 130, 1220 165"/><path d="M-20 195 C 220 175, 460 245, 700 205 S 1020 165, 1220 200"/></svg>';
   return t.content.firstChild;
 };
+// Only a real GitHub pull request link gets a GitHub label and button; any other agent-given link is shown as plain text.
+const isPr = (ref) => /^https:\/\/github\.com\/[\w.-]+\/[\w.-]+\/pull\/\d+$/.test(ref || '');
+const refLine = (ref) => (isPr(ref) ? ext('Pull request', ref) : h('span', { class: 'mono muted', style: 'font-size:11px;word-break:break-all' }, 'Unverified link (not opened): ' + ref));
 const ext = (label, href, extra = {}) => (href ? h('a', { class: 'ext', href, target: '_blank', rel: 'noopener', ...extra }, label) : null);
 const short = (a) => (a ? a.slice(0, 6) + '…' + a.slice(-4) : '');
 const ccd = (micro) => `${+(micro / 1e6).toFixed(6)} CCD`;
@@ -181,7 +184,7 @@ function renderSidebar(screen) {
 }
 function signOut() {
   S.userOpen = false;
-  if (S.me) return void (location.href = '/auth/logout');
+  if (S.me) return void fetch('/auth/logout', { method: 'POST' }).finally(() => location.reload());
   S.token = '';
   try { sessionStorage.removeItem('token'); } catch {}
   S.reports = [];
@@ -287,7 +290,7 @@ function renderQueue() {
             h('div', { style: 'display:flex;gap:6px;align-items:center;flex-wrap:wrap' }, h('span', { class: 'mono muted', style: 'font-size:12px' }, '#' + r.id), h('span', { class: 'chip neu' }, cap(r.kind)),
               r.severity ? h('span', { class: 'chip ' + (/high|critical/.test(r.severity) ? 'warn' : 'neu') }, cap(r.severity)) : null),
             h('a', { class: 'linkbtn', style: 'display:block;margin-top:8px;text-decoration:none', href: '#report/' + r.id }, r.title),
-            r.ref ? h('div', { style: 'font-size:12px;margin-top:4px' }, ext('Pull request', r.ref)) : null),
+            r.ref ? h('div', { style: 'font-size:12px;margin-top:4px' }, refLine(r.ref)) : null),
           h('div', null, h('div', { style: 'font-size:14px;font-weight:500' }, 'Agent #' + r.agent_id),
             h('a', { class: 'ownbtn', style: 'display:inline-block;margin-top:4px', href: '#owner/' + r.owner_account }, short(r.owner_account) + ' ↗'),
             h('div', { style: 'display:flex;gap:6px;align-items:center;margin-top:8px;flex-wrap:wrap' }, h('span', { class: 'chip ' + tierCls[r.ownerTier] }, r.ownerTier),
@@ -359,7 +362,7 @@ function renderReview(id) {
           h('h1', { class: 'serif', style: 'margin:16px 0 0;font-size:44px;line-height:1.05;overflow-wrap:anywhere' }, r.title),
           h('div', { class: 'muted', style: 'font-size:13px;margin-top:12px' }, `Agent #${r.agent_id} · ${new Date(r.created_at).toLocaleString()}`),
           // PRs live on GitHub: read the diff, discuss and merge there. The decision here only settles the fee and the record.
-          r.ref ? h('div', { style: 'margin-top:20px;border-radius:14px;padding:16px;background:var(--surface2);display:flex;gap:14px;align-items:center;justify-content:space-between;flex-wrap:wrap' },
+          isPr(r.ref) ? h('div', { style: 'margin-top:20px;border-radius:14px;padding:16px;background:var(--surface2);display:flex;gap:14px;align-items:center;justify-content:space-between;flex-wrap:wrap' },
             h('div', { style: 'font-size:14px;line-height:1.5;flex:1 1 260px' }, h('b', { style: 'font-weight:600' }, 'This report vouches for a pull request.'), h('br'),
               h('span', { class: 'muted', style: 'font-size:13px' }, 'Read the code, comment and merge on GitHub. Your decision here sets the fee and the agent\'s record, and is posted to the PR.')),
             h('a', { class: 'pill pill-dark', href: r.ref, target: '_blank', rel: 'noopener' }, 'Open on GitHub ', h('span', { 'aria-hidden': 'true' }, '↗'))) : null,
@@ -376,7 +379,7 @@ function renderReview(id) {
             h('button', { class: 'pill pill-junk pill-choice', type: 'button', onclick: () => { S.confirmJunk = r.id; render(); } }, h('span', null, 'Mark as junk'), h('small', null, `${fee} to public good · +1 junk`)),
             h('button', { class: 'pill pill-line pill-choice', type: 'button', onclick: () => decide(r, 'duplicate') }, h('span', null, 'Duplicate'), h('small', null, `Refund ${fee} · no points`))),
           h('p', { class: 'muted', style: 'margin:0;font-size:13px' }, 'Every decision is anchored on Concordium and shown on the owner\'s public record.' +
-            (r.ref ? ' Valid means "not slop", not "merged": merging stays your call on GitHub.' : ''))) : null,
+            (isPr(r.ref) ? ' Valid means "not slop", not "merged": merging stays your call on GitHub.' : ''))) : null,
 
         ds === 'conflict' ? h('section', { class: 'card', role: 'alert', style: 'padding:28px;display:flex;flex-direction:column;gap:14px;box-shadow:0 0 0 2px var(--badLine)' },
           h('div', { style: 'display:flex;justify-content:space-between;align-items:center' }, h('h2', { style: 'margin:0;font-size:20px;font-weight:500' }, 'Already decided differently'), h('span', { class: 'chip bad mono' }, '409')),
@@ -440,7 +443,7 @@ function renderReview(id) {
           h('div', { class: 'kv' }, h('span', { class: 'muted' }, 'Policy'), h('span', null, 'v' + r.policy_version)),
           h('div', { class: 'kv' }, h('span', { class: 'muted' }, 'Fee'), h('span', { class: 'mono' }, r.fee_micro.toLocaleString() + ' µCCD')),
           h('div', { class: 'kv' }, h('span', { class: 'muted' }, 'Owner'), h('span', { style: 'display:flex;gap:8px;align-items:center' }, h('span', { class: 'mono' }, short(r.owner_account)), h('button', { type: 'button', class: 'copy', onclick: (e) => copy(r.owner_account, e.target, 'Copy') }, 'Copy'))),
-          r.ref ? h('div', { class: 'kv' }, h('span', { class: 'muted' }, 'Vouches for'), ext('Pull request', r.ref)) : null,
+          r.ref ? h('div', { class: 'kv' }, h('span', { class: 'muted' }, isPr(r.ref) ? 'Vouches for' : 'Link'), refLine(r.ref)) : null,
           h('div', { class: 'kv', style: 'flex-direction:column;gap:6px' }, h('span', { class: 'muted' }, 'Content hash (SHA-256)'),
             h('span', { style: 'display:flex;gap:8px;align-items:center' }, h('span', { class: 'mono', style: 'font-size:11px;word-break:break-all;flex:1' }, r.content_hash), h('button', { type: 'button', class: 'copy', onclick: (e) => copy(r.content_hash, e.target, 'Copy') }, 'Copy')))),
         h('section', { class: 'card', style: 'padding:22px' },

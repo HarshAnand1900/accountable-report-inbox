@@ -111,8 +111,11 @@ export function concordiumChain(opts: { host: string; port: number; sender?: str
         if (status.status !== 'finalized') return 'pending';
         const summary: any = status.outcome?.summary;
         return summary?.type === 'accountTransaction' && summary?.transactionType === 'failed' ? 'failed' : 'finalized';
-      } catch {
-        return 'unknown'; // the node has never seen it (NOT_FOUND)
+      } catch (e) {
+        // Only the node's own "never seen it" means unknown. Any other error (unavailable, rate-limited) must not look
+        // like "never sent", or a retry would send a second refund.
+        if ((e as { code?: string })?.code === 'NOT_FOUND') return 'unknown';
+        throw e;
       }
     },
   };

@@ -222,11 +222,12 @@ export function githubAdapter(cfg: GithubConfig) {
       if (!s) return void res.status(401).json({ login: null });
       res.json({ login: s.login, projects: s.projects, installUrl: await appInstallUrl() });
     });
-    app.get('/auth/logout', (req, res) => {
+    // POST only: a GET link on another site could otherwise log a maintainer out (its response clears the cookie).
+    app.post('/auth/logout', (req, res) => {
       const sid = cookie(req, 'inbox_session');
       if (sid) sessions.delete(hash(sid));
       res.setHeader('Set-Cookie', `inbox_session=; Path=/; Max-Age=0`);
-      res.redirect('/app');
+      res.json({ loggedOut: true });
     });
   }
 

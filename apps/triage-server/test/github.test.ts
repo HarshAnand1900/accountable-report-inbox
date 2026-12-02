@@ -198,6 +198,8 @@ test('a maintainer logs in with GitHub and gets every project they admin or main
   assert.deepEqual(gh.sessionProjects(reqWith(cookie)), ['gh-101', 'gh-102']);
 
   await fetch(`${site}/auth/logout`, { redirect: 'manual', headers: { Cookie: cookie } });
+  assert.equal((await me(cookie)).status, 200, 'a GET (a link on another site) does not log out');
+  await fetch(`${site}/auth/logout`, { method: 'POST', headers: { Cookie: cookie } });
   assert.equal((await me(cookie)).status, 401);
   assert.deepEqual(gh.sessionProjects(reqWith(cookie)), []);
 });

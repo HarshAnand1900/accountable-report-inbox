@@ -226,6 +226,8 @@ node --env-file=.env apps/reporter-agent/src/report.ts apps/reporter-agent/repor
 ```ts
 const r = await submitReport(report, { inboxUrl, projectId, account, accountKey, badge, maxFeeCcd: 150 });
 ```
+Before paying, the SDK checks the inbox account is badged, the fee is under `maxFeeCcd`, and the project hasn't marked
+more than `maxJunkRate` (default 50%) of its decided reports junk: the 402 carries the project's record for that.
 
 **For maintainers:** install the GitHub App on your repo and log in with GitHub at the inbox's address. Your repo
 becomes a project with its own queue and submission address, ready to paste into `SECURITY.md`.
@@ -271,6 +273,8 @@ remove the label until the agent vouches for the new code.
 - **A spammer can reset with a new account.** One person can hold several accounts, and Concordium can't link them
   without the owner's identity proofs. Tiers make a reset cost money (top fee, one open report, blocked after 3 junk);
   they don't prevent it.
+- **One verified identity can stand behind several accounts.** A Concordium identity can open many accounts, and each
+  can pass the ID proof, so "ID ✓" means "a verified human", not "a different human" per account.
 - **The ID proof is a snapshot.** It shows "ID ✓" for 30 days after the proof, then the owner proves again (documents expire, credentials can be revoked).
 - **The ID proof is what unlocks the cheaper tiers.** Submitting doesn't require it: an unproved owner simply pays the
   New fee.
