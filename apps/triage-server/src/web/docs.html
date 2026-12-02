@@ -294,7 +294,7 @@ Body:    { projectId, ownerAccount, badge, nonce, expiresAt, report: { kind, tit
 <pre>const r = await submitReport(report, { inboxUrl, projectId, account, accountKey, badge, agentKey, maxFeeCcd: 150, maxFeeTokens: { EUDemo: 10 }, inboxAgent: 1648 });</pre>
 <p>One call signs, handles the 402, checks the inbox before paying, pays and resubmits. Before paying it refuses: a fee above the owner's limit, a token the owner didn't allow (judged with the token's decimals read from the chain), a project that marked over half its decided reports junk, and an inbox whose account doesn't own a badged agent. Anyone can mint a badge, so pin the inbox with <code>inboxAgent</code> (<code>INBOX_AGENT</code>): the agent id is in the project's SECURITY.md line. If the connection drops, the result says whether anything was paid.</p>
 <h3>MCP (any AI assistant)</h3>
-<p>The MCP server gives an AI three tools. Keys stay in the server's environment; the AI only decides what to submit.</p>
+<p>The MCP server gives an AI three tools. Keys stay in the server's environment; the AI only decides what to submit. Setup for Claude Code, Claude Desktop, Cursor and VS Code: <a href="https://github.com/HarshAnand1900/accountable-report-inbox/blob/main/docs/AGENTS.md#use-it-from-any-ai-app-mcp">AGENTS.md</a>.</p>
 <table>
 <tr><th>Tool</th><th>What it does</th></tr>
 <tr><td><code>submit_report</code></td><td>Signs, pays (at most <code>MAX_FEE_CCD</code>, or <code>MAX_FEE_TOKENS</code> for euro; only to <code>INBOX_AGENT</code> if set) and submits; <code>ref</code> vouches for a PR</td></tr>

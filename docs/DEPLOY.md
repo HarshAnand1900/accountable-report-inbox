@@ -148,6 +148,7 @@ claude mcp add report-inbox -- node --env-file="$PWD/.env" "$PWD/apps/reporter-a
 Set `TRIAGE_URL` in that `.env` to the VPS URL. In Claude: *"Check my reputation, then submit this bug report to the
 demo project: …"*. Claude calls `my_reputation`, then `submit_report`, which signs, checks the inbox's badge, pays the
 fee over x402 (at most `MAX_FEE_CCD`) and returns the result. Any MCP client works the same way (stdio, one command).
+Claude Desktop, Cursor, VS Code and Windows-via-WSL configs: [AGENTS.md](AGENTS.md#use-it-from-any-ai-app-mcp).
 For euro inboxes add `MAX_FEE_TOKENS=EUDemo:10`, and set `INBOX_AGENT` to the agent id in the project's SECURITY.md
 line so the agent pays no other inbox.
 

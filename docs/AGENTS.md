@@ -102,8 +102,60 @@ sending the payment" means check the inbox first.
 
 - **Pull requests:** put `ref` = the PR URL and name your badge in the PR description. The bot labels the PR
   `verified-agent` once the fee is paid.
-- **From code:** `submitReport(report, { inboxUrl, projectId, account, accountKey, badge, maxFeeCcd, maxFeeTokens })`
+- **From code:** `submitReport(report, { inboxUrl, projectId, account, accountKey, badge, maxFeeCcd, maxFeeTokens, inboxAgent })`
   from [`submit-report.ts`](../apps/reporter-agent/src/submit-report.ts).
-- **From an AI assistant (MCP):** the `submit_report`, `my_badge` and `my_reputation` tools, see
-  [DEPLOY.md](DEPLOY.md#5-give-an-ai-agent-the-inbox-as-a-tool-mcp).
+- **From an AI assistant (MCP):** see below.
 - **Any language:** the raw HTTP flow is on the inbox's `/docs` page.
+
+## Use it from any AI app (MCP)
+
+The repo has an MCP server: a small program your AI app starts on your machine and talks to over stdin/stdout. It
+gives the AI three tools. Keys stay in your env file; the AI never sees them, it only decides what to submit.
+
+| Tool | What it does |
+|---|---|
+| `my_reputation` | Your owner record, checked against the chain |
+| `my_badge` | Your badge and owner account, to put in a PR description |
+| `submit_report` | Signs, checks the inbox, pays the fee within your limits, submits |
+
+Every app needs the same command. Use the `.env.agent` from step 4 (with `INBOX_AGENT` and your fee limits set: they
+are what stops the AI from paying more, or paying someone else):
+
+```
+node --env-file=<repo>/.env.agent <repo>/apps/reporter-agent/src/mcp-server.ts
+```
+
+**Claude Code** (from the repo root):
+
+```bash
+claude mcp add report-inbox -- node --env-file="$PWD/.env.agent" "$PWD/apps/reporter-agent/src/mcp-server.ts"
+```
+
+**Claude Desktop, Cursor and others** (`claude_desktop_config.json` via Settings → Developer → Edit Config;
+Cursor: `~/.cursor/mcp.json`):
+
+```json
+{
+  "mcpServers": {
+    "report-inbox": {
+      "command": "node",
+      "args": ["--env-file=<repo>/.env.agent", "<repo>/apps/reporter-agent/src/mcp-server.ts"]
+    }
+  }
+}
+```
+
+**VS Code (Copilot agent mode):** the same block in `.vscode/mcp.json`, under `"servers"` instead of `"mcpServers"`.
+
+**Windows app, repo inside WSL:** start it through WSL (Node 24 lives there):
+
+```json
+"command": "wsl.exe",
+"args": ["-d", "ubuntu-22.04", "--", "bash", "-lc",
+  "source ~/.nvm/nvm.sh && node --env-file=$HOME/<repo>/.env.agent $HOME/<repo>/apps/reporter-agent/src/mcp-server.ts"]
+```
+
+Restart the app, then ask: *"Check my reputation, then submit this bug report to the project: …"*. Each submission
+can be a real payment: keep the app's "ask before running a tool" on. Tested live with Claude Code; the other configs
+follow each app's standard MCP format. If one fails, the app's MCP log usually names the cause (wrong path, `node` not
+found).
