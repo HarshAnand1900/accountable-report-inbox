@@ -126,6 +126,7 @@ const { app, expireOld } = createApp({
     submitsPerMinute: Number(process.env.SUBMITS_PER_MINUTE ?? 30),
     euroToken: EURO_TOKEN,
     inboxAgent: INBOX_AGENT,
+    credentialDocsUrl: process.env.CREDENTIAL_DOCS_URL || undefined,
   },
 });
 

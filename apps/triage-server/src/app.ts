@@ -41,6 +41,7 @@ export interface Deps {
     // payTo and the junk-fee account must be allowed to hold it (EUDemo has an allow-list).
     euroToken?: string;
     inboxAgent?: number | null; // this inbox's own badged agent id, published so agents can pin it
+    credentialDocsUrl?: string; // base URL of the credential documents as registered on chain (default: publicUrl)
   };
   now?: () => number;
   // Adapters (e.g. GitHub) hear about accepted reports and finished decisions. Errors there never affect the inbox.
@@ -461,18 +462,20 @@ export function createApp(deps: Deps) {
     return { issued: true, validReports: c.valid_reports, tier: c.tier, issuedAt: c.issued_at, validUntil: c.valid_until, transaction: txLink(c.tx) };
   }
   const siteOf = (req: Request) => config.publicUrl ?? `${req.protocol}://${req.get('host')}`;
+  // Credential documents stay at the address written into the CIS-4 registry on chain, even after the site moves.
+  const docsSite = (req: Request) => config.credentialDocsUrl ?? siteOf(req);
   const claimChallenges = new Map<string, { account: string; attributes: ReporterAttributes; until: number }>();
   const claiming = new Set<string>();
   // The documents wallets and verifiers read; the same URLs go into the CIS-4 contract at setup.
   app.get('/credential/:doc', (req, res) => {
-    const d = credentialDocs(siteOf(req));
+    const d = credentialDocs(docsSite(req));
     const body = { 'JsonSchema2023-verified-reporter.json': d.schema, 'credential-metadata.json': d.metadata, 'issuer-metadata.json': d.issuerMetadata }[String(req.params.doc)];
     if (!body) return void fail(res, 404, 'Unknown credential document');
     res.json(body);
   });
   app.get('/credentials/info', (req, res) => {
     const c = deps.credentials;
-    const d = credentialDocs(siteOf(req));
+    const d = credentialDocs(docsSite(req));
     res.json(c ? { enabled: true, credentialType: CREDENTIAL_TYPE, issuer: `did:ccd:${c.network}:sci:${c.registry.index}:${c.registry.subindex}/issuer`, schemaUrl: d.schemaUrl, metadataUrl: d.metadataUrl } : { enabled: false });
   });
   // Step 1: a message the owner signs with their account in the wallet. Only the account's owner can claim its record.
@@ -512,7 +515,7 @@ export function createApp(deps: Deps) {
     claiming.add(account);
     const validUntil = now() + CREDENTIAL_VALID_MS; // a snapshot of the record: short, so a record that turns bad stops showing soon
     try {
-      const out = await issuer.issue(holderId, c.attributes, new Date(validUntil), credentialDocs(siteOf(req)).metadataUrl);
+      const out = await issuer.issue(holderId, c.attributes, new Date(validUntil), credentialDocs(docsSite(req)).metadataUrl);
       // Shown only once the registration is on chain; a failed one is never recorded.
       if ((await settled(out.txHash)) === 'failed') return void fail(res, 502, 'The credential registration failed on chain; try again');
       db.addCredential({ account, holderId, tx: out.txHash, issuedAt: now(), validUntil, validReports: c.attributes.validReports, tier: c.attributes.tier });

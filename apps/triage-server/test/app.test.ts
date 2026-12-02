@@ -892,3 +892,15 @@ test('a refund that fails on-chain is not retried by the hourly job, and is rese
   assert.equal(retry.body.report.status, 'ANCHORED');
   assert.equal(sent.filter((s) => s.kind === 'transfer').length, 1, 'resent exactly once');
 });
+
+test('credential documents keep the on-chain registry address after the site moves', async () => {
+  const moved = createApp({ ...lastDeps, config: { ...lastDeps.config, publicUrl: 'https://new.example', credentialDocsUrl: 'https://old.example' } });
+  const s = moved.app.listen(0);
+  servers.push(s);
+  await new Promise((r) => s.once('listening', r));
+  const url = `http://127.0.0.1:${(s.address() as AddressInfo).port}`;
+  const info = await (await fetch(`${url}/credentials/info`)).json();
+  assert.equal(info.schemaUrl, 'https://old.example/credential/JsonSchema2023-verified-reporter.json');
+  const schema = await (await fetch(`${url}/credential/JsonSchema2023-verified-reporter.json`)).json();
+  assert.equal(schema.$id, info.schemaUrl);
+});
