@@ -55,6 +55,7 @@ export type InboxEvent = { type: 'accepted' | 'decided'; report: ReportRow; owne
 
 const AUTO_REFUND_MS = 30 * 24 * 60 * 60_000;
 const ID_PROOF_VALID_MS = 30 * 24 * 60 * 60_000;
+const CREDENTIAL_VALID_MS = 7 * 24 * 60 * 60_000;
 export const sha256 = (s: string) => createHash('sha256').update(s, 'utf8').digest('hex');
 const TIER_ORDER: Record<Tier, number> = { Proven: 0, Trusted: 1, New: 2, Blocked: 3 };
 
@@ -452,6 +453,7 @@ export function createApp(deps: Deps) {
   }
   const siteOf = (req: Request) => config.publicUrl ?? `${req.protocol}://${req.get('host')}`;
   const claimChallenges = new Map<string, { account: string; attributes: ReporterAttributes; until: number }>();
+  const claiming = new Set<string>();
   // The documents wallets and verifiers read; the same URLs go into the CIS-4 contract at setup.
   app.get('/credential/:doc', (req, res) => {
     const d = credentialDocs(siteOf(req));
@@ -475,7 +477,7 @@ export function createApp(deps: Deps) {
     const { record, tier } = feeFor(account);
     if (tier === 'Blocked' || record.validCount < 1) return void fail(res, 403, 'A Verified Reporter credential needs at least one valid report and an owner who is not blocked');
     // The values are fixed now: the wallet shows exactly these, and the issuer signs exactly these.
-    const attributes = { ownerAccount: account, validReports: record.validCount, junkReports: record.junkCount, tier, inbox: siteOf(req) };
+    const attributes = { validReports: record.validCount, junkReports: record.junkCount, tier };
     const message = `Claim my Verified Reporter credential from ${siteOf(req)} for ${account}. Nonce ${randomBytes(16).toString('hex')}.`;
     claimChallenges.set(message, { account, attributes, until: t + 10 * 60_000 });
     res.json({ message, attributes });
@@ -491,16 +493,36 @@ export function createApp(deps: Deps) {
     claimChallenges.delete(message);
     if (typeof holderId !== 'string' || !/^[0-9a-f]{64}$/.test(holderId)) return void fail(res, 400, 'holderId (the wallet key, 64 hex) is required');
     if (!(await chain.verifySignature(account, message, signature))) return void fail(res, 403, 'The signature does not match this account');
+    // Each claim costs the inbox gas: one at a time per owner (checks and issuing in parallel would pass the limits together),
+    // and a new one only when the record changed or the current credential is about to expire.
+    if (claiming.has(account)) return void fail(res, 409, 'A claim for this owner is already running');
     if (db.credentialsSince(account, now() - 24 * 60 * 60_000) >= 3) return void fail(res, 429, 'At most 3 credentials a day per owner');
-    const validUntil = now() + ID_PROOF_VALID_MS; // a snapshot of the record: renew to refresh it
+    const last = db.ownerCredential(account);
+    if (last && last.valid_until - now() > 2 * 24 * 60 * 60_000 && last.valid_reports === c.attributes.validReports && last.tier === c.attributes.tier)
+      return void fail(res, 409, 'Your current credential already shows this record; claim again when the record changes or it nears expiry');
+    claiming.add(account);
+    const validUntil = now() + CREDENTIAL_VALID_MS; // a snapshot of the record: short, so a record that turns bad stops showing soon
     try {
       const out = await issuer.issue(holderId, c.attributes, new Date(validUntil), credentialDocs(siteOf(req)).metadataUrl);
+      // Shown only once the registration is on chain; a failed one is never recorded.
+      if ((await settled(out.txHash)) === 'failed') return void fail(res, 502, 'The credential registration failed on chain; try again');
       db.addCredential({ account, holderId, tx: out.txHash, issuedAt: now(), validUntil, validReports: c.attributes.validReports, tier: c.attributes.tier });
       res.json({ txHash: out.txHash, explorer: txLink(out.txHash), credential: out.credential });
     } catch (e) {
       fail(res, 502, (e as Error).message);
+    } finally {
+      claiming.delete(account);
     }
   });
+  // shortcut: still pending after 60 s counts as issued (rare on Concordium's ~2 s finality); upgrade to a background check if it shows up.
+  async function settled(txHash: string) {
+    for (let i = 0; i < 30; i++) {
+      const s = await chain.txState(txHash).catch(() => 'unknown' as const);
+      if (s === 'finalized' || s === 'failed') return s;
+      await new Promise((r) => setTimeout(r, 2000));
+    }
+    return 'pending';
+  }
 
   // Step 1: the owner's page asks what to prove. The challenge ties the proof to this request, once.
   app.post('/owners/:account/identity/challenge', async (req, res) => {

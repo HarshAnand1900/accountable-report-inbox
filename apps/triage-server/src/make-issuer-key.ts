@@ -1,7 +1,7 @@
 // Creates the issuer's ed25519 key for Verified Reporter credentials and writes it to a file (never printed).
 // Prints only the public key, which goes into the CIS-4 contract's init parameter.
 // Run from the repo root: node apps/triage-server/src/make-issuer-key.ts ~/issuer-key.json
-// File format: { "signKey": hex, "verifyKey": hex }, as Concordium's web3id-issuer reads it ([VERIFY] on first start).
+// File format: { "signKey": hex, "verifyKey": hex }, as Concordium's web3id-issuer reads it.
 import { generateKeyPairSync } from 'node:crypto';
 import { existsSync, writeFileSync } from 'node:fs';
 

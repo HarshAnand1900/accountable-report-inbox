@@ -48,9 +48,11 @@ const identity = identityProofs(grpc, 'Testnet');
 
 // Optional: Verified Reporter credentials. Needs Concordium's web3id-issuer running and a CIS-4 registry (docs/CREDENTIAL.md).
 const registry = process.env.CREDENTIAL_REGISTRY?.match(/^<?(\d+),\s*(\d+)>?$/);
-const issuer = process.env.CREDENTIAL_ISSUER_URL && registry
+// Needs PUBLIC_URL: the credential's document URLs must not come from a request's (fakeable) Host header.
+const issuer = process.env.CREDENTIAL_ISSUER_URL && registry && process.env.PUBLIC_URL
   ? web3idIssuer(process.env.CREDENTIAL_ISSUER_URL, { index: Number(registry[1]), subindex: Number(registry[2]) }, 'testnet')
   : undefined;
+if (process.env.CREDENTIAL_ISSUER_URL && !issuer) console.warn('Credentials stay off: set CREDENTIAL_REGISTRY and PUBLIC_URL too');
 
 const post = (path: string, body: unknown) =>
   fetch(new URL(path, FACILITATOR_URL), {

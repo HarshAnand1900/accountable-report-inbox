@@ -28,6 +28,8 @@ let keyRegistryDown = false;
 let txCounter = 0;
 let lastDeps: Parameters<typeof createApp>[0];
 let issued: { holderId: string; attrs: any }[] = []; // credentials the fake web3id-issuer signed
+let credTx: 'finalized' | 'failed' = 'finalized'; // how the fake chain ends the issuer's registration
+let issueGate: Promise<void> | null = null; // holds the fake issuer, to send claims in parallel
 
 const fakeChain: Chain = {
   findPayment: async (_h, want) => (onChainPayer ? { payer: onChainPayer, microCcd: onChainMicro ?? Number(want.amount) } : null),
@@ -41,7 +43,7 @@ const fakeChain: Chain = {
     const hash = (++txCounter).toString(16).padStart(64, '0');
     return { hash, submit: async () => void sent.push({ kind: 'anchor', hash, data: Buffer.from(data).toString('utf8') }) };
   },
-  txState: async (hash) => (sent.some((s) => s.hash === hash) ? 'finalized' : 'unknown'),
+  txState: async (hash) => (hash === 'f'.repeat(64) ? credTx : sent.some((s) => s.hash === hash) ? 'finalized' : 'unknown'),
   readAnchor: async (hash) => {
     const a = sent.find((s) => s.hash === hash && s.kind === 'anchor');
     return a ? { sender: anchorSender, data: Buffer.from(a.data!, 'utf8') } : null;
@@ -72,6 +74,8 @@ beforeEach(async () => {
   issued = [];
   failNextSubmit = false;
   clock = Date.now();
+  credTx = 'finalized';
+  issueGate = null;
   const made = createApp(lastDeps = {
     db,
     chain: fakeChain,
@@ -89,7 +93,7 @@ beforeEach(async () => {
     credentials: {
       registry: { index: 9, subindex: 0 },
       network: 'testnet',
-      issue: async (holderId, attrs) => (issued.push({ holderId, attrs }), { txHash: 'f'.repeat(64), credential: { proof: { sig: 'x' }, randomness: { validReports: 'r' } } }),
+      issue: async (holderId, attrs) => (await issueGate, issued.push({ holderId, attrs }), { txHash: 'f'.repeat(64), credential: { proof: { sig: 'x' }, randomness: { validReports: 'r' } } }),
     },
     identity: {
       statements: async () => [{ idQualifier: { type: 'cred', issuers: [0] }, statement: [{ type: 'AttributeInRange', attributeTag: 'dob', lower: '18000101', upper: '20081202' }] }] as any,
@@ -788,11 +792,36 @@ test('credential: only the account owner can claim it, once per signed message, 
   assert.equal(ok.res.status, 200);
   const body = await ok.res.json();
   assert.deepEqual([body.credential.proof, body.credential.randomness], [{ sig: 'x' }, { validReports: 'r' }], 'what the wallet needs');
-  assert.deepEqual([issued[0].holderId, issued[0].attrs.validReports, issued[0].attrs.tier, issued[0].attrs.ownerAccount], ['a'.repeat(64), 1, 'New', DEV]);
+  assert.deepEqual([issued[0].holderId, issued[0].attrs.validReports, issued[0].attrs.tier, 'ownerAccount' in issued[0].attrs], ['a'.repeat(64), 1, 'New', false]);
   const again = await post(`/owners/${DEV}/credential`, { message: ok.message, signature: { by: DEV, msg: ok.message }, holderId: 'a'.repeat(64) });
   assert.equal(again.status, 400, 'a signed claim works once');
   const rec = await (await fetch(`${base}/owners/${DEV}/record`)).json();
   assert.deepEqual([rec.credential.issued, rec.credential.validReports], [true, 1]);
+  assert.equal(rec.credential.validUntil - rec.credential.issuedAt, 7 * 24 * 60 * 60_000, 'a short snapshot');
+});
+
+test('credential: claims cost gas, so one at a time, no reissue of the same record, and a failed registration is not shown', async () => {
+  const post = (path: string, body?: object) => fetch(base + path, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body ?? {}) });
+  const signed = async () => {
+    const { message } = await (await post(`/owners/${DEV}/credential/challenge`)).json();
+    return { message, signature: { by: DEV, msg: message }, holderId: 'a'.repeat(64) };
+  };
+  await decide(await paidReport(), 'valid');
+  credTx = 'failed';
+  assert.equal((await post(`/owners/${DEV}/credential`, await signed())).status, 502);
+  assert.equal((await (await fetch(`${base}/owners/${DEV}/record`)).json()).credential.issued, false, 'failed on chain: not shown');
+  credTx = 'finalized';
+  let open!: () => void;
+  issueGate = new Promise((r) => (open = r));
+  const [a, b] = [await signed(), await signed()];
+  const both = [post(`/owners/${DEV}/credential`, a), post(`/owners/${DEV}/credential`, b)];
+  await new Promise((r) => setTimeout(r, 50));
+  open();
+  issueGate = null;
+  assert.deepEqual((await Promise.all(both)).map((r) => r.status).sort(), [200, 409]);
+  assert.equal((await post(`/owners/${DEV}/credential`, await signed())).status, 409, 'same record, not near expiry');
+  clock += 6 * 24 * 60 * 60_000; // within 2 days of expiry: renewing is allowed
+  assert.equal((await post(`/owners/${DEV}/credential`, await signed())).status, 200);
 });
 
 // ---- maintainer ID and badge re-check ----------------------------------------------------------------------

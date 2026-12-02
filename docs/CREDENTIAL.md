@@ -29,77 +29,66 @@ It switches on when `CREDENTIAL_ISSUER_URL` and `CREDENTIAL_REGISTRY` are set. T
 
 Everything is testnet. Keys never go in chat or in the repo.
 
-## 1. Tools (once)
+## 1. Build on a laptop (once)
+
+The VPS (2 GB RAM) is too small to compile these; build on any Linux/WSL machine and copy the results over.
 
 ```bash
-curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs | sh   # Rust
-cargo install --locked cargo-concordium                            # Concordium contract tool
-rustup target add wasm32-unknown-unknown
-```
-Also install `concordium-client` (Concordium's CLI) from Concordium's downloads page.
+curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs | sh
+cargo install --locked cargo-concordium
+rustup target add wasm32v1-none
 
-## 2. The issuer key
+# CIS-4 registry contract → registry.wasm.v1 (schema embedded)
+git clone --recurse-submodules https://github.com/Concordium/concordium-rust-smart-contracts.git
+cd concordium-rust-smart-contracts/examples/credential-registry && cargo concordium build --out registry.wasm.v1 && cd -
+
+# Concordium's issuer service (needs glibc ≥ 2.34; Ubuntu 24.04 has it)
+git clone --recurse-submodules https://github.com/Concordium/concordium-web3id.git
+cd concordium-web3id/services/web3id-issuer && cargo build --release && cd -
+
+scp -i <your .pem> concordium-rust-smart-contracts/examples/credential-registry/registry.wasm.v1 \
+  concordium-web3id/target/release/web3id-issuer ubuntu@<VPS>:~/
+```
+
+## 2. The issuer key (on the VPS)
 
 ```bash
 node apps/triage-server/src/make-issuer-key.ts ~/issuer-key.json
 ```
-It writes the key to the file (mode 600) and prints only the **public key**. Keep that for step 3.
+It writes `{signKey, verifyKey}` (hex) to the file, mode 600, and prints only the **public key**.
 
-## 3. The CIS-4 registry contract
+## 3. Create the registry (on the VPS, two testnet transactions)
 
-Concordium's credential registry (CIS-4): `examples/credential-registry` in
-[concordium-rust-smart-contracts](https://github.com/Concordium/concordium-rust-smart-contracts).
+The inbox must already be running at `PUBLIC_URL` (the script checks that the credential documents load, because their
+URLs are stored in the contract). The triage account from `.env` sends and pays for both transactions.
 
-```bash
-git clone https://github.com/Concordium/concordium-rust-smart-contracts.git
-cd concordium-rust-smart-contracts/examples/credential-registry
-cargo concordium build --schema-embed --out registry.wasm.v1
-```
-
-Deploy and initialize it from the **triage account** (it becomes the issuer). The init parameter, with your
-`PUBLIC_URL` and the public key from step 2 (`init.json`):
-
-```json
-{
-  "issuer_metadata": { "url": "https://<PUBLIC_URL>/credential/issuer-metadata.json", "hash": { "None": [] } },
-  "credential_type": { "credential_type": "VerifiedReporterCredential" },
-  "schema": { "schema_ref": { "url": "https://<PUBLIC_URL>/credential/JsonSchema2023-verified-reporter.json", "hash": { "None": [] } } },
-  "issuer_account": { "None": [] },
-  "issuer_key": "<public key from step 2>",
-  "revocation_keys": []
-}
-```
+**The issuer is its own account.** Make a new account in the Concordium Wallet and fund it from the faucet. Not the
+triage account: `web3id-issuer` counts the account's transaction numbers (nonces) itself from startup, so a refund or
+anchor from a shared account would make its next registration fail until a restart. It also keeps the key that holds
+the fees off the issuer's file.
 
 ```bash
-concordium-client module deploy registry.wasm.v1 --sender <triage account> --name ari-registry --grpc-ip grpc.testnet.concordium.com --grpc-port 20000 --secure
-concordium-client contract init ari-registry --contract credential_registry --parameter-json init.json --sender <triage account> --energy 10000 --grpc-ip grpc.testnet.concordium.com --grpc-port 20000 --secure
+node --env-file=.env apps/triage-server/src/deploy-registry.ts ~/registry.wasm.v1 <public key from step 2> <issuer account>
 ```
-Note the contract address it prints, like `<12345,0>`. **[VERIFY]** the exact `concordium-client` flags with
-`--help`; the JSON shape follows the contract's `InitParams`.
+It deploys the module (skipped if already on chain), creates the registry with credential type
+`VerifiedReporterCredential` and our schema, and prints `CREDENTIAL_REGISTRY=<index,0>` plus CCDExplorer links.
 
-Before running these, open `https://<PUBLIC_URL>/credential/issuer-metadata.json` and
-`/credential/JsonSchema2023-verified-reporter.json` in a browser: they must load, because their URLs are stored in the
-contract.
+## 4. Run Concordium's issuer service (on the VPS)
 
-## 4. Concordium's issuer service
-
-`services/web3id-issuer` in [concordium-web3id](https://github.com/Concordium/concordium-web3id). It signs the
-commitments and registers each credential in your contract.
+`--wallet` is the **issuer account's** key file, exported from the Concordium Wallet (copy it yourself, `chmod 600`).
 
 ```bash
-git clone --recurse-submodules https://github.com/Concordium/concordium-web3id.git
-cd concordium-web3id/services/web3id-issuer && cargo build --release
-./target/release/web3id-issuer \
+chmod +x ~/web3id-issuer
+~/web3id-issuer \
   --node https://grpc.testnet.concordium.com:20000 \
   --listen-address 127.0.0.1:8090 \
-  --registry "<12345,0>" \
+  --registry "<index,0>" \
   --wallet ~/triage-wallet-export.json \
   --issuer-key ~/issuer-key.json \
   --network testnet \
   --max-register-energy 10000
 ```
-- `--wallet` is the triage account's key file, exported from the Concordium Wallet. Keep it `chmod 600`.
-- Run it as a service next to the inbox (like `report-inbox` in DEPLOY.md). It listens on localhost only.
+Run it as a systemd service next to `report-inbox` (DEPLOY.md). It listens on localhost only.
 
 ## 5. Switch it on
 
@@ -122,5 +111,7 @@ Check `https://<host>/credentials/info` → `"enabled": true`.
 
 - Only the account's owner can claim (their signature is checked against the chain), once per signed message.
 - Needs at least one valid report and an owner who is not blocked. Counts come from trusted projects only.
-- Valid for 30 days (a snapshot of the record); at most 3 claims a day per owner.
+- Valid for 7 days (a snapshot of the record; no on-chain revocation yet). One claim at a time per owner, at most 3 a day, and a new one only when the record changed or the current one expires within 2 days.
+- Shown on the record only once its registration is final on chain.
+- It belongs to the wallet key it was issued to, not the account: an owner could issue their record into someone else's wallet. Verifiers who care ask for an account proof in the same presentation.
 - Each registration costs the triage account gas.

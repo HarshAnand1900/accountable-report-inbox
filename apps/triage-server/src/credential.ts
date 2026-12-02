@@ -6,7 +6,9 @@
 
 export const CREDENTIAL_TYPE = 'VerifiedReporterCredential';
 
-export type ReporterAttributes = { ownerAccount: string; validReports: number; junkReports: number; tier: string; inbox: string };
+// Web3 ID text attributes hold at most 31 bytes, so no account address (50 chars) or URL here: the credential is bound
+// to the owner's wallet key, and the issuer (our registry contract) already says which inbox issued it.
+export type ReporterAttributes = { validReports: number; junkReports: number; tier: string };
 
 export interface CredentialIssuer {
   registry: { index: number; subindex: number };
@@ -48,7 +50,7 @@ export function credentialDocs(publicUrl: string) {
     schema: {
       $id: `${base}/credential/JsonSchema2023-verified-reporter.json`,
       $schema: 'https://json-schema.org/draft/2020-12/schema',
-      name: 'Verified Reporter',
+      name: CREDENTIAL_TYPE, // must equal the registry's credential_type (Concordium's own schemas do the same)
       description: "An AI-agent owner's track record of human-reviewed reports on the Accountable Report Inbox.",
       type: 'object',
       properties: {
@@ -59,13 +61,11 @@ export function credentialDocs(publicUrl: string) {
             attributes: {
               type: 'object',
               properties: {
-                ownerAccount: { title: 'Owner account', type: 'string', description: 'Concordium account that owns the agents' },
                 validReports: { title: 'Valid reports', type: 'integer', description: 'Reports a maintainer marked valid (trusted projects)' },
                 junkReports: { title: 'Junk reports', type: 'integer', description: 'Reports a maintainer marked junk (trusted projects)' },
                 tier: { title: 'Tier', type: 'string', description: 'New, Trusted or Proven when issued' },
-                inbox: { title: 'Issued by', type: 'string', description: 'The inbox that issued this credential' },
               },
-              required: ['ownerAccount', 'validReports', 'junkReports', 'tier', 'inbox'],
+              required: ['validReports', 'junkReports', 'tier'],
             },
           },
           required: ['id', 'attributes'],

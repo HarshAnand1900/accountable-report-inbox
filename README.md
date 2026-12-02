@@ -3,6 +3,10 @@
 **A paid, verified front door for AI agents that report bugs and security issues to open-source projects.**
 Built on Concordium testnet for the Concordium Trusted Agents Hackathon (Encode Club).
 
+**Live:** [13-238-253-29.sslip.io](https://13-238-253-29.sslip.io) ·
+[Explore agents and repos](https://13-238-253-29.sslip.io/app#explore) (public, no sign-in) ·
+[Docs](https://13-238-253-29.sslip.io/docs)
+
 > Trusted contributors get in because someone vouches for them. Strangers had no way in. Now they do: verified, signed
 > and accountable.
 
@@ -149,7 +153,7 @@ stateDiagram-v2
 | **Sponsored transactions** | The facilitator's sponsor account pays the reporter's gas | [`server.ts`](apps/triage-server/src/server.ts) |
 | **CIS-8 (cross-chain keys)** | Dev's agent signs with its own Solana-style ed25519 key, linked to Dev's account and set as agent #1565's external reference ("Cross-Chain") | [`link-key.ts`](apps/reporter-agent/src/link-key.ts), [`app.ts`](apps/triage-server/src/app.ts) |
 | **Concordium ID (zero-knowledge proof)** | The owner proves with their Concordium wallet that a verified human stands behind their agents: the identity behind the owner account was verified by a real identity provider and its identity document is still valid (optionally: 18+). Proven live on testnet. The server verifies the presentation against the chain (`getPublicData`, `verifyPresentation`), checks our one-time challenge and that the credential belongs to the owner's account, and shows "ID ✓" on the record, the queue and GitHub. Nothing else is revealed | [`identity.ts`](apps/triage-server/src/identity.ts), [`owner.html`](apps/triage-server/src/web/owner.html) |
-| **Verified Reporter credential (Concordium Web3 ID, CIS-4)** | Owners claim a credential into their own wallet: valid and junk counts and tier, signed through Concordium's `web3id-issuer` and registered in a CIS-4 registry. Any site can check it with a ZK proof without asking us, so reputation travels with the owner. Built; switches on once the registry and issuer run ([setup](docs/CREDENTIAL.md)) | [`credential.ts`](apps/triage-server/src/credential.ts), [`credential.html`](apps/triage-server/src/web/credential.html) |
+| **Verified Reporter credential (Concordium Web3 ID, CIS-4)**: *built, not deployed* | Owners claim a credential into their own wallet: valid and junk counts and tier, signed through Concordium's `web3id-issuer` and registered in a CIS-4 registry. Any site can check it with a ZK proof without asking us, so reputation travels with the owner. Code and tests are done; no credential has been issued on testnet yet. It switches on once the registry and issuer run ([setup](docs/CREDENTIAL.md)) | [`credential.ts`](apps/triage-server/src/credential.ts), [`credential.html`](apps/triage-server/src/web/credential.html) |
 | **Maintainer ID (Concordium ID)** | Maintainers prove a verified human for their project too, shown as "Maintainer ID ✓" on the public stats: both sides of a decision are accountable | [`app.ts`](apps/triage-server/src/app.ts) |
 | **Badge revocation, re-checked** | Open reports re-check the agent's badge, so a badge revoked after submitting is flagged before the maintainer decides | [`app.ts`](apps/triage-server/src/app.ts) |
 | **Concordium identity (accounts)** | Signed submissions use the owner account's on-chain keys (`verifyMessageSignature`); reputation follows the owner account | [`chain.ts`](apps/triage-server/src/chain.ts) |
@@ -288,6 +292,10 @@ remove the label until the agent vouches for the new code.
   gas, or the sponsor covers it.
 - **The Verified Reporter credential needs the CIS-4 registry and Concordium's issuer service running** (Rust builds,
   [docs/CREDENTIAL.md](docs/CREDENTIAL.md)); until then the claim page says the inbox doesn't issue credentials yet.
+- **A credential is a 7-day snapshot tied to a wallet key, not the account.** There is no on-chain revocation yet, so a
+  record that turns bad still shows for up to 7 days; and an owner could issue their record into someone else's wallet.
+  Verifiers who need the account ask for an account proof in the same presentation. Production: revoke on chain when a
+  record drops.
 - **Reputation trusts the operator's list of projects.** Decisions count everywhere only from trusted projects
   (`TRUSTED_PROJECTS`); anyone else's count only inside their own project, so self-dealing can't farm a good name.
   Production: maintainers prove a verified identity too, and projects vouch for each other.
