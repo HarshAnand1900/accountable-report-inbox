@@ -64,6 +64,12 @@ echo '<your-ip-with-dashes>.sslip.io {
 Caddy gets a Let's Encrypt certificate by itself. Check with `curl https://<host>/health` → `{"status":"ok"}`.
 Set `PUBLIC_URL=https://<host>` in `.env`. The site is then at `https://<host>/` (maintainer app: `/app`).
 
+**A nicer name later** (e.g. a free DuckDNS name pointed at the same IP): list both names on the Caddyfile's first line
+(`<ip>.sslip.io, <name>.duckdns.org {`), reload Caddy, set `PUBLIC_URL` to the new name, and update the GitHub App's
+homepage, callback (add, keep the old one) and webhook URLs. **Keep serving the old name** if the CIS-4 registry was
+created with it, and set `CREDENTIAL_DOCS_URL=https://<old host>` ([CREDENTIAL.md](CREDENTIAL.md)): the registry's
+document URLs on chain can't change.
+
 ## 3. GitHub App
 
 1. GitHub → Settings → Developer settings → GitHub Apps → **New GitHub App**.
@@ -142,6 +148,22 @@ claude mcp add report-inbox -- node --env-file="$PWD/.env" "$PWD/apps/reporter-a
 Set `TRIAGE_URL` in that `.env` to the VPS URL. In Claude: *"Check my reputation, then submit this bug report to the
 demo project: …"*. Claude calls `my_reputation`, then `submit_report`, which signs, checks the inbox's badge, pays the
 fee over x402 (at most `MAX_FEE_CCD`) and returns the result. Any MCP client works the same way (stdio, one command).
+For euro inboxes add `MAX_FEE_TOKENS=EUDemo:10`, and set `INBOX_AGENT` to the agent id in the project's SECURITY.md
+line so the agent pays no other inbox.
+
+## 6. Optional: euro fees (EUDemo)
+
+Projects can charge in EUDemo, a euro Protocol-Level Token, instead of CCD (switch in Settings). EUDemo has an
+allow-list (request at allowlist.testnet.concordium.com; only accounts under an EU-nationality identity qualify), so
+`PAY_TO_ACCOUNT` and `KEEP_ACCOUNT` must both be on it, and the triage account needs CCD for gas too. In `.env`:
+
+```
+EURO_TOKEN=EUDemo
+TRUSTED_ANCHORERS=<new triage account>,<old triage account>   # only if you moved to a new triage account
+```
+
+The server checks at start that the token has 6 decimals. If `PAY_TO_ACCOUNT` changed, register a badged agent for it
+(agentcards.site/claim): agents refuse to pay an account without one, and the server warns at start.
 
 ## Operating notes
 

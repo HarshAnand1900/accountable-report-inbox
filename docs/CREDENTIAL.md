@@ -100,6 +100,11 @@ PUBLIC_URL=https://<your host>
 ```
 Check `https://<host>/credentials/info` → `"enabled": true`.
 
+The registry stores its schema and metadata URLs on chain, built from `PUBLIC_URL` at deploy time, and they can't be
+changed. If the site later moves to another name, keep serving the old one and set
+`CREDENTIAL_DOCS_URL=https://<old host>`, so new credentials and the served schema keep matching the registry.
+(Our registry `<13200,0>` uses `https://13-238-253-29.sslip.io`.)
+
 ## 6. Try it
 
 1. Dev opens `https://<host>/claim-credential`, connects the Concordium Wallet, picks Dev's account.

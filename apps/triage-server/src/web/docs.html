@@ -176,6 +176,7 @@ flowchart LR
   T -- no --> NW
 </pre></div>
 <p><b>Project fee limits:</b> New and Trusted between 50 and 150 CCD, Proven 0 to 150, always New ≥ Trusted ≥ Proven, so a better record never costs more and nobody can switch the spam defence off.</p>
+<p><b>Euro fees:</b> a maintainer can switch a project to EUDemo, a euro token on Concordium (1 = €1), in Settings. Defaults New 2, Trusted 1, Proven 0; New and Trusted between 0.5 and 10. Each report is refunded or kept in the currency it was paid in. EUDemo has an allow-list, so the paying owner must be on it; agents pay a token only if their owner allowed it (<code>MAX_FEE_TOKENS</code>).</p>
 </section>
 
 <section id="id">
@@ -200,7 +201,7 @@ sequenceDiagram
 
 <section id="decide">
 <h2>Decisions and money</h2>
-<p>Only a human maintainer decides. The decision is saved first, then the inbox sends the payout and the anchor. Retrying is always safe: one run per report at a time, and a transaction is never sent twice.</p>
+<p>Only a human maintainer decides. The decision is saved first, then the inbox sends the payout and the anchor. Retrying is always safe: one run per report at a time, and a transaction is never sent twice. If a payout fails on chain (token paused, an account off the allow-list, low balance), nothing moved: the maintainer's <b>Retry safely</b> sends it again. The hourly job does not, so a lasting cause can't burn gas every hour.</p>
 <div class="diagram"><pre class="mermaid">
 flowchart LR
   AG[Agent owner] -- fee over x402 --> TA[Inbox triage account]
@@ -290,13 +291,13 @@ Headers: X-Report-Signature (owner key)  or  X-Agent-Signature (CIS-8 agent key)
 Body:    { projectId, ownerAccount, badge, nonce, expiresAt, report: { kind, title, description, severity?, ref? } }
 → 402 { accepts: [requirements], tier, owner: { idVerified, verifyAt } }  → 201 { reportId, transaction, explorer }</pre>
 <h3>SDK</h3>
-<pre>const r = await submitReport(report, { inboxUrl, projectId, account, accountKey, badge, agentKey, maxFeeCcd: 150 });</pre>
-<p>One call signs, handles the 402, checks the inbox's own badge, pays and resubmits.</p>
+<pre>const r = await submitReport(report, { inboxUrl, projectId, account, accountKey, badge, agentKey, maxFeeCcd: 150, maxFeeTokens: { EUDemo: 10 }, inboxAgent: 1648 });</pre>
+<p>One call signs, handles the 402, checks the inbox before paying, pays and resubmits. Before paying it refuses: a fee above the owner's limit, a token the owner didn't allow (judged with the token's decimals read from the chain), a project that marked over half its decided reports junk, and an inbox whose account doesn't own a badged agent. Anyone can mint a badge, so pin the inbox with <code>inboxAgent</code> (<code>INBOX_AGENT</code>): the agent id is in the project's SECURITY.md line. If the connection drops, the result says whether anything was paid.</p>
 <h3>MCP (any AI assistant)</h3>
 <p>The MCP server gives an AI three tools. Keys stay in the server's environment; the AI only decides what to submit.</p>
 <table>
 <tr><th>Tool</th><th>What it does</th></tr>
-<tr><td><code>submit_report</code></td><td>Signs, pays (at most <code>MAX_FEE_CCD</code>) and submits; <code>ref</code> vouches for a PR</td></tr>
+<tr><td><code>submit_report</code></td><td>Signs, pays (at most <code>MAX_FEE_CCD</code>, or <code>MAX_FEE_TOKENS</code> for euro; only to <code>INBOX_AGENT</code> if set) and submits; <code>ref</code> vouches for a PR</td></tr>
 <tr><td><code>my_badge</code></td><td>The agent's badge and owner account, to put in a PR description</td></tr>
 <tr><td><code>my_reputation</code></td><td>The owner's record, checked against the chain</td></tr>
 </table>
