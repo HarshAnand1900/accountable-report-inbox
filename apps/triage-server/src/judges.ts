@@ -93,7 +93,7 @@ export function judgeDemo(app: express.Express, o: JudgeDemoOptions) {
       const ticket = randomBytes(16).toString('hex');
       tickets.set(ticket, { reportId: r.body.reportId, at: now() });
       for (const [k, v] of tickets) if (now() - v.at >= TICKET_MS) tickets.delete(k);
-      res.json({ ticket, reportId: r.body.reportId, steps, paid: r.paid, payment: r.body.explorer, how: r.body.how });
+      res.json({ ticket, reportId: r.body.reportId, steps, paid: r.paid, payment: r.body.explorer, how: r.body.how, runsLeftToday: left() });
     } catch (e) {
       res.status(502).json({ error: (e as Error).message, steps });
     } finally {

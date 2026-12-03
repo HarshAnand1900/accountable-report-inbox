@@ -152,6 +152,7 @@ $('send').addEventListener('click', async () => {
   row(true, `201 accepted: report #${r.body.reportId}, ${r.body.paid?.feeCcd ?? ''} ${r.body.paid?.asset ?? ''} paid over x402`,
     'The fee went to the inbox; Concordium\'s facilitator sponsor paid the gas, so the agent needed none.', r.body.payment ? [['payment on CCDExplorer', r.body.payment]] : [], $('agentOut'));
   ticket = r.body.ticket;
+  if (r.body.runsLeftToday !== undefined) $('left').textContent = `${r.body.runsLeftToday} runs left today`;
   await showReport();
   send.disabled = false; send.textContent = '1. Send another report';
 });

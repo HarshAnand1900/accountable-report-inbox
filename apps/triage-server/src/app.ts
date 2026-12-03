@@ -282,7 +282,7 @@ export function createApp(deps: Deps) {
       .catch((e) => console.error(`${type} event handler failed:`, e));
   // Tells an agent (and so its human) whether its owner has proved a verified human with Concordium ID, and where.
   const ownerHint = (req: Request, account: string) =>
-    identityOf(account).verified ? { idVerified: true } : { idVerified: false, ...(deps.identity ? { verifyAt: `${req.protocol}://${req.get('host')}/verify-owner` } : {}) };
+    identityOf(account).verified ? { idVerified: true } : { idVerified: false, ...(deps.identity ? { verifyAt: `${config.publicUrl ?? `${req.protocol}://${req.get('host')}`}/verify-owner` } : {}) };
   const accepted = (res: Response, r: ReportRow, how: string) => {
     emit('accepted', r);
     res.status(201).json({ status: 'report accepted', how, reportId: r.id, fee: r.fee_micro / 1e6, currency: r.currency, payer: r.payer, transaction: r.payment_tx, explorer: txLink(r.payment_tx), network: config.network, owner: ownerHint(res.req, r.owner_account) });
