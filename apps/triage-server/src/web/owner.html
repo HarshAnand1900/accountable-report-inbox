@@ -87,15 +87,34 @@ $('prove').onclick = async () => {
   const account = $('account').value;
   $('prove').disabled = true;
   try {
-    say('Asking the inbox what to prove…');
     const claim = new URLSearchParams(location.search).get('claim') === 'age' ? '?claim=age' : '';
     const base = project ? `/projects/${encodeURIComponent(project)}/identity` : `/owners/${encodeURIComponent(account)}/identity`;
-    const { challenge, statements } = await post(`${base}/challenge${claim}`);
-    say('Approve the proof in your wallet…');
-    const presentation = await wallet.requestVerifiablePresentation(challenge, statements);
-    say('Checking the proof against the chain…');
-    const text = typeof presentation?.toString === 'function' && presentation.toString() !== '[object Object]' ? presentation.toString() : JSON.stringify(presentation);
-    const r = await post(base, { challenge, presentation: text, account });
+    const asText = (p) => (typeof p?.toString === 'function' && p.toString() !== '[object Object]' ? p.toString() : JSON.stringify(p));
+    let r = null;
+    // Verify & Access (V1), when the wallet offers it: the request and an audit record are anchored on chain.
+    // Owners only; any failure before the wallet answers falls back to the standard proof below.
+    if (!project && typeof wallet.requestVerifiablePresentationV1 === 'function') {
+      let v1 = null;
+      try {
+        say('Anchoring the proof request on chain (Verify & Access)…');
+        v1 = await post(`${base}/v1/request${claim}`);
+        say('Approve the proof in your wallet…');
+        const presentation = await wallet.requestVerifiablePresentationV1({ ...v1.request, toJSON: () => v1.request });
+        say('Checking the proof and anchoring the audit record…');
+        r = await post(`${base}/v1`, { requestTx: v1.requestTx, presentation: asText(presentation) });
+      } catch (e) {
+        if (v1 && /declin|reject|cancel/i.test(String(e?.message ?? e))) throw e; // the owner said no: don't ask twice
+        console.warn('Verify & Access (V1) failed, using the standard proof', e);
+      }
+    }
+    if (!r) {
+      say('Asking the inbox what to prove…');
+      const { challenge, statements } = await post(`${base}/challenge${claim}`);
+      say('Approve the proof in your wallet…');
+      const presentation = await wallet.requestVerifiablePresentation(challenge, statements);
+      say('Checking the proof against the chain…');
+      r = await post(base, { challenge, presentation: asText(presentation), account });
+    }
     const proved = project ? r.maintainerId : r.identity;
     $('status').replaceChildren(
       Object.assign(document.createElement('span'), { textContent: `✓ Verified: ${proved.proves}. ` }),

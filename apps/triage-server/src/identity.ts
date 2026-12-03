@@ -6,6 +6,11 @@
 import {
   CredentialRegistrationId,
   getPublicData,
+  IdentityProviderDID,
+  TransactionHash,
+  VerifiablePresentationV1,
+  VerificationAuditRecordV1,
+  VerificationRequestV1,
   VerifiablePresentation,
   verifyPresentation,
   Web3StatementBuilder,
@@ -13,6 +18,7 @@ import {
   type CredentialStatements,
   type Web3IdProofRequest,
 } from '@concordium/web-sdk';
+import { randomBytes, randomUUID } from 'node:crypto';
 
 export const MIN_AGE = 18;
 export type Claim = 'age' | 'doc';
@@ -23,7 +29,13 @@ export interface IdentityProofs {
   statements(claim?: Claim): Promise<CredentialStatements>;
   // Verifies a presentation against the challenge and statements we issued; returns the identity provider or an error.
   verify(account: string, challenge: string, expected: CredentialStatements, presentationJson: string): Promise<{ issuer: number } | { error: string }>;
+  // Verify & Access (V1): the request is anchored on chain (RegisterData) before the wallet sees it; the answer is
+  // checked against that anchor and the chain, and an audit record (hash only) is anchored too. `anchor` sends the
+  // bytes and resolves with the finalized transaction hash.
+  requestV1(claim: Claim, site: string, anchor: Anchor): Promise<VerificationRequestV1.JSON>;
+  verifyV1(account: string, request: VerificationRequestV1.JSON, presentationJson: string, anchor: Anchor): Promise<{ issuer: number; auditTx: string } | { error: string }>;
 }
+export type Anchor = (data: Uint8Array) => Promise<string>;
 
 const CRED_DID = /^did:ccd:(testnet|mainnet):cred:([0-9a-f]{96})$/;
 const IDP_DID = /^did:ccd:(testnet|mainnet):idp:(\d+)$/;
@@ -47,17 +59,62 @@ export function checkRequest(request: Web3IdProofRequest, challenge: string, exp
 
 export function identityProofs(client: ConcordiumGRPCClient, network: 'Testnet' | 'Mainnet'): IdentityProofs {
   let issuers: number[] | null = null; // identity providers on this chain (rarely changes)
+  const idps = async () => {
+    if (!issuers) {
+      const list: number[] = [];
+      for await (const ip of client.getIdentityProviders()) list.push(Number(ip.ipIdentity));
+      issuers = list;
+    }
+    return issuers;
+  };
+  const today = () => new Date().toISOString().slice(0, 10).replaceAll('-', ''); // YYYYMMDD, the attribute format
   return {
     async statements(claim = 'doc') {
-      if (!issuers) {
-        const list: number[] = [];
-        for await (const ip of client.getIdentityProviders()) list.push(Number(ip.ipIdentity));
-        issuers = list;
-      }
-      const today = new Date().toISOString().slice(0, 10).replaceAll('-', ''); // YYYYMMDD, the attribute format
       return new Web3StatementBuilder()
-        .addForIdentityCredentials(issuers, (b) => (claim === 'doc' ? b.addRange('idDocExpiresAt', today, '99991231') : b.addMinimumAge(MIN_AGE)))
+        .addForIdentityCredentials(await idps(), (b) => (claim === 'doc' ? b.addRange('idDocExpiresAt', today(), '99991231') : b.addMinimumAge(MIN_AGE)))
         .getStatements();
+    },
+
+    async requestV1(claim, site, anchor) {
+      const dids = (await idps()).map((i) => new IdentityProviderDID(network, i));
+      // Account credentials only: an identity-only proof (no account) couldn't be tied to the owner's account.
+      const claims = VerificationRequestV1.claimsBuilder()
+        .addAccountClaims(dids, (b) => (claim === 'doc' ? b.addRange('idDocExpiresAt', today(), '99991231') : b.addMinimumAge(MIN_AGE)))
+        .getClaims();
+      const context = VerificationRequestV1.createSimpleContext(randomBytes(32), randomUUID(), site, `accountable-report-inbox owner ID (${claim})`);
+      const tx = await anchor(VerificationRequestV1.createAnchor(context, claims, { app: 'accountable-report-inbox' }));
+      return VerificationRequestV1.create(context, claims, TransactionHash.fromHexString(tx)).toJSON();
+    },
+
+    async verifyV1(account, requestJson, presentationJson, anchor) {
+      let presentation: VerifiablePresentationV1.Type;
+      try {
+        presentation = VerifiablePresentationV1.fromJSON(JSON.parse(presentationJson));
+      } catch {
+        return { error: 'The presentation is not valid V1 JSON' };
+      }
+      const vc = (presentation.toJSON().verifiableCredential ?? []) as any[];
+      const cred = CRED_DID.exec(String(vc[0]?.credentialSubject?.id));
+      const idp = IDP_DID.exec(String(vc[0]?.issuer));
+      if (vc.length !== 1 || !cred || !idp) return { error: 'Expected one Concordium account credential' };
+      try {
+        // The SDK's full check: the presentation answers this exact anchored request (context + claims), the proofs
+        // verify against chain data, the credential is active, and the request anchor is on chain.
+        const request = VerificationRequestV1.fromJSON(requestJson);
+        const checked = await VerificationAuditRecordV1.createChecked(randomUUID(), request, presentation, client, network);
+        if (checked.type === 'failed') {
+          console.warn(`V1 ID proof refused: ${checked.error.message}`);
+          return { error: `The proof did not verify: ${checked.error.message}` };
+        }
+        const info = await client.getAccountInfo(CredentialRegistrationId.fromHexString(cred[2]));
+        if (info.accountAddress.address !== account)
+          return { error: `Your wallet answered with account ${info.accountAddress.address}, not ${account}. Pick the owner account and try again` };
+        // The public audit trail: only a hash of request + presentation goes on chain.
+        const auditTx = await anchor(VerificationAuditRecordV1.createAnchor(checked.result, { app: 'accountable-report-inbox' }));
+        return { issuer: Number(idp[2]), auditTx };
+      } catch (e) {
+        return { error: `The proof did not verify: ${(e as Error).message}` };
+      }
     },
 
     async verify(account, challenge, expected, presentationJson) {

@@ -9,6 +9,7 @@ import type { Chain } from '../src/chain.ts';
 import { openDb, type Db } from '../src/db.ts';
 import type { BadgeVerdict } from '../src/registry.ts';
 import { signedMessage, type Report, type Submission } from '../../../packages/shared/submission.ts';
+import { evmSign } from '../../reporter-agent/src/submit-report.ts';
 
 const PAY_TO = '3triageAccount';
 const KEEP = '3publicGoodAccount';
@@ -27,6 +28,7 @@ const rejectedTx = new Set<string>();
 let clock = Date.now();
 const keyOwners: Record<string, { owner: string; agentId: number | null }> = {}; // fake CIS-8 registry: key -> owner + agent
 let keyRegistryDown = false;
+let lastKeyQuery: { namespace: string; keyType: string } | null = null;
 let txCounter = 0;
 let lastDeps: Parameters<typeof createApp>[0];
 let issued: { holderId: string; attrs: any }[] = []; // credentials the fake web3id-issuer signed
@@ -83,8 +85,9 @@ beforeEach(async () => {
     db,
     chain: fakeChain,
     checkBadge: async (b) => (b in badges ? badges[b] : { valid: false, ownerAccount: null, agentId: null, issues: ['not found'], via: 'rest' }),
-    ownerOfKey: async ({ publicKeyHex }) => {
+    ownerOfKey: async ({ namespace, keyType, publicKeyHex }) => {
       if (keyRegistryDown) throw new Error('down');
+      lastKeyQuery = { namespace, keyType };
       return keyOwners[publicKeyHex] ?? null;
     },
     facilitator: { verify: async () => verifyReply, settle: async () => settleReply },
@@ -101,6 +104,10 @@ beforeEach(async () => {
     identity: {
       statements: async () => [{ idQualifier: { type: 'cred', issuers: [0] }, statement: [{ type: 'AttributeInRange', attributeTag: 'dob', lower: '18000101', upper: '20081202' }] }] as any,
       verify: async (account, challenge, _expected, p) => (p === `proof-of:${account}:${challenge}` ? { issuer: 0 } : { error: 'The proof did not verify' }),
+      // V1: the fake anchors through the real route's anchor function (the fake chain), like the SDK would.
+      requestV1: async (claim, site, anchor) => ({ type: 'ConcordiumVerificationRequestV1', claim, site, transactionRef: await anchor(new Uint8Array([1])) }) as any,
+      verifyV1: async (account, request: any, p, anchor) =>
+        p === `v1-proof-of:${account}:${request.transactionRef}` ? { issuer: 0, auditTx: await anchor(new Uint8Array([2])) } : { error: 'The proof did not verify' },
     },
   });
   expireOld = made.expireOld;
@@ -208,6 +215,49 @@ test('CIS-8: unlinked key, key of another owner or another agent, bad signature,
   } finally {
     keyRegistryDown = false;
   }
+});
+
+// CIS-8 with an Ethereum key: same checks, looked up as secp256k1 under its eip155 namespace.
+function evmAgent(namespace?: string) {
+  const priv = Buffer.from(globalThis.crypto.getRandomValues(new Uint8Array(32))).toString('hex');
+  const pub = evmSign(priv, 'x').publicKey;
+  const header = (s: Submission, extra: object = {}) => {
+    const { signature } = evmSign(priv, signedMessage(s));
+    return Buffer.from(JSON.stringify({ scheme: 'ethereum-personal-sign', namespace, publicKey: pub, signature, ...extra })).toString('base64');
+  };
+  return { pub, header };
+}
+
+test('CIS-8 Ethereum key: linked to the owner and this agent gets the 402; looked up as secp256k1 on eip155', async () => {
+  const k = evmAgent('eip155:8453');
+  keyOwners[k.pub] = { owner: DEV, agentId: 1565 };
+  const s = submission();
+  assert.equal((await submitAsAgent(s, k.header(s))).status, 402);
+  assert.deepEqual(lastKeyQuery, { namespace: 'eip155:8453', keyType: 'secp256k1-uncompressed' });
+  const d = evmAgent();
+  keyOwners[d.pub] = { owner: DEV, agentId: 1565 };
+  const s2 = submission();
+  assert.equal((await submitAsAgent(s2, d.header(s2))).status, 402);
+  assert.equal(lastKeyQuery?.namespace, 'eip155:84532', 'default namespace: Base Sepolia');
+});
+
+test('CIS-8 Ethereum key: unlinked, other owner, other agent, tampered, bad namespace, scheme mix-up', async () => {
+  const k = evmAgent();
+  let s = submission();
+  assert.equal((await submitAsAgent(s, k.header(s))).status, 403, 'not linked');
+  keyOwners[k.pub] = { owner: SPAMMER, agentId: 1600 };
+  s = submission();
+  assert.equal((await submitAsAgent(s, k.header(s))).status, 403, 'linked to another account');
+  keyOwners[k.pub] = { owner: DEV, agentId: 1566 };
+  s = submission();
+  assert.equal((await submitAsAgent(s, k.header(s))).status, 403, "another of Dev's agents' key");
+  keyOwners[k.pub] = { owner: DEV, agentId: 1565 };
+  s = submission();
+  assert.equal((await submitAsAgent({ ...s, report: { ...securityReport, title: 'changed' } }, k.header(s))).status, 401, 'tampered');
+  s = submission();
+  assert.equal((await submitAsAgent(s, k.header(s, { namespace: 'solana:x' }))).status, 400, 'namespace must be eip155');
+  s = submission();
+  assert.equal((await submitAsAgent(s, k.header(s, { scheme: undefined }))).status, 401, 'an Ethereum signature is not an ed25519 one');
 });
 
 test('registry down: refuse with 503 (fail closed)', async () => {
@@ -746,6 +796,33 @@ test('owner ID proof: challenge, then a proof for that account and challenge, re
   const later = await (await fetch(`${base}/owners/${DEV}/record`)).json();
   assert.equal(later.identity.verified, false);
   assert.ok(later.identity.expiredAt, 'says it expired, so the page can ask to renew');
+});
+
+test('owner ID proof via Verify & Access (V1): request anchored, proof checked, audit anchored, receipts on the record', async () => {
+  const post = (path: string, body?: object) => fetch(base + path, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body ?? {}) });
+  const r = await (await post(`/owners/${DEV}/identity/v1/request`)).json();
+  assert.match(r.requestTx, /^[0-9a-f]{64}$/);
+  assert.equal(r.request.claim, 'doc');
+  assert.deepEqual(sent.filter((s) => s.kind === 'anchor').map((s) => s.hash), [r.requestTx], 'the request is anchored before the wallet sees it');
+
+  assert.equal((await post(`/owners/${SPAMMER}/v1`, {})).status, 404);
+  assert.equal((await post(`/owners/${SPAMMER}/identity/v1`, { requestTx: r.requestTx, presentation: `v1-proof-of:${SPAMMER}:${r.requestTx}` })).status, 400, "another account can't use Dev's request");
+  const r2 = await (await post(`/owners/${DEV}/identity/v1/request`)).json();
+  assert.equal((await post(`/owners/${DEV}/identity/v1`, { requestTx: r2.requestTx, presentation: 'forged' })).status, 403);
+  assert.equal((await post(`/owners/${DEV}/identity/v1`, { requestTx: r2.requestTx, presentation: `v1-proof-of:${DEV}:${r2.requestTx}` })).status, 400, 'a request works once');
+
+  const r3 = await (await post(`/owners/${DEV}/identity/v1/request`)).json();
+  const ok = await post(`/owners/${DEV}/identity/v1`, { requestTx: r3.requestTx, presentation: `v1-proof-of:${DEV}:${r3.requestTx}` });
+  assert.equal(ok.status, 200);
+  const rec = await (await fetch(`${base}/owners/${DEV}/record`)).json();
+  assert.equal(rec.identity.verified, true);
+  const audit = sent.filter((s) => s.kind === 'anchor').at(-1)!.hash;
+  assert.deepEqual(rec.identity.onChain, { via: 'Verify & Access (V1)', request: `https://x/transaction/${r3.requestTx}`, audit: `https://x/transaction/${audit}` });
+
+  // A later standard proof replaces the V1 receipts (they belong to the old proof).
+  const c = await (await post(`/owners/${DEV}/identity/challenge`)).json();
+  await post(`/owners/${DEV}/identity`, { challenge: c.challenge, presentation: `proof-of:${DEV}:${c.challenge}` });
+  assert.equal((await (await fetch(`${base}/owners/${DEV}/record`)).json()).identity.onChain, undefined);
 });
 
 test('public directory lists owners (trusted-project counts, ID status) and projects, without report content', async () => {

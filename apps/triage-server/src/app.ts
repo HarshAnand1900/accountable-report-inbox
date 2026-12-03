@@ -4,7 +4,8 @@ import { createHash, randomBytes, timingSafeEqual } from 'node:crypto';
 import { readFile } from 'node:fs/promises';
 import { fileURLToPath } from 'node:url';
 import { effectivePolicy, FEE_RULES, policyWithFees, tierFor, type Currency, type FeeSettings, type Tier } from '../../../packages/shared/policy.ts';
-import { AGENT_KEY, LIMITS, reportHash, reportProblem, signedMessage, verifyAgentSignature, type Submission } from '../../../packages/shared/submission.ts';
+import { verifyEvmSignature } from './evm.ts';
+import { AGENT_KEY, EVM_AGENT_KEY, LIMITS, reportHash, reportProblem, signedMessage, verifyAgentSignature, type Submission } from '../../../packages/shared/submission.ts';
 import type { Chain } from './chain.ts';
 import type { Db, Decision, ReportRow } from './db.ts';
 import type { CheckBadge, OwnerOfKey } from './registry.ts';
@@ -207,9 +208,14 @@ export function createApp(deps: Deps) {
       return stop(res, 401, 'X-Agent-Signature or X-Report-Signature header is missing or not base64 JSON');
     }
     if (agentHeader) {
-      if (!verifyAgentSignature(signature?.publicKey, signedMessage(sub), signature?.signature))
+      // Solana-style ed25519 key (default) or an Ethereum key (`scheme: 'ethereum-personal-sign'`).
+      const evm = signature?.scheme === EVM_AGENT_KEY.scheme;
+      const namespace = evm ? (signature.namespace ?? EVM_AGENT_KEY.namespace) : AGENT_KEY.namespace;
+      if (evm && (typeof namespace !== 'string' || !/^eip155:\d{1,12}$/.test(namespace))) return stop(res, 400, 'namespace must be eip155:<chain id>');
+      if (!(evm ? verifyEvmSignature : verifyAgentSignature)(signature?.publicKey, signedMessage(sub), signature?.signature))
         return stop(res, 401, 'Agent key signature is invalid');
-      linked = await ownerOfKey({ namespace: AGENT_KEY.namespace, keyType: AGENT_KEY.keyType, publicKeyHex: signature.publicKey }).catch(() => undefined);
+      const keyType = evm ? EVM_AGENT_KEY.keyType : AGENT_KEY.keyType;
+      linked = await ownerOfKey({ namespace, keyType, publicKeyHex: signature.publicKey.toLowerCase() }).catch(() => undefined);
       if (linked === undefined) return stop(res, 503, 'Key registry unavailable, try again shortly');
       if (linked?.owner !== sub.ownerAccount) return stop(res, 403, 'Agent key is not linked to ownerAccount on CIS-8');
     } else if (!(await chain.verifySignature(sub.ownerAccount, signedMessage(sub), signature))) {
@@ -410,7 +416,10 @@ export function createApp(deps: Deps) {
     // A proof is a snapshot (documents expire, credentials get revoked): it counts for 30 days, then the owner proves again.
     if (id && now() - id.verified_at > ID_PROOF_VALID_MS) return { verified: false, expiredAt: id.verified_at + ID_PROOF_VALID_MS };
     const what = id?.claim === 'doc' ? 'a valid identity document' : `age ${MIN_AGE}+`;
-    return id ? { verified: true, claim: id.claim, proves: `${what}, verified by Concordium identity provider ${id.issuer}`, verifiedAt: id.verified_at, validUntil: id.verified_at + ID_PROOF_VALID_MS } : { verified: false };
+    if (!id) return { verified: false };
+    // Verify & Access proofs leave two public receipts: the anchored request and the anchored audit record (hashes only).
+    const onChain = id.request_tx && id.audit_tx ? { via: 'Verify & Access (V1)', request: txLink(id.request_tx), audit: txLink(id.audit_tx) } : undefined;
+    return { verified: true, claim: id.claim, proves: `${what}, verified by Concordium identity provider ${id.issuer}`, verifiedAt: id.verified_at, validUntil: id.verified_at + ID_PROOF_VALID_MS, ...(onChain ? { onChain } : {}) };
   }
   // shortcut: challenges live in memory for 10 minutes (a restart drops pending ones; the owner just tries again).
   // `project` is set when a maintainer proves for a project instead of an owner for an account.
@@ -557,6 +566,49 @@ export function createApp(deps: Deps) {
     const r = await deps.identity.verify(account, challenge, issued.statements, presentation);
     if ('error' in r) return void fail(res, 403, r.error);
     db.setOwnerIdentity(account, r.issuer, now(), issued.claim);
+    res.json({ ownerAccount: account, identity: identityOf(account) });
+  });
+
+  // ---- Verify & Access (V1): same proof, but the request and an audit record are both anchored on chain ----------
+  // shortcut: each V1 proof costs two RegisterData transactions of gas, so at most 20 requests per hour server-wide;
+  // pending requests live in memory for 10 minutes. Upgrade with sponsored/batched anchors if real traffic comes.
+  const v1Requests = new Map<string, { account: string; claim: Claim; request: any; until: number }>();
+  let v1Window = { since: 0, n: 0 };
+  const anchorNow = async (data: Uint8Array) => {
+    const tx = await chain.prepareAnchor(data);
+    const hash = (await tx.submit()) || tx.hash;
+    if ((await settled(hash)) !== 'finalized') throw new Error('the on-chain anchor did not finalize');
+    return hash;
+  };
+  app.post('/owners/:account/identity/v1/request', async (req, res) => {
+    if (!deps.identity) return void fail(res, 404, 'ID proofs are not enabled on this inbox');
+    if (tooMany(req)) return void fail(res, 429, 'Too many requests from this address; wait a minute');
+    const t = now();
+    if (t - v1Window.since > 3_600_000) v1Window = { since: t, n: 0 };
+    if (v1Window.n >= 20) return void fail(res, 429, 'Too many anchored ID requests this hour; use the standard proof or try later');
+    v1Window.n++;
+    for (const [k, v] of v1Requests) if (v.until < t) v1Requests.delete(k);
+    const claim: Claim = req.query.claim === 'age' ? 'age' : 'doc';
+    try {
+      let tx = '';
+      const request = await deps.identity.requestV1(claim, siteOf(req), async (d) => (tx = await anchorNow(d)));
+      v1Requests.set(tx, { account: String(req.params.account), claim, request, until: t + 10 * 60_000 });
+      res.json({ request, requestTx: tx, explorer: txLink(tx) });
+    } catch (e) {
+      fail(res, 502, `Could not anchor the request: ${(e as Error).message}`);
+    }
+  });
+  app.post('/owners/:account/identity/v1', async (req, res) => {
+    if (!deps.identity) return void fail(res, 404, 'ID proofs are not enabled on this inbox');
+    const account = String(req.params.account);
+    const { requestTx, presentation } = req.body ?? {};
+    const issued = typeof requestTx === 'string' ? v1Requests.get(requestTx) : undefined;
+    if (!issued || issued.until < now() || issued.account !== account) return void fail(res, 400, 'Unknown or expired request; start again');
+    v1Requests.delete(requestTx); // one use, whatever the outcome
+    if (typeof presentation !== 'string' || presentation.length > 200_000) return void fail(res, 400, 'presentation (JSON string) is required');
+    const r = await deps.identity.verifyV1(account, issued.request, presentation, anchorNow);
+    if ('error' in r) return void fail(res, 403, r.error);
+    db.setOwnerIdentity(account, r.issuer, now(), issued.claim, requestTx, r.auditTx);
     res.json({ ownerAccount: account, identity: identityOf(account) });
   });
 

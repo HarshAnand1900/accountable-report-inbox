@@ -1,4 +1,4 @@
-// One-time setup: give the agent its own ed25519 key (Solana-style) and link it to the owner's Concordium account
+// One-time setup: give the agent its own key from another chain (ed25519 Solana-style, or Ethereum with AGENT_KEY_SCHEME=evm) and link it to the owner's Concordium account
 // on the CIS-8 contract. After this, report.ts signs submissions with the agent key instead of the account key.
 // Run from the repo root: node --env-file=.env apps/reporter-agent/src/link-key.ts
 //   - no AGENT_KEY in .env yet: generates one and appends it to .env (never printed)
@@ -11,7 +11,9 @@ import {
 } from '@concordium/web-sdk';
 import { ConcordiumGRPCNodeClient } from '@concordium/web-sdk/nodejs';
 import { credentials } from '@grpc/grpc-js';
-import { AGENT_KEY } from '../../../packages/shared/submission.ts';
+import { secp256k1 } from '@noble/curves/secp256k1';
+import { AGENT_KEY, EVM_AGENT_KEY } from '../../../packages/shared/submission.ts';
+import { evmSign } from './submit-report.ts';
 
 const REGISTRY = process.env.REGISTRY_URL ?? 'https://agent-registry-mcp.concordium.com/';
 const ACCOUNT = process.env.REPORTER_ACCOUNT;
@@ -32,15 +34,24 @@ async function mcp(name: string, args: object): Promise<any> {
 }
 
 // 1. The agent's key. Generated once and kept in .env like the other keys.
+//    AGENT_KEY_SCHEME=evm: an Ethereum key (secp256k1), the kind an ERC-8004 agent on Base or Ethereum already has.
+//    Bring your own as a 32-byte hex AGENT_KEY, or one is generated.
+const EVM = process.env.AGENT_KEY_SCHEME === 'evm';
+const KIND = EVM ? { ...EVM_AGENT_KEY, namespace: process.env.AGENT_KEY_NAMESPACE || EVM_AGENT_KEY.namespace } : AGENT_KEY;
 let keyHex = process.env.AGENT_KEY;
 if (!keyHex) {
-  keyHex = generateKeyPairSync('ed25519').privateKey.export({ format: 'der', type: 'pkcs8' }).toString('hex');
-  appendFileSync(ENV_FILE, `\n# Agent's own ed25519 key, linked to REPORTER_ACCOUNT on CIS-8 (link-key.ts)\nAGENT_KEY=${keyHex}\n`);
+  keyHex = EVM
+    ? Buffer.from(secp256k1.utils.randomPrivateKey()).toString('hex')
+    : generateKeyPairSync('ed25519').privateKey.export({ format: 'der', type: 'pkcs8' }).toString('hex');
+  appendFileSync(ENV_FILE, `\n# Agent's own ${EVM ? 'Ethereum' : 'ed25519'} key, linked to REPORTER_ACCOUNT on CIS-8 (link-key.ts)\nAGENT_KEY=${keyHex}\n`);
   console.log(`generated a new agent key and saved it to ${ENV_FILE} as AGENT_KEY`);
 }
-const privateKey = createPrivateKey({ key: Buffer.from(keyHex, 'hex'), format: 'der', type: 'pkcs8' });
-const publicKeyHex = createPublicKey(privateKey).export({ format: 'der', type: 'spki' }).subarray(-32).toString('hex');
-const externalKey = { namespace: AGENT_KEY.namespace, key_type: AGENT_KEY.keyType, public_key_hex: publicKeyHex };
+if (EVM !== /^(0x)?[0-9a-f]{64}$/i.test(keyHex)) throw new Error(`AGENT_KEY does not match AGENT_KEY_SCHEME (${EVM ? 'evm' : 'ed25519'})`);
+const privateKey = EVM ? null : createPrivateKey({ key: Buffer.from(keyHex, 'hex'), format: 'der', type: 'pkcs8' });
+const publicKeyHex = EVM
+  ? Buffer.from(secp256k1.getPublicKey(keyHex.replace(/^0x/, ''), false)).toString('hex')
+  : createPublicKey(privateKey!).export({ format: 'der', type: 'spki' }).subarray(-32).toString('hex');
+const externalKey = { namespace: KIND.namespace, key_type: KIND.keyType, public_key_hex: publicKeyHex };
 console.log(`agent public key: ${publicKeyHex}`);
 
 const client = new ConcordiumGRPCNodeClient('grpc.testnet.concordium.com', 20000, credentials.createSsl());
@@ -86,16 +97,18 @@ async function linkToAccount() {
   // The agent key signs the canonical bytes: proof that whoever links it really controls it.
   const canonical = await mcp('build_cis8_canonical_bytes', {
     concordium_account: ACCOUNT,
-    external_namespace: AGENT_KEY.namespace,
-    external_key_namespace: AGENT_KEY.namespace,
-    external_key_type: AGENT_KEY.keyType,
+    external_namespace: KIND.namespace,
+    external_key_namespace: KIND.namespace,
+    external_key_type: KIND.keyType,
     external_public_key_hex: publicKeyHex,
-    proof_scheme: AGENT_KEY.scheme,
+    proof_scheme: KIND.scheme,
   });
-  const proofHex = sign(null, Buffer.from(canonical.bytes_hex, 'hex'), privateKey).toString('hex'); // solana-ed25519: sign the bytes directly
+  // solana-ed25519 signs the bytes directly; ethereum-personal-sign wraps them like a wallet's personal_sign.
+  const bytes = Buffer.from(canonical.bytes_hex, 'hex');
+  const proofHex = EVM ? evmSign(keyHex!, bytes).signature : sign(null, bytes, privateKey!).toString('hex');
   const built = await mcp('build_cis8_register', {
     external_key: externalKey,
-    proof: { scheme: AGENT_KEY.scheme, signature_hex: proofHex },
+    proof: { scheme: KIND.scheme, signature_hex: proofHex },
     metadata: [{ key: 'purpose', value: 'accountable-report-inbox reporter agent' }],
     sender: ACCOUNT,
   });

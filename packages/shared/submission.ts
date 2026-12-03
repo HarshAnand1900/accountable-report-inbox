@@ -5,6 +5,9 @@ import { createHash, createPublicKey, verify } from 'node:crypto';
 // CIS-8: an agent may sign with its own key from another chain (here a Solana-style ed25519 key), which its
 // owner linked to their Concordium account on the CIS-8 contract. Namespace = Solana devnet (CAIP-2).
 export const AGENT_KEY = { namespace: 'solana:EtWTRABZaYq6iMfeYKouRu166VU2xqa1', keyType: 'ed25519', scheme: 'solana-ed25519' } as const;
+// An Ethereum / EVM agent key (the kind ERC-8004 agents on Base or Ethereum already have). Default namespace = Base Sepolia;
+// an agent may send any `eip155:<chain id>` it registered the key under.
+export const EVM_AGENT_KEY = { namespace: 'eip155:84532', keyType: 'secp256k1-uncompressed', scheme: 'ethereum-personal-sign' } as const;
 
 export function verifyAgentSignature(publicKeyHex: unknown, message: string, signatureHex: unknown): boolean {
   if (typeof publicKeyHex !== 'string' || typeof signatureHex !== 'string') return false;

@@ -82,6 +82,8 @@ export function openDb(path: string) {
   addColumn('projects', 'fees', 'TEXT');
   addColumn('projects', 'currency', "TEXT NOT NULL DEFAULT 'CCD'"); // 'CCD' or 'EUR' (the server's euro token)
   addColumn('reports', 'currency', "TEXT NOT NULL DEFAULT 'CCD'");  // 'CCD' or the token id the fee was paid in
+  addColumn('owner_identity', 'request_tx', 'TEXT'); // Verify & Access (V1): anchored request
+  addColumn('owner_identity', 'audit_tx', 'TEXT');   // Verify & Access (V1): anchored audit record
   addColumn('owner_identity', 'claim', "TEXT NOT NULL DEFAULT 'age'"); // what the ID proof showed: 'age' | 'doc'               // JSON {New, Trusted, Proven} in CCD; null = default policy
 
   const s = {
@@ -93,9 +95,10 @@ export function openDb(path: string) {
     allProjects: db.prepare('SELECT id, name, github_repo FROM projects ORDER BY id'),
     allOwners: db.prepare(`SELECT owner_account AS account, json_group_array(DISTINCT agent_id) AS agents, MAX(created_at) AS last,
       COUNT(*) AS reports FROM reports GROUP BY owner_account ORDER BY last DESC`),
-    setIdentity: db.prepare(`INSERT INTO owner_identity (account, issuer, verified_at, claim) VALUES (?, ?, ?, ?)
-      ON CONFLICT(account) DO UPDATE SET issuer = excluded.issuer, verified_at = excluded.verified_at, claim = excluded.claim`),
-    identity: db.prepare('SELECT issuer, verified_at, claim FROM owner_identity WHERE account = ?'),
+    setIdentity: db.prepare(`INSERT INTO owner_identity (account, issuer, verified_at, claim, request_tx, audit_tx) VALUES (?, ?, ?, ?, ?, ?)
+      ON CONFLICT(account) DO UPDATE SET issuer = excluded.issuer, verified_at = excluded.verified_at, claim = excluded.claim,
+      request_tx = excluded.request_tx, audit_tx = excluded.audit_tx`),
+    identity: db.prepare('SELECT issuer, verified_at, claim, request_tx, audit_tx FROM owner_identity WHERE account = ?'),
     addCredential: db.prepare('INSERT INTO owner_credentials (account, holder_id, tx, issued_at, valid_until, valid_reports, tier) VALUES (?, ?, ?, ?, ?, ?, ?)'),
     credential: db.prepare('SELECT holder_id, tx, issued_at, valid_until, valid_reports, tier FROM owner_credentials WHERE account = ? ORDER BY issued_at DESC LIMIT 1'),
     credentialsToday: db.prepare('SELECT COUNT(*) AS n FROM owner_credentials WHERE account = ? AND issued_at > ?'),
@@ -172,8 +175,10 @@ export function openDb(path: string) {
       void s.setProjectIdentity.run(projectId, account, login, issuer, claim, at),
     projectIdentity: (projectId: string) =>
       (s.projectIdentity.get(projectId) as { account: string; login: string | null; issuer: number; claim: string; verified_at: number } | undefined) ?? null,
-    setOwnerIdentity: (account: string, issuer: number, at: number, claim: string) => void s.setIdentity.run(account, issuer, at, claim),
-    ownerIdentity: (account: string) => (s.identity.get(account) as { issuer: number; verified_at: number; claim: string } | undefined) ?? null,
+    setOwnerIdentity: (account: string, issuer: number, at: number, claim: string, requestTx: string | null = null, auditTx: string | null = null) =>
+      void s.setIdentity.run(account, issuer, at, claim, requestTx, auditTx),
+    ownerIdentity: (account: string) =>
+      (s.identity.get(account) as { issuer: number; verified_at: number; claim: string; request_tx: string | null; audit_tx: string | null } | undefined) ?? null,
     setProjectFees: (id: string, fees: object | null) => s.setProjectFees.run(fees ? JSON.stringify(fees) : null, id),
     // Switching currency resets the fees to that currency's defaults (100 CCD is not 100 EUR).
     setProjectCurrency: (id: string, currency: 'CCD' | 'EUR') => s.setProjectCurrency.run(currency, id),

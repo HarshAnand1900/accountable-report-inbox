@@ -5,6 +5,8 @@
   "type": "module",
   "dependencies": {
     "@concordium/web-sdk": "^12.1.0",
+    "@noble/curves": "1.9.7",
+    "@noble/hashes": "1.8.0",
     "@x402/concordium": "^2.32.0",
     "@x402/core": "^2.32.0"
   }

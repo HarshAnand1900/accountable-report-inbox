@@ -7,7 +7,9 @@ import { AccountAddress, TokenId, buildBasicAccountSigner, signMessage } from '@
 import { ConcordiumGRPCNodeClient, credentials } from '@concordium/web-sdk/nodejs';
 import { ExactConcordiumScheme } from '@x402/concordium/exact/client';
 import { encodePaymentSignatureHeader } from '@x402/core/http';
-import { inboxAgentOf, signedMessage, type Report, type Submission } from '../../../packages/shared/submission.ts';
+import { secp256k1 } from '@noble/curves/secp256k1';
+import { keccak_256 } from '@noble/hashes/sha3';
+import { EVM_AGENT_KEY, inboxAgentOf, signedMessage, type Report, type Submission } from '../../../packages/shared/submission.ts';
 
 export interface SubmitOptions {
   inboxUrl: string;        // e.g. http://localhost:3000
@@ -15,7 +17,10 @@ export interface SubmitOptions {
   account: string;         // owner's Concordium account (pays the fee, receives refunds)
   accountKey: string;      // that account's signing key (hex)
   badge: string;           // the agent's Verified by Concordium badge
-  agentKey?: string;       // optional: the agent's own ed25519 key (PKCS#8 hex), linked on CIS-8; signs instead of the account
+  // optional: the agent's own key, linked on CIS-8; signs instead of the account. An ed25519 key (PKCS#8 hex, Solana-style)
+  // or an Ethereum private key (32-byte hex, optional 0x).
+  agentKey?: string;
+  agentNamespace?: string; // Ethereum keys only: the eip155:<chain id> the key is registered under (default Base Sepolia)
   maxFeeCcd?: number;      // never pay more than this (default 150 CCD, the inbox fee ceiling)
   // Tokens this agent may pay fees in, with a limit each, e.g. { EUDemo: 10 }. Any token not listed is refused, so an
   // inbox can't switch an agent to a currency its owner never agreed to.
@@ -78,7 +83,11 @@ async function send(report: Report, o: SubmitOptions, step: { paying: boolean })
   // 1. Sign: with the agent's own CIS-8-linked key if given, else with the owner account's key.
   const b64 = (v: unknown) => Buffer.from(JSON.stringify(v)).toString('base64');
   const headers: Record<string, string> = { 'Content-Type': 'application/json' };
-  if (o.agentKey) {
+  if (o.agentKey && /^(0x)?[0-9a-f]{64}$/i.test(o.agentKey)) {
+    const { publicKey, signature } = evmSign(o.agentKey, signedMessage(submission));
+    headers['X-Agent-Signature'] = b64({ scheme: EVM_AGENT_KEY.scheme, namespace: o.agentNamespace ?? EVM_AGENT_KEY.namespace, publicKey, signature });
+    log(`signing with the agent's Ethereum key (CIS-8) ${publicKey.slice(0, 12)}…`);
+  } else if (o.agentKey) {
     const key = createPrivateKey({ key: Buffer.from(o.agentKey, 'hex'), format: 'der', type: 'pkcs8' });
     const publicKey = createPublicKey(key).export({ format: 'der', type: 'spki' }).subarray(-32).toString('hex');
     headers['X-Agent-Signature'] = b64({ publicKey, signature: sign(null, Buffer.from(signedMessage(submission)), key).toString('hex') });
@@ -142,4 +151,14 @@ async function send(report: Report, o: SubmitOptions, step: { paying: boolean })
     return { ok: confirm.status === 201, status: confirm.status, body: await confirm.json(), paid };
   }
   return { ok: second.status === 201, status: second.status, body: result, paid };
+}
+
+// Sign like an Ethereum wallet's personal_sign: keccak256("\x19Ethereum Signed Message:\n" + length + message),
+// signature r ‖ s ‖ v with v = 27/28. Returns the uncompressed public key (04…) and the signature, both hex.
+export function evmSign(privateKeyHex: string, message: string | Uint8Array): { publicKey: string; signature: string } {
+  const priv = privateKeyHex.replace(/^0x/, '');
+  const body = typeof message === "string" ? Buffer.from(message, "utf8") : Buffer.from(message);
+  const hash = keccak_256(Buffer.concat([Buffer.from(`\x19Ethereum Signed Message:\n${body.length}`, 'utf8'), body]));
+  const sig = secp256k1.sign(hash, priv);
+  return { publicKey: Buffer.from(secp256k1.getPublicKey(priv, false)).toString('hex'), signature: sig.toCompactHex() + (27 + sig.recovery).toString(16) };
 }

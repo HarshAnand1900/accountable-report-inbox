@@ -20,6 +20,7 @@ const result = await submitReport(report, {
   accountKey: REPORTER_PRIVATE_KEY,
   badge: REPORTER_BADGE,
   agentKey: process.env.AGENT_KEY || undefined,
+  agentNamespace: process.env.AGENT_KEY_NAMESPACE || undefined,
   maxFeeCcd: process.env.MAX_FEE_CCD ? Number(process.env.MAX_FEE_CCD) : undefined,
   maxFeeTokens: parseFeeTokens(process.env.MAX_FEE_TOKENS),
   inboxAgent: process.env.INBOX_AGENT ? Number(process.env.INBOX_AGENT) : undefined,

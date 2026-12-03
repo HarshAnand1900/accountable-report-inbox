@@ -24,3 +24,20 @@ test('another challenge, another statement, extra credentials or an unknown prov
   assert.match(checkRequest(request({ credentialStatements: [] }), 'c1', expected, 0)!, /exactly one/);
   assert.match(checkRequest(request(), 'c1', expected, 9)!, /identity provider/);
 });
+
+test('Verify & Access (V1): the request uses the real SDK, is anchored first, and round-trips through JSON', async () => {
+  const { identityProofs } = await import('../src/identity.ts');
+  const { VerificationRequestV1 } = await import('@concordium/web-sdk');
+  const client = { async *getIdentityProviders() { yield { ipIdentity: 0 }; yield { ipIdentity: 3 }; } } as any;
+  const anchored: Uint8Array[] = [];
+  const json = await identityProofs(client, 'Testnet').requestV1('doc', 'https://inbox.example', async (d) => (anchored.push(d), 'ab'.repeat(32)));
+  assert.equal(anchored.length, 1);
+  const anchor = VerificationRequestV1.decodeAnchor(anchored[0]);
+  assert.equal(anchor.type, 'CCDVRA');
+  const back = VerificationRequestV1.fromJSON(JSON.parse(JSON.stringify(json)));
+  assert.deepEqual(Buffer.from(anchor.hash), Buffer.from(VerificationRequestV1.computeAnchorHash(back.context, back.subjectClaims)), 'anchor = hash of this exact request');
+  const claim = back.subjectClaims[0] as any;
+  assert.deepEqual(claim.source, ['accountCredential'], 'account credentials only, so the proof ties to an account');
+  assert.equal(claim.issuers.length, 2);
+  assert.equal(claim.statements[0].attributeTag, 'idDocExpiresAt');
+});

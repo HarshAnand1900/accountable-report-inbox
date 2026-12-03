@@ -568,6 +568,7 @@ function renderOwner(account) {
                 h('button', { type: 'button', class: 'copy', onclick: (e) => copy(rec.ownerAccount, e.target, 'Copy') }, 'Copy')),
               h('div', { style: 'display:flex;gap:6px;flex-wrap:wrap;margin-top:14px' },
                 rec.identity?.verified ? h('span', { class: 'chip ok', title: rec.identity.proves + ', valid until ' + new Date(rec.identity.validUntil).toLocaleDateString() }, 'Verified human · Concordium ID') : h('a', { class: 'chip neu', href: '/verify-owner' }, rec.identity?.expiredAt ? 'ID proof expired · renew ↗' : 'ID not proved yet · verify ↗'),
+                rec.identity?.verified && rec.identity.onChain ? h('a', { class: 'chip ok', href: rec.identity.onChain.audit, target: '_blank', rel: 'noopener', title: 'Verify & Access: the proof request and its audit record are anchored on chain (hashes only)' }, 'ID proof receipt on-chain ↗') : null,
                 h('span', { class: 'chip neu' }, `${rec.onChain?.valid ?? 0} valid confirmed on-chain`),
                 rec.credential?.issued ? h('a', { class: 'chip lav', href: rec.credential.transaction, target: '_blank', rel: 'noopener', title: 'Verified Reporter credential (Concordium Web3 ID), valid until ' + new Date(rec.credential.validUntil).toLocaleDateString() }, `Credential: ${rec.credential.validReports} valid ↗`)
                   : rec.validCount > 0 && rec.tier !== 'Blocked' ? h('a', { class: 'chip neu', href: '/claim-credential' }, 'Claim Verified Reporter credential ↗') : null))),

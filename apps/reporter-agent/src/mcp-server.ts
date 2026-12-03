@@ -76,6 +76,7 @@ async function callTool(name: string, args: any): Promise<{ text: string; isErro
       accountKey: env.REPORTER_PRIVATE_KEY,
       badge: env.REPORTER_BADGE,
       agentKey: env.AGENT_KEY || undefined,
+      agentNamespace: env.AGENT_KEY_NAMESPACE || undefined,
       maxFeeCcd: MAX_FEE,
       maxFeeTokens: MAX_FEE_TOKENS,
       inboxAgent: env.INBOX_AGENT ? Number(env.INBOX_AGENT) : undefined,
