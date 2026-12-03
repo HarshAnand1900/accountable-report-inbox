@@ -21,6 +21,8 @@ export interface JudgeDemoOptions {
   submit: (report: Report, log: (m: string) => void) => Promise<SubmitResult>; // the SDK's submitReport, as the demo agent
   runsPerDay?: number;
   perVisitorMs?: number;
+  perVisitorPerDay?: number;
+  runTimeoutMs?: number;
   now?: () => number;
 }
 
@@ -38,9 +40,12 @@ export function judgeDemo(app: express.Express, o: JudgeDemoOptions) {
   const now = o.now ?? Date.now;
   const runsPerDay = o.runsPerDay ?? 30;
   const perVisitorMs = o.perVisitorMs ?? 3 * 60_000;
+  const perVisitorPerDay = o.perVisitorPerDay ?? 3;
+  const runTimeoutMs = o.runTimeoutMs ?? 120_000;
   const txLink = (h: string | null) => (h ? `${o.explorer}/transaction/${h}` : null);
-  const tickets = new Map<string, { reportId: number; at: number }>(); // shortcut: in memory; a restart ends open tickets
-  const lastRun = new Map<string, number>();
+  // shortcut: in memory; a restart ends open tickets
+  const tickets = new Map<string, { reportId: number; at: number; badge?: Promise<boolean | null> }>();
+  const visitors = new Map<string, { last: number; day: string; n: number }>();
   let day = '';
   let runsToday = 0;
   let busy = false;
@@ -57,8 +62,12 @@ export function judgeDemo(app: express.Express, o: JudgeDemoOptions) {
   });
 
   app.post('/judges/run', async (req, res) => {
+    // A JSON body makes this a non-simple request, so another website can't fire runs from its visitors' browsers.
+    if (!req.is('application/json')) return void res.status(415).json({ error: 'Send Content-Type: application/json' });
     const ip = req.ip ?? '';
-    const wait = (lastRun.get(ip) ?? -Infinity) + perVisitorMs - now();
+    const v = visitors.get(ip);
+    if (v && v.day === today() && v.n >= perVisitorPerDay) return void res.status(429).json({ error: `${perVisitorPerDay} runs per visitor a day; the links on this page show earlier real runs` });
+    const wait = (v?.last ?? -Infinity) + perVisitorMs - now();
     if (wait > 0) return void res.status(429).json({ error: `One run every ${perVisitorMs / 60_000} minutes per visitor; try again in ${Math.ceil(wait / 1000)} s` });
     if (left() === 0) return void res.status(429).json({ error: 'Today\'s demo runs are used up; the links on this page show earlier real runs' });
     // One at a time: every run pays from the same demo account, and two payments at once would share its nonce.
@@ -66,12 +75,21 @@ export function judgeDemo(app: express.Express, o: JudgeDemoOptions) {
     busy = true;
     if (day !== today()) [day, runsToday] = [today(), 0];
     runsToday++;
-    lastRun.set(ip, now());
-    if (lastRun.size > 10_000) lastRun.clear();
+    if (visitors.size > 10_000) visitors.clear();
+    visitors.set(ip, { last: now(), day: today(), n: (v && v.day === today() ? v.n : 0) + 1 });
     const steps: string[] = [];
     try {
-      const r = await o.submit(DEMO_REPORT, (m) => void steps.push(m));
-      if (!r.ok) return void res.status(502).json({ error: r.body?.error ?? `The inbox answered ${r.status}`, steps });
+      // A payment that never answers must not hold the lock forever. After the timeout the next run may start; at worst
+      // it clashes with a late payment from this one and fails, and nothing is paid twice for one report.
+      let timer: NodeJS.Timeout | undefined;
+      const timeout = new Promise<never>((_, reject) => (timer = setTimeout(() => reject(new Error('The run took too long; check the demo inbox later or try again')), runTimeoutMs)));
+      const r = await Promise.race([o.submit(DEMO_REPORT, (m) => void steps.push(m)), timeout]).finally(() => clearTimeout(timer));
+      if (!r.ok) {
+        // Nothing was stored, and the SDK pays only right before a report is stored: give the visitor their run back.
+        runsToday--;
+        visitors.set(ip, { last: v?.last ?? -Infinity, day: today(), n: (visitors.get(ip)?.n ?? 1) - 1 });
+        return void res.status(502).json({ error: r.body?.error ?? `The inbox answered ${r.status}`, steps });
+      }
       const ticket = randomBytes(16).toString('hex');
       tickets.set(ticket, { reportId: r.body.reportId, at: now() });
       for (const [k, v] of tickets) if (now() - v.at >= TICKET_MS) tickets.delete(k);
@@ -88,10 +106,12 @@ export function judgeDemo(app: express.Express, o: JudgeDemoOptions) {
     const t = ticketOf(req.params.ticket);
     const r = t && o.db.report(t.reportId);
     if (!r) return void res.status(404).json({ error: 'Unknown or expired ticket; start a new run' });
-    const b = r.status === 'IN_QUEUE' ? await o.checkBadge(r.badge).catch(() => null) : null;
+    // One registry call per ticket: a looping viewer must not get our IP rate-limited by the registry.
+    if (r.status === 'IN_QUEUE') t.badge ??= o.checkBadge(r.badge).then((b) => (b ? b.valid && b.ownerAccount === r.owner_account : null), () => null);
+    const badgeValidNow = r.status === 'IN_QUEUE' ? await t.badge! : null;
     res.json({
       report: { id: r.id, kind: r.kind, title: r.title, description: r.description, status: r.status, decision: r.decision },
-      agent: { id: r.agent_id, badge: r.badge, owner: r.owner_account, badgeValidNow: b ? b.valid && b.ownerAccount === r.owner_account : null },
+      agent: { id: r.agent_id, badge: r.badge, owner: r.owner_account, badgeValidNow },
       signedVia: r.signed_via,
       fee: { amount: r.fee_micro / 1e6, currency: r.currency, payer: r.payer },
       links: { payment: txLink(r.payment_tx), payout: txLink(r.payout_tx), anchor: txLink(r.anchor_tx) },

@@ -1010,7 +1010,7 @@ test("judges' demo: only the demo agent submits there, never blocked or limited;
 
   judgeDemo(app, {
     projectId: 'judge-demo', inboxUrl: base, adminToken: 'demo-tok', explorer: 'https://x', db, checkBadge: lastDeps.checkBadge,
-    perVisitorMs: 0, runsPerDay: 4, now: () => clock, // the refused parallel run does not count
+    perVisitorMs: 0, perVisitorPerDay: 4, runsPerDay: 99, now: () => clock, // the refused parallel run does not count
     submit: async (_report, log) => {
       log('signed by the demo agent');
       settleReply = { ...settleReply, transaction: randomUUID().replace(/-/g, '').padEnd(64, '0') };
@@ -1023,9 +1023,16 @@ test("judges' demo: only the demo agent submits there, never blocked or limited;
     return { status: r.status, body: await r.json() };
   };
 
+  const crossSite = await fetch(base + '/judges/run', { method: 'POST', headers: { 'Content-Type': 'text/plain' }, body: '' });
+  assert.equal(crossSite.status, 415, 'a simple cross-site POST cannot start a run');
   const both = await Promise.all([post('/judges/run'), post('/judges/run')]);
   assert.deepEqual(both.map((r) => r.status).sort(), [200, 429], 'one run at a time (one demo account nonce)');
   const first = both.find((r) => r.status === 200)!.body;
+  // A run that fails before any report is stored doesn't use up the visitor's runs.
+  badges.devBadge = { ...badges.devBadge!, valid: false };
+  const failed = await post('/judges/run');
+  assert.equal(failed.status, 502);
+  badges.devBadge = { ...badges.devBadge!, valid: true };
   assert.deepEqual(first.steps, ['signed by the demo agent']);
 
   const view = await (await fetch(`${base}/judges/report/${first.ticket}`)).json();
@@ -1042,7 +1049,9 @@ test("judges' demo: only the demo agent submits there, never blocked or limited;
   assert.equal(sent.filter((s) => s.kind === 'transfer' && s.to === KEEP).length, 3, 'junk fees went to the public-good account');
   assert.equal((await post('/judges/decide', { ticket: first.ticket, decision: 'valid' })).status, 409, 'a decision is final');
   assert.equal((await post('/judges/run')).status, 200, 'not blocked after 3 junk');
-  assert.equal((await post('/judges/run')).status, 429, 'daily cap');
+  const capped = await post('/judges/run');
+  assert.equal(capped.status, 429);
+  assert.match(capped.body.error, /per visitor a day/);
   const record = await (await fetch(`${base}/owners/${DEV}/record`)).json();
   assert.deepEqual([record.validCount, record.junkCount], [0, 0], 'the demo project is not trusted: no reputation effect');
 });

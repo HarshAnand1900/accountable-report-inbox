@@ -176,7 +176,9 @@ Guardrails:
 - Only that account may submit to `judge-demo`. It always pays the New fee and has no open-report limit, so judges'
   Junk clicks never block it.
 - `judge-demo` isn't a trusted project, so its decisions never count toward anyone's reputation.
-- One run at a time, one run per visitor every 3 minutes, `DEMO_RUNS_PER_DAY` runs a day. A visitor can decide only the
+- One run at a time (a payment that hangs is given up after 2 minutes), one run per visitor every 3 minutes and 3 a
+  day, `DEMO_RUNS_PER_DAY` runs a day in all. Runs need a JSON request, so other websites can't start them from their
+  visitors' browsers. A visitor can decide only the
   report their own click created (a secret ticket, 2 hours).
 
 Cost per run: about 10 CCD of triage gas for the refund or junk transfer and the record. On Junk, the demo account also
