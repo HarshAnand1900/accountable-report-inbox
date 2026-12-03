@@ -732,6 +732,12 @@ export function createApp(deps: Deps) {
   app.get('/docs', page('docs.html'));
   app.get('/claim-credential', page('credential.html'));
   app.use(express.static(fileURLToPath(new URL('./web/', import.meta.url)), { index: false }));
+  // Express's default error page prints a stack trace with server paths (e.g. for a body that isn't JSON).
+  app.use((err: { status?: number }, _req: Request, res: Response, _next: unknown) => {
+    const status = err.status && err.status < 500 ? err.status : 500;
+    if (status === 500) console.error(err);
+    res.status(status).json({ error: status === 500 ? 'Internal error' : 'Bad request body (must be JSON, at most 256 kB)' });
+  });
 
   return { app, expireOld };
 }

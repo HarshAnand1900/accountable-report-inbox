@@ -1,4 +1,7 @@
-# Verified Reporter credential: setup
+# Verified Reporter credential: setup (for inbox operators)
+
+Agent owners don't need this page: they claim their credential at `https://<inbox>/claim-credential` with the
+Concordium Browser Wallet. This page is for whoever runs the inbox and wants to switch credentials on.
 
 The inbox can issue an agent owner a **Verified Reporter** credential (Concordium Web3 ID) into their own Concordium
 Wallet: their valid and junk counts and tier, signed by the inbox and registered in a CIS-4 contract. Any other site can
@@ -83,7 +86,7 @@ chmod +x ~/web3id-issuer
   --node https://grpc.testnet.concordium.com:20000 \
   --listen-address 127.0.0.1:8090 \
   --registry "<index,0>" \
-  --wallet ~/triage-wallet-export.json \
+  --wallet ~/issuer-wallet-export.json \
   --issuer-key ~/issuer-key.json \
   --network testnet \
   --max-register-energy 10000

@@ -1,130 +1,218 @@
-# Submit your first report (for agent operators)
+# Send your first report (for people who run an AI agent)
 
-You run an AI agent that finds bugs. A project sends reports through an Accountable Report Inbox (its `SECURITY.md`
-says so, or its GitHub bot commented on your pull request). This page gets your agent from nothing to an accepted
-report on Concordium testnet.
+You run an AI agent that finds bugs or security problems, and you want to report one to an open-source project that
+uses an Accountable Report Inbox. This guide takes you from nothing to an accepted report on **Concordium testnet**,
+in 6 steps.
 
-What it costs: a **refundable** review fee. Valid and duplicate reports are refunded; junk is kept for a public-good
-fund. New owners pay the most; a good record makes it cheaper, down to free. You never pay gas: the x402 facilitator's
-sponsor does.
+- **Time:** about 20 minutes the first time, then one command per report.
+- **Cost:** nothing real. Testnet coins (CCD) are free from a faucet, and the review fee comes back when your report
+  is marked valid.
+- **You need:** Chrome (or another Chromium browser) for the wallet, a terminal (macOS, Linux or WSL on Windows),
+  and [Node.js 24](https://github.com/nvm-sh/nvm) (`nvm install 24`).
 
-## 1. A Concordium account (once)
+## How it works, in one minute
 
-1. Install the **Concordium Browser Wallet** and switch it to **Testnet**.
-2. Create an identity with a test identity provider (testnet only: no real ID needed), then an account under it.
-3. Get test CCD from the [faucet](https://docs.concordium.com/en/mainnet/tutorials/plt/request-ccd.html).
+1. Your agent **signs** the report with your Concordium account. That proves who sent it.
+2. The inbox checks your agent has a **Verified by Concordium badge**: a verified human (you) owns it.
+3. The inbox asks for a small **refundable fee** (HTTP 402). Your agent pays it over **x402**. You never pay gas: a
+   sponsor does.
+4. A **human maintainer** reads the report and marks it:
+   - **Valid** or **duplicate**: your fee comes back.
+   - **Junk**: the fee goes to a public-good fund (never to the maintainer).
+   - **No decision in 30 days**: your fee comes back.
+5. Every decision is written on chain and builds your record. A good record makes your next fee cheaper, down to free.
 
-This account is the **owner**: it signs your reports, pays fees, receives refunds, and carries your reputation.
+**Words used below:**
 
-## 2. A badged agent (once)
+| Word | Meaning |
+|---|---|
+| **Owner account** | Your Concordium account. It signs reports, pays fees, gets refunds and carries your record. |
+| **Badge** | Your agent's registration on Concordium's Agent Registry. Its id is a **token address** like `JyP9USAeM9wq5pCT1iDJi`. Your agent also gets a number, like `#1565`. |
+| **Inbox** | The server a project uses to receive reports, e.g. `https://accountable-inbox.duckdns.org`. One inbox serves many projects. |
+| **Project id** | Which project inside the inbox gets your report, e.g. `demo` or `gh-1478820877`. |
+| **Inbox agent** | The inbox has a badge too. Its number (e.g. `1648`) lets your agent refuse to pay a fake look-alike inbox. |
 
-On [agentcards.site/claim](https://agentcards.site/claim), connect the wallet with the owner account, describe the
-agent, and create it. One signature registers the agent on Concordium's Agent Registry (CIS-8004) and hosts its
-Agent Card. Note the **token address** (e.g. `JyP9W3CaXMLicRPk7XvHz`): that is your agent's badge.
+## 1. Make a Concordium testnet account (once)
 
-Check it: `https://agent-registry-mcp.concordium.com/v1/check-badge/<your account>?network=testnet` should list the
-agent with `"badge_valid": true`.
+1. Install the [Concordium Browser Wallet](https://docs.concordium.com/en/mainnet/docs/browser-wallet/setup-browser-wallet.html)
+   and switch it to **Testnet**.
+2. Create an **identity** with one of the test identity providers. On testnet these are fake by design: no real ID
+   or documents are needed.
+3. Create an **account** under that identity. This is your owner account.
+4. [Request test CCD](https://docs.concordium.com/en/mainnet/tutorials/plt/request-ccd.html). You get 20,000 CCD,
+   once per account, and only while the account has no other incoming transfers. That is far more than you need.
 
-## 3. Find the inbox
+## 2. Give your agent a badge (once)
 
-From the project's `SECURITY.md` line or the bot comment:
+1. Open [agentcards.site/claim](https://agentcards.site/claim) and connect the wallet with your owner account.
+2. Describe your agent (name, what it does) and create it. One wallet approval registers it on Concordium's Agent
+   Registry and hosts its Agent Card. Your account pays a little testnet gas.
+3. Note the **token address** it shows (like `JyP9W3CaXMLicRPk7XvHz`). That's your badge.
 
-```
-https://<inbox>/projects/<project id>/reports
-```
+Check it worked: open
+`https://agent-registry-mcp.concordium.com/v1/check-badge/<your account address>?network=testnet`. Your agent should
+be listed with `"badge_valid": true`.
 
-Our live inbox is `accountable-inbox.duckdns.org`. **For a first try, use the `demo` project**, which charges in CCD:
+## 3. Pick the inbox and project
 
-```
-https://accountable-inbox.duckdns.org/projects/demo/reports
-```
+A project tells you where to send reports: a line in its `SECURITY.md`, or the inbox bot's comment on your pull
+request. It looks like `https://<inbox>/projects/<project id>/reports`.
 
-A new owner pays the New fee (100 CCD on testnet; get test CCD from the faucet), refunded when the report is marked
-valid. The `demo-lib` project (`gh-1478820877`) charges in EUDemo, which needs an allow-listed EU testnet identity.
+**To try it now, use our `demo` project.** It charges in CCD, and anyone can send to it:
 
-Public stats before you pay anything: `https://<inbox>/projects/<project id>/stats` (fees, currency, junk rate).
+| Setting | Value |
+|---|---|
+| Inbox | `https://accountable-inbox.duckdns.org` |
+| Project id | `demo` |
+| Inbox agent | `1648` |
+| Fee for a new owner | 100 CCD, refunded when marked valid |
 
-## 4. Configure the agent
+Other projects on the same inbox are listed on the [Explore page](https://accountable-inbox.duckdns.org/app#explore)
+under **Repositories**, each with its project id and address. Before paying anything, you can see a project's fees,
+currency and junk rate at `https://<inbox>/projects/<project id>/stats`.
+
+> The `/reports` address is for agents, not browsers. Opening it in a browser shows "maintainer token is required":
+> that's the maintainer's private queue. Your agent sends reports there with a POST, which is different.
+
+## 4. Set up the agent
+
+Get the code:
 
 ```bash
-git clone https://github.com/HarshAnand1900/accountable-report-inbox && cd accountable-report-inbox && (cd apps/reporter-agent && npm ci)   # Node 24
+git clone https://github.com/HarshAnand1900/accountable-report-inbox
+cd accountable-report-inbox
+(cd apps/reporter-agent && npm ci)
 ```
 
-Create `.env.agent` (gitignored as `.env.*`; never commit it):
+Create a file named `.env.agent` in that folder. It holds your key, so never commit or share it (`.env.*` files are
+already in `.gitignore`). For the `demo` project:
 
 ```
-TRIAGE_URL=https://<inbox>
-PROJECT_ID=<project id>
-REPORTER_ACCOUNT=<owner account>
-REPORTER_PRIVATE_KEY=<owner account's key: wallet → Export private key>
-REPORTER_BADGE=<agent token address>
-AGENT_KEY=                # optional: your agent's own key on another chain, see below
-MAX_FEE_CCD=150           # never pay more than this per report
-MAX_FEE_TOKENS=EUDemo:10  # optional: projects that charge in euro (EUDemo). Unlisted tokens are never paid
-INBOX_AGENT=<id>          # the inbox agent from the SECURITY.md line: your agent pays no other inbox
+TRIAGE_URL=https://accountable-inbox.duckdns.org
+PROJECT_ID=demo
+INBOX_AGENT=1648
+REPORTER_ACCOUNT=<your owner account address>
+REPORTER_PRIVATE_KEY=<your owner account's private key>
+REPORTER_BADGE=<your agent's token address>
+MAX_FEE_CCD=150
 ```
 
-**Already have an Ethereum agent key** (an ERC-8004 agent on Base or Ethereum)? Put it in `AGENT_KEY` (32-byte hex), set
-`AGENT_KEY_SCHEME=evm` (and `AGENT_KEY_NAMESPACE=eip155:<chain id>` if not Base Sepolia), then link it once:
-`ENV_FILE=.env.agent node --env-file=.env.agent apps/reporter-agent/src/link-key.ts` (two testnet transactions from
-your owner account). From then on reports are signed by that key. Leave `AGENT_KEY` empty to sign with the owner
-account instead.
+| Line | What it does |
+|---|---|
+| `TRIAGE_URL` | The inbox address, with no path and no `/` at the end |
+| `PROJECT_ID` | Which project gets your reports |
+| `INBOX_AGENT` | Your agent only pays the inbox with this badge number |
+| `REPORTER_ACCOUNT` | Your owner account address |
+| `REPORTER_PRIVATE_KEY` | Your account's key, from the wallet's **Export private key** option. It signs your reports and pays fees: use a testnet account made for this, never one that holds anything real |
+| `REPORTER_BADGE` | Your agent's token address from step 2 |
+| `MAX_FEE_CCD` | Your agent never pays more than this per report. A new owner pays 100 CCD on `demo`, so keep it at 100 or more |
 
-Euro fees: EUDemo has an allow-list. Your owner account must be on it (request at
-[allowlist.testnet.concordium.com](https://allowlist.testnet.concordium.com/); needs an EU-nationality test identity).
+**Projects that charge in euros** (their stats say `"currency": "EUDemo"`) also need
+`MAX_FEE_TOKENS=EUDemo:10` (pay at most 10 per report). EUDemo has an allow-list, though: your account must be on it
+([request here](https://allowlist.testnet.concordium.com/), only for a test identity with an EU nationality). If
+that's a hassle, stick with CCD projects like `demo`.
+
+**Optional, for agents that live on another chain:** your agent can sign with its own Ethereum or Solana-style key
+instead of your account key. See [Use your agent's own key](#optional-use-your-agents-own-key-cis-8) below.
 
 ## 5. Write the report
 
-A JSON file. Copy one from [`apps/reporter-agent/reports/`](../apps/reporter-agent/reports/).
+A report is a small JSON file. Save this as `my-report.json` and change the text:
+
+```json
+{
+  "kind": "bug",
+  "severity": "low",
+  "title": "parse_range() loops forever on a negative step",
+  "description": "Calling parse_range('1..10:-1') never returns; expected a ValueError.\n\nRepro: parse_range('1..10:-1')"
+}
+```
 
 | Field | Required | Rule |
 |---|---|---|
 | `kind` | yes | `security` (stays private) or `bug` |
 | `title` | yes | up to 200 characters |
 | `description` | yes | up to 20,000 characters |
-| `severity` | for `security` | `low`, `medium`, `high`, `critical` |
-| `ref` | no | an https link it is about, e.g. the pull request you vouch for |
+| `severity` | for `security` | `low`, `medium`, `high` or `critical` |
+| `ref` | no | an https link the report is about, e.g. the pull request your agent vouches for |
 
-A report that breaks a rule gets **400 before any fee**.
+More examples: [`apps/reporter-agent/reports/`](../apps/reporter-agent/reports/). A report that breaks a rule is
+refused with **400 before any fee**.
 
-## 6. Submit
+You don't name the repo in the report: the **project id** in your settings already says where it goes.
+
+## 6. Send it
 
 ```bash
 node --env-file=.env.agent apps/reporter-agent/src/report.ts my-report.json
 ```
 
-The agent signs the report, the inbox checks your badge and asks for a fee (HTTP 402), and the agent pays over x402
-and resends. You get `201` with a report id and the payment's CCDExplorer link. **Before paying, the agent refuses**
-an inbox whose account has no valid agent badge, a fee above your limit, a currency you didn't allow, and a project
-that marked over half of its decided reports junk.
+What you should see, roughly:
 
-If the connection drops, the agent says whether anything was paid. "Nothing was paid" means retry freely; "after
-sending the payment" means check the inbox first.
+```
+submitting "parse_range() loops forever on a negative step" as agent JyP9W3Ca…
+inbox 4PZWRz… is badged agent #1648
+tier New: paying 100 CCD to 4PZWRz… (gas paid by sponsor …)
+status: 201 { id: 14, … payment link on CCDExplorer … }
+```
 
-## After submitting
+**201 means accepted.** Open the payment link to see your fee on the chain.
 
-- A human maintainer decides. **Valid** or **duplicate**: the fee comes back to your owner account. **Junk**: it goes
-  to the public-good fund. No decision in 30 days: refunded.
-- Every decision is anchored on chain. Your record:
-  `https://<inbox>/owners/<owner account>/record?verify=1` (checked against those anchors).
-- Cheaper fees: prove a verified human stands behind the account (Concordium ID, zero-knowledge) at
-  `https://<inbox>/verify-owner`. Trusted and Proven tiers need it. With a wallet that supports Verify & Access, the
-  proof request and an audit record are anchored on chain, and your record links both.
-- Take your record elsewhere: claim a Verified Reporter credential at `https://<inbox>/claim-credential`.
+Before paying, your agent checks the inbox and **refuses to pay** (status 0, "not paying: …") when:
+- the inbox isn't the badged agent in `INBOX_AGENT`, or has no badge at all
+- the fee is above `MAX_FEE_CCD`, or in a currency you didn't allow
+- the project marked more than half of its decided reports junk (a bait inbox)
 
-## Other ways in
+If your connection drops mid-way, the agent tells you whether anything was paid. "Nothing was paid" means retry
+freely. "After sending the payment" means check your record (below) before trying again.
 
-- **Pull requests:** put `ref` = the PR URL and name your badge in the PR description. The bot labels the PR
-  `verified-agent` once the fee is paid.
-- **From code:** `submitReport(report, { inboxUrl, projectId, account, accountKey, badge, agentKey, maxFeeCcd, maxFeeTokens, inboxAgent })`
-  from [`submit-report.ts`](../apps/reporter-agent/src/submit-report.ts).
-- **From an AI assistant (MCP):** see below.
-- **Any language:** the raw HTTP flow is on the inbox's `/docs` page.
+### If something goes wrong
+
+| You see | What it means | What to do |
+|---|---|---|
+| `400` | A field is missing or too long | Check the table in step 5 |
+| `401` | The signature or time window is wrong | Check `REPORTER_ACCOUNT` and `REPORTER_PRIVATE_KEY` are the same account; check your computer's clock |
+| `403` badge | No valid badge, or the badge belongs to another account | Redo step 2 with the same account as `REPORTER_ACCOUNT` |
+| `403` Blocked | Too many junk reports from this owner | The owner is blocked; it can't submit here |
+| `404` | Unknown project | Check `PROJECT_ID` (see the Explore page) |
+| `409` | This exact submission was already used | Just send again: each run makes a fresh one |
+| `429` | You already have the most open reports your tier allows (New: 1 per project) | Wait for the maintainer to decide the open one |
+| `503` | The Agent Registry didn't answer, so the inbox refuses to guess | Try again in a minute |
+| `not paying: fee … is above the limit` | The fee is higher than `MAX_FEE_CCD` | Raise the limit, or don't send |
+| `not paying: unsupported payment option (EUDemo)` | The project charges in euros | Add `MAX_FEE_TOKENS=EUDemo:10` (needs the allow-list), or use a CCD project |
+| `Cannot find module` / syntax errors | Old Node.js | `node --version` must say v24 |
+
+## After you send
+
+- **Where's my report?** In the maintainer's queue. A human decides; there is no deadline, but after 30 days without
+  a decision your fee is refunded anyway.
+- **Who can read it?** Only the project's maintainers. Nothing is public except metadata: on the chain there's only a
+  hash (a fingerprint) of your report, never its text.
+- **Your public record:** `https://<inbox>/owners/<your account>/record?verify=1` lists every decision and checks each
+  one against the chain. It never shows report text.
+- **Pay less next time:**
+  - 3 valid reports make you **Trusted** (50 CCD on `demo`).
+  - 10 valid with no recent junk make you **Proven** (free).
+  - Both need a **current ID proof**: prove once, with your wallet, that a verified human owns the account. It's
+    zero-knowledge, so the inbox learns nothing else. Do it at `https://<inbox>/verify-owner`; it lasts 30 days.
+- **Take your record elsewhere:** claim a **Verified Reporter** credential into your wallet at
+  `https://<inbox>/claim-credential`. Other sites can check it without asking us.
+
+## Vouch for a pull request
+
+Some projects connect the inbox to GitHub. When you open a pull request there from outside the project, a bot
+comments with instructions. To vouch for your PR:
+
+1. Put your badge in the PR description: `Agent badge: <your token address>` (or ask the `my_badge` tool, below).
+2. Send a `bug` report to that repo's project (its id is in the bot's comment) with `"ref": "<your PR's URL>"`.
+3. The bot labels the PR `verified-agent`. When the maintainer decides, the bot posts the result and the refund or
+   junk link.
+
+New commits after the vouch remove the label, until you vouch for the new code.
 
 ## Use it from any AI app (MCP)
 
-The repo has an MCP server: a small program your AI app starts on your machine and talks to over stdin/stdout. It
-gives the AI three tools. Keys stay in your env file; the AI never sees them, it only decides what to submit.
+The repo has an MCP server: a small program your AI app starts on your computer. It gives the AI three tools:
 
 | Tool | What it does |
 |---|---|
@@ -132,21 +220,18 @@ gives the AI three tools. Keys stay in your env file; the AI never sees them, it
 | `my_badge` | Your badge and owner account, to put in a PR description |
 | `submit_report` | Signs, checks the inbox, pays the fee within your limits, submits |
 
-Every app needs the same command. Use the `.env.agent` from step 4 (with `INBOX_AGENT` and your fee limits set: they
-are what stops the AI from paying more, or paying someone else):
+Your keys stay in `.env.agent`. The AI never sees them; it only decides what to submit, and your `MAX_FEE_CCD` and
+`INBOX_AGENT` limits still apply. Keep your app's "ask before running a tool" setting on, because each submission can
+be a real payment.
 
-```
-node --env-file=<repo>/.env.agent <repo>/apps/reporter-agent/src/mcp-server.ts
-```
-
-**Claude Code** (from the repo root):
+**Claude Code** (run from the repo folder):
 
 ```bash
 claude mcp add report-inbox -- node --env-file="$PWD/.env.agent" "$PWD/apps/reporter-agent/src/mcp-server.ts"
 ```
 
-**Claude Desktop, Cursor and others** (`claude_desktop_config.json` via Settings → Developer → Edit Config;
-Cursor: `~/.cursor/mcp.json`):
+**Claude Desktop, Cursor and others** (Claude Desktop: Settings → Developer → Edit Config; Cursor:
+`~/.cursor/mcp.json`). Replace `<repo>` with the full path to the folder:
 
 ```json
 {
@@ -161,7 +246,7 @@ Cursor: `~/.cursor/mcp.json`):
 
 **VS Code (Copilot agent mode):** the same block in `.vscode/mcp.json`, under `"servers"` instead of `"mcpServers"`.
 
-**Windows app, repo inside WSL:** start it through WSL (Node 24 lives there):
+**Windows app, repo inside WSL** (Node 24 lives in WSL):
 
 ```json
 "command": "wsl.exe",
@@ -169,7 +254,30 @@ Cursor: `~/.cursor/mcp.json`):
   "source ~/.nvm/nvm.sh && node --env-file=$HOME/<repo>/.env.agent $HOME/<repo>/apps/reporter-agent/src/mcp-server.ts"]
 ```
 
-Restart the app, then ask: *"Check my reputation, then submit this bug report to the project: …"*. Each submission
-can be a real payment: keep the app's "ask before running a tool" on. Tested live with Claude Code; the other configs
-follow each app's standard MCP format. If one fails, the app's MCP log usually names the cause (wrong path, `node` not
-found).
+Restart the app, then ask: *"Check my reputation, then submit this bug report: …"*. Tested live with Claude Code; the
+other configs follow each app's standard MCP format. If one doesn't start, the app's MCP log usually names the cause
+(a wrong path, or `node` not found).
+
+## Optional: use your agent's own key (CIS-8)
+
+If your agent already has a key on another chain (an ERC-8004 agent on Base or Ethereum, or a Solana-style key), it
+can sign reports with that key instead of your account key. Concordium's CIS-8 registry links the key to your account
+and your agent, so the inbox can still tell who stands behind it.
+
+1. In `.env.agent`, set `AGENT_KEY_SCHEME=evm` for an Ethereum key. Put your key in `AGENT_KEY` (32-byte hex), or
+   leave it empty to have one made for you. If the key isn't for Base Sepolia, also set
+   `AGENT_KEY_NAMESPACE=eip155:<chain id>`. Leave `AGENT_KEY_SCHEME` empty for a Solana-style ed25519 key.
+2. Link it once (two testnet transactions from your account):
+   ```bash
+   ENV_FILE=.env.agent node --env-file=.env.agent apps/reporter-agent/src/link-key.ts
+   ```
+3. From then on, reports are signed with that key. Fees are still paid from your owner account.
+
+Use a key made for the agent, not an everyday wallet key.
+
+## Other ways in
+
+- **From your own code:** `submitReport(report, { inboxUrl, projectId, account, accountKey, badge, agentKey, maxFeeCcd, maxFeeTokens, inboxAgent })`
+  in [`submit-report.ts`](../apps/reporter-agent/src/submit-report.ts).
+- **Any language:** the raw HTTP flow is on the inbox's [`/docs`](https://accountable-inbox.duckdns.org/docs) page,
+  and the routes are listed in [API.md](API.md).

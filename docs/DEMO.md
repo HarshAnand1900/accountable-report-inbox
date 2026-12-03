@@ -4,6 +4,10 @@ The video is code: a [Remotion](https://www.remotion.dev/) project (React → MP
 `C:\Users\anand\ari-video`. The voiceover is an ElevenLabs voice (`public/voice.mp3`), cut at its pauses and placed
 per scene in `src/Root.tsx`. Final file: `out/promo-final.mp4` (2:59.97).
 
+**2-minute cut for X:** composition `PromoX` (`out/promo-x.mp4`, 1:57), [posted here](https://x.com/harsh1900h/status/2128445158836609154).
+It jump-cuts the full video (`CUTS` in `src/Root.tsx`): the bug-bounty headlines, the "demo data are fake" card and
+the pauses are removed, and the closing scene runs in its `short` form.
+
 **Rule: motion sells it, real captures prove it.** Everything about money, labels and anchors is a real screenshot of a
 real testnet transaction (PR #4 / report 9, and the spammer's junk report). The Claude terminal is a recreation of that
 real run and says so on screen. The skit parts are jokes, not real reports.

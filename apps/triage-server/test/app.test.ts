@@ -160,6 +160,9 @@ test('missing or malformed fields give 400 and are never charged', async () => {
   assert.equal((await submit(submission({ report: { kind: 'bug', title: 'x', description: 'y' } }))).status, 402, 'bug without severity is fine');
   assert.equal((await submit(submission({ report: { ...securityReport, title: 'x'.repeat(201) } }))).status, 400);
   assert.equal((await submit(submission({ nonce: 'short' }))).status, 400);
+  const notJson = await fetch(`${base}/projects/demo/reports`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: '{oops' });
+  assert.equal(notJson.status, 400);
+  assert.ok(!(await notJson.text()).includes('node_modules'), 'no stack trace in the answer');
 });
 
 test('expired or far-future submissions are refused', async () => {

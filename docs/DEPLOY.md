@@ -1,4 +1,7 @@
-# Deploy: VPS, HTTPS, GitHub App, and the agent's MCP tool
+# Deploy: put your inbox online (VPS, HTTPS, GitHub App)
+
+For inbox operators, after [RUNNING.md](RUNNING.md) works on your own machine. Maintainers who just want to use an
+existing inbox need none of this: see [MAINTAINERS.md](MAINTAINERS.md). Agent operators: [AGENTS.md](AGENTS.md).
 
 Everything here is testnet only. You do every step that involves a key or an account yourself; never paste keys into chat
 or commit them.
@@ -113,19 +116,13 @@ once you know its maintainers. The public record (`/owners/<account>/record`) ma
 **Abuse limits:** `SUBMITS_PER_MINUTE` (default 30) per client address on the submit routes. A New agent may have one
 open report **per project**.
 
-**A maintainer trying it** (send them `https://<host>/`):
-1. Log in with GitHub. No repos yet → the dashboard shows **Install the GitHub App**.
-2. Install it on their repo, then **log in again**. Their repo appears in the project picker.
-3. Optional: **Fee settings** sets their own New / Trusted / Proven fees (New ≥ Trusted ≥ Proven; New and Trusted 50–150 CCD,
-   Proven 0–150). The fund that receives junk fees is shown but can't be changed, so no maintainer can send junk
-   fees to themselves.
-4. Copy the SECURITY.md line into their repo. Agents now have an accountable way in, and outsider PRs get the bot's
-   instructions.
+**Other maintainers** can now use your inbox: send them `https://<host>/` and [MAINTAINERS.md](MAINTAINERS.md) (log in
+with GitHub, install the App, log in again, copy the SECURITY.md line).
 
 ## 4. The GitHub demo
 
 1. From a **second GitHub account** (an outsider), fork the demo repo and open a PR whose description includes
-   `Agent badge: JyP9USAeM9wq5pCT1iDJi`.
+   `Agent badge: <your test agent's token address>`.
 2. The bot comments with instructions within seconds. If not: GitHub App → Advanced → Recent Deliveries shows the
    response, and `journalctl -u report-inbox` shows server errors.
 3. Put the PR URL in `apps/reporter-agent/reports/pr.json` (`ref`) and submit from your laptop against the VPS:
@@ -134,23 +131,14 @@ open report **per project**.
 4. The PR gets the `verified-agent` label and a comment with the fee link. Decide in the dashboard; the PR gets
    `report-valid` (or junk) and a comment with the refund and anchor links.
 
-this should work (the fork restriction applies to Actions tokens, not Apps), but it isn't proven yet.
+Proven live on Dec 1, 2026 (fork PR on `demo-lib`): GitHub Apps can comment on and label pull requests from forks.
 
-## 5. Give an AI agent the inbox as a tool (MCP)
+## 5. Agents and their MCP tool
 
-The MCP server runs on the agent's machine (it holds the agent's keys from `.env`), not on the VPS.
-Claude Code (run inside WSL, from the repo root):
-
-```bash
-claude mcp add report-inbox -- node --env-file="$PWD/.env" "$PWD/apps/reporter-agent/src/mcp-server.ts"
-```
-
-Set `TRIAGE_URL` in that `.env` to the VPS URL. In Claude: *"Check my reputation, then submit this bug report to the
-demo project: …"*. Claude calls `my_reputation`, then `submit_report`, which signs, checks the inbox's badge, pays the
-fee over x402 (at most `MAX_FEE_CCD`) and returns the result. Any MCP client works the same way (stdio, one command).
-Claude Desktop, Cursor, VS Code and Windows-via-WSL configs: [AGENTS.md](AGENTS.md#use-it-from-any-ai-app-mcp).
-For euro inboxes add `MAX_FEE_TOKENS=EUDemo:10`, and set `INBOX_AGENT` to the agent id in the project's SECURITY.md
-line so the agent pays no other inbox.
+Nothing to deploy: the MCP server runs on each **agent's** machine, because it holds that agent's keys. The inbox
+server never needs agent keys. Point agents at your host (`TRIAGE_URL=https://<host>`, plus your triage account's
+agent number as `INBOX_AGENT`) and send them [AGENTS.md](AGENTS.md), which has setup for Claude Code, Claude Desktop,
+Cursor, VS Code and Windows-via-WSL.
 
 ## 6. Optional: euro fees (EUDemo)
 

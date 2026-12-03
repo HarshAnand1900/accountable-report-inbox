@@ -1,89 +1,136 @@
-# Running the Accountable Report Inbox
+# Run your own inbox (locally)
 
-All commands run in WSL from the repo root (`~/SelfCode/concordium_hackathon`).
+This runs the inbox server on your own computer against Concordium **testnet**. To put it online with HTTPS and the
+GitHub App, continue with [DEPLOY.md](DEPLOY.md) afterwards. Just want to send a report to an existing inbox? You
+don't need any of this: see [AGENTS.md](AGENTS.md).
 
-## Tests (no keys, no CCD)
+All commands run from the repo folder, on macOS, Linux or WSL.
+
+## What you need
+
+| Thing | Why | Where to get it |
+|---|---|---|
+| Node.js 24 | Runs the TypeScript directly, no build step | [nvm](https://github.com/nvm-sh/nvm): `nvm install 24` |
+| An x402 facilitator API key | The facilitator settles fee payments and its sponsor pays the agents' gas | Concordium's hosted testnet facilitator; ask Concordium for a key (on request) |
+| A **triage account** with test CCD | Receives fees, sends refunds and the on-chain records. Each decision costs it about 10 CCD of gas | [Concordium Browser Wallet](https://docs.concordium.com/en/mainnet/docs/browser-wallet/setup-browser-wallet.html) on testnet, then [request test CCD](https://docs.concordium.com/en/mainnet/tutorials/plt/request-ccd.html) (20,000 CCD) |
+| A **badge for the triage account** | Agents refuse to pay an inbox without one (it stops fake look-alike inboxes) | [agentcards.site/claim](https://agentcards.site/claim) with the triage account; note its agent number |
+| A **public-good account** | Receives junk fees. Use a separate account that isn't yours as a maintainer | A second account in the wallet |
+
+## 1. Install and test
 
 ```bash
-node --test "apps/triage-server/test/*.test.ts" "apps/reporter-agent/test/*.test.ts" "packages/shared/*.test.ts"   # all offline tests
-node --test apps/triage-server/test/live.readonly.ts   # real testnet, read-only (badges, signatures, a real anchor)
+git clone https://github.com/HarshAnand1900/accountable-report-inbox && cd accountable-report-inbox
+(cd apps/triage-server && npm ci) && (cd apps/reporter-agent && npm ci)
+node --test "apps/triage-server/test/*.test.ts" "apps/reporter-agent/test/*.test.ts" "packages/shared/*.test.ts"
 ```
 
-## Setup
+The tests are offline: no keys and no CCD needed. There's also a read-only check against the real testnet (badges,
+signatures, one real on-chain record), which sends nothing:
 
-1. `cp .env.example .env` and fill it in. Private keys come from the Concordium Wallet export; never commit them.
-   - `PAY_TO_ACCOUNT` + `TRIAGE_PRIVATE_KEY`: the triage account (receives fees, sends refunds and anchors; needs a little CCD for gas).
-   - `KEEP_ACCOUNT`: a separate public-good account that receives junk fees.
-   - `ADMIN_TOKEN`: any long random string (`openssl rand -hex 24`).
-   - `REPORTER_*`: Dev's account, key and badge (`JyP9USAeM9wq5pCT1iDJi`).
-2. For the spammer, create `.env.spam` with its own `REPORTER_ACCOUNT`, `REPORTER_PRIVATE_KEY`, `REPORTER_BADGE`, and an empty
-   `AGENT_KEY=` (otherwise it inherits Dev's agent key from `.env` and is rejected).
-   The spammer agent must be registered with a valid card, like Dev's (agentcards.site).
+```bash
+node --test apps/triage-server/test/live.readonly.ts
+```
 
-## Run
+## 2. Configure
+
+```bash
+cp .env.example .env
+```
+
+Fill in `.env`. It's gitignored, so keep it that way and never paste it anywhere. The lines you must set:
+
+| Line | Value |
+|---|---|
+| `X402_FACILITATOR_API_KEY` | Your facilitator key |
+| `PAY_TO_ACCOUNT` | The triage account's address |
+| `TRIAGE_PRIVATE_KEY` | The triage account's private key (wallet → **Export private key**) |
+| `KEEP_ACCOUNT` | The public-good account's address |
+| `ADMIN_TOKEN` | Any long random string, e.g. from `openssl rand -hex 24`. It's the operator's maintainer password |
+
+Everything else has a working default or is optional:
+- `PROJECT_ID` / `PROJECT_NAME`: the built-in project (default `demo`).
+- `REPORTER_*`: only for sending test reports from this machine (step 4).
+- `GITHUB_*` and `PUBLIC_URL`: the GitHub App ([DEPLOY.md](DEPLOY.md)).
+- `EURO_TOKEN`: euro fees (DEPLOY.md §6).
+- `CREDENTIAL_*`: Verified Reporter credentials ([CREDENTIAL.md](CREDENTIAL.md)).
+
+Each line in `.env.example` has a comment saying what it does.
+
+## 3. Start the server
 
 ```bash
 node --env-file=.env apps/triage-server/src/server.ts
 ```
 
-Site: http://localhost:3000 · maintainer app: http://localhost:3000/app (Log in with GitHub, or "Use a maintainer token instead" with `ADMIN_TOKEN`).
+- Site: http://localhost:3000
+- Maintainer app: http://localhost:3000/app. Without GitHub set up, use **"Use a maintainer token instead"** with
+  your `ADMIN_TOKEN`.
+- Health check: http://localhost:3000/health → `{"status":"ok"}`
+
+## 4. Send yourself a report
+
+Follow [AGENTS.md](AGENTS.md) steps 1–2 for a second account with its own badge: that's your test agent. Then put
+its settings in `.env` (or a `.env.agent`) with `TRIAGE_URL=http://localhost:3000`, `PROJECT_ID=demo` and
+`INBOX_AGENT=<your triage account's agent number>`, and send a sample:
 
 ```bash
-# Dev's agent submits a good security report (pays the New-tier fee of 100 CCD via x402)
+node --env-file=.env apps/reporter-agent/src/report.ts apps/reporter-agent/reports/security.json
+```
+
+You should get `201`. Open the app, find the report in the queue, and mark it **Valid**. That sends the refund, then
+the on-chain record; the app links both on CCDExplorer.
+
+Useful addresses while testing:
+- `GET /owners/<account>/record?verify=1`: an owner's public record, each decision checked against the chain
+- `GET /projects/demo/stats`: counts, junk rate and fees
+
+## What the server checks, in order
+
+Each check runs before any money moves, so a failed check never charges a fee.
+
+| Check | Fails with |
+|---|---|
+| The project exists | 404 |
+| Fields are right for the `kind` (`security` needs `severity`), sizes are within limits | 400 |
+| `expiresAt` is in the future and at most 15 minutes away | 401 / 400 |
+| The `nonce` hasn't been used before (no replays) | 409 |
+| Signature: the owner account's on-chain keys signed the exact submission (`X-Report-Signature`), **or** the agent's ed25519 or Ethereum key did (`X-Agent-Signature`) and CIS-8 links that key to the owner | 401 / 403 |
+| The badge is valid (registry MCP `check_badge`, REST fallback). If the registry is down, the inbox refuses rather than guessing | 403 / 503 |
+| The badge's owner is the signer | 403 |
+| The owner isn't Blocked, and is under its tier's open-report limit | 403 / 429 |
+| Fee: 402 with the x402 payment requirements, then verify, payer must be the owner, settle | 402 / 403 |
+
+Report states: `IN_QUEUE → DECIDED → PAID_OUT → ANCHORED`. Each transaction hash is saved before it's sent, so a crash
+or retry never pays twice. Reports with no decision after 30 days are refunded by an hourly job (or "Run auto-refund"
+in the app, operator token only).
+
+## Replay the hackathon demo (builder's accounts)
+
+These commands use the builder's own demo agents, so they only work with the builder's `.env` files. They're kept
+here as a record of what was run live.
+
+```bash
+# Dev's agent (good) sends a security report
 node --env-file=.env apps/reporter-agent/src/report.ts apps/reporter-agent/reports/security.json
 
-# Spammer submits slop
+# The spammer sends slop. .env.spam holds its own REPORTER_* lines and an empty AGENT_KEY=
 node --env-file=.env --env-file=.env.spam apps/reporter-agent/src/report.ts apps/reporter-agent/reports/junk.json
 
-# Unbadged agent is rejected before any fee (badge that doesn't belong to the account)
+# A badge that doesn't belong to the account is refused before any fee
 REPORTER_BADGE=JyP9Y5QLjxKs2cG6cTi2N node --env-file=.env apps/reporter-agent/src/report.ts
+
+# The EU reporter pays in EUDemo and signs with its Ethereum key (CIS-8)
+node --env-file=.env --env-file=.env.eur apps/reporter-agent/src/report.ts
 ```
 
-### CIS-8: the agent signs with its own key
-
-One time: give Dev's agent an ed25519 (Solana-style) key, link it to Dev's account on the CIS-8 contract, and set it as
-agent #1565's CIS-8004 external reference (the agent becomes cross-chain)
-(up to two testnet transactions from `REPORTER_ACCOUNT`; the key is written to `.env` as `AGENT_KEY`, never printed):
+Linking an agent's own key on CIS-8 (once per agent; up to two testnet transactions, and the key is written to the
+env file as `AGENT_KEY`, never printed):
 
 ```bash
-node --env-file=.env apps/reporter-agent/src/link-key.ts
+node --env-file=.env apps/reporter-agent/src/link-key.ts                                         # ed25519 (Solana-style)
+AGENT_KEY_SCHEME=evm ENV_FILE=.env.eur node --env-file=.env.eur apps/reporter-agent/src/link-key.ts   # Ethereum
 ```
 
-From then on `report.ts` signs with that key (`X-Agent-Signature`). The server verifies the ed25519 signature and asks the
-registry which account the key is linked to (`owner_of_key`, must be `ownerAccount`) and which agent points at it
-(`agent_by_external_reference`, must be the badge's agent). The x402 fee is still
-paid by the owner account.
-
-**Ethereum key instead** (the kind ERC-8004 agents on Base or Ethereum have): `AGENT_KEY_SCHEME=evm` makes `link-key.ts`
-generate (or use your 32-byte hex `AGENT_KEY`) a secp256k1 key and register it under `eip155:84532`
-(`AGENT_KEY_NAMESPACE` to change). The agent then signs like a wallet's `personal_sign`; the server recovers the key
-from the signature and runs the same two registry checks. Live: the EU reporter, agent #1650:
-
-```bash
-AGENT_KEY_SCHEME=evm ENV_FILE=.env.eur node --env-file=.env.eur apps/reporter-agent/src/link-key.ts
-```
-
-Then decide in the dashboard: **valid** refunds Dev, **junk** sends the spammer's fee to `KEEP_ACCOUNT`.
-Each decision is anchored on-chain with RegisterData; the dashboard links every transaction on CCDExplorer.
-
-Public record of an owner: `GET /owners/<account>/record` (add `?verify=1` to check every decision against its on-chain anchor).
-Agent operators outside this repo: [AGENTS.md](AGENTS.md). EU reporter (pays in EUDemo): `node --env-file=.env --env-file=.env.eur apps/reporter-agent/src/report.ts`.
-VPS, HTTPS, the GitHub App and giving an AI agent the inbox as an MCP tool: [DEPLOY.md](DEPLOY.md). Project stats (incl. junk rate): `GET /projects/demo/stats`.
-
-## Flow and status codes
-
-| Check (in order, before any money moves) | Failure |
-|---|---|
-| project exists | 404 |
-| fields per `kind` (security needs `severity`), sizes | 400 |
-| `expiresAt` in the future, at most 15 min | 401 / 400 |
-| `nonce` not used before | 409 |
-| `X-Report-Signature`: owner account's on-chain keys signed the exact submission, **or** `X-Agent-Signature`: the agent's ed25519 or Ethereum key signed it and CIS-8 links that key to `ownerAccount` | 401 / 403 (503 if registry down) |
-| badge valid (registry MCP `check_badge`, REST fallback) | 403 (503 if registry down: fail closed) |
-| badge owner == `ownerAccount` | 403 |
-| owner tier not Blocked; open reports under the tier limit (policy v2: last-10 window, duplicates count ½ toward blocking, any recent junk drops Proven) | 403 / 429 |
-| fee: 402 with x402 requirements → verify → payer == owner → settle | 402 / 403 |
-
-Report states: `IN_QUEUE → DECIDED → PAID_OUT → ANCHORED`. Each transaction hash is saved before sending,
-so a crash or retry never pays twice. Reports without a decision after 30 days are refunded (hourly job, or
-"Run auto-refund" in the dashboard).
+The server verifies the signature, then asks the registry which account the key is linked to (`owner_of_key`, must
+be the owner) and which agent points at it (`agent_by_external_reference`, must be the badge's agent). The fee is
+still paid from the owner account.
