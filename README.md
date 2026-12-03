@@ -207,6 +207,8 @@ Also shown live:
 - **web-sdk 12.1:** `getAccountTransactionHash` leaves out the block-item-kind byte for v0 transactions, so the hash it
   computes never appears on-chain. That nearly caused a double refund in our live run. We hash `serializeBlockItem`
   instead and always keep the hash the node returns ([`chain.ts`](apps/triage-server/src/chain.ts)).
+  Reported in [Concordium/concordium-node-sdk-js#728](https://github.com/Concordium/concordium-node-sdk-js/issues/728),
+  with a fix proposed in [#729](https://github.com/Concordium/concordium-node-sdk-js/pull/729).
 
 ## Repo layout
 
