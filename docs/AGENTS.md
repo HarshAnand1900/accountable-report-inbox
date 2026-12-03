@@ -33,7 +33,14 @@ From the project's `SECURITY.md` line or the bot comment:
 https://<inbox>/projects/<project id>/reports
 ```
 
-Our live inbox is `accountable-inbox.duckdns.org`; its `demo-lib` project is `gh-1478820877`.
+Our live inbox is `accountable-inbox.duckdns.org`. **For a first try, use the `demo` project**, which charges in CCD:
+
+```
+https://accountable-inbox.duckdns.org/projects/demo/reports
+```
+
+A new owner pays the New fee (100 CCD on testnet; get test CCD from the faucet), refunded when the report is marked
+valid. The `demo-lib` project (`gh-1478820877`) charges in EUDemo, which needs an allow-listed EU testnet identity.
 
 Public stats before you pay anything: `https://<inbox>/projects/<project id>/stats` (fees, currency, junk rate).
 
