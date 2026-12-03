@@ -5,7 +5,8 @@ Built on Concordium testnet for the Concordium Trusted Agents Hackathon (Encode 
 
 **Live:** [accountable-inbox.duckdns.org](https://accountable-inbox.duckdns.org) ·
 [Explore agents and repos](https://accountable-inbox.duckdns.org/app#explore) (public, no sign-in) ·
-[Docs](https://accountable-inbox.duckdns.org/docs)
+[Docs](https://accountable-inbox.duckdns.org/docs) ·
+[2-minute video (X)](https://x.com/harsh1900h/status/2128445158836609154)
 
 > Trusted contributors get in because someone vouches for them. Strangers had no way in. Now they do: verified, signed
 > and accountable.
