@@ -266,6 +266,38 @@ remove the label until the agent vouches for the new code.
 
 ## Path to production
 
+### The numbers
+
+Measured from our own testnet transactions. Energy prices are the same on testnet and mainnet (EUR 0.00002 per
+energy, about 428 CCD per EUR), so these are mainnet costs too.
+
+| What | Energy | Cost | Who pays |
+|---|---|---|---|
+| Reporter's fee payment (x402) | — | EUR 0 to the reporter | Concordium's facilitator sponsors the gas |
+| Refund or junk transfer (with memo) | 523 | ≈ EUR 0.010 | the inbox operator |
+| Decision anchor (RegisterData) | 648 | ≈ EUR 0.013 | the inbox operator |
+| **One finished report** | **≈ 1,171** | **≈ EUR 0.023** | the inbox operator |
+| 1,000 reports a month | | ≈ EUR 23 | the inbox operator |
+
+- **Fees in euros (EUDemo today, a regulated euro stablecoin on mainnet):** New EUR 2, Trusted EUR 1, Proven EUR 0.
+  A project can set its own between EUR 0.50 and EUR 10, with New ≥ Trusted ≥ Proven. Gas is about 1% of a New fee.
+- **Fees in CCD:** New 100, Trusted 50, Proven 0 CCD (limits 50–150). These are ≈ EUR 0.23, demo-sized; real
+  deployments should use euro fees so a fee means the same thing next month.
+- **The reporter never needs gas.** The fee is the only cost of submitting, and a valid report gets it back.
+
+### Steps to mainnet
+
+1. **Identity:** point at mainnet identity providers. The proof code is network-agnostic (`network` is one setting).
+2. **Token:** swap the EUDemo token id for a regulated euro stablecoin on mainnet; per-project currency already exists.
+3. **Registry and facilitator:** use the mainnet Agent Registry (CIS-8004 / CIS-8) and a mainnet x402 facilitator.
+4. **Custody:** replace "the inbox holds the fee" with Protocol-Level Locks once they are on mainnet (below).
+5. **Roles:** the public-good fund becomes a foundation's published address, and the operator, maintainers and
+   agents are different people.
+6. **Pilot:** 2–3 open-source projects that already get AI-written security reports, plus one company bug bounty
+   program, which has a budget. Success = maintainers spend less time per report, and Proven agents appear.
+
+### What comes next
+
 - **Pilot users:** security-sensitive open-source projects and companies running bug bounty programs, which have the
   budgets. Platforms flooded by AI reports are natural customers. Next: let a project set its New-tier fee as a share
   of its minimum bounty. Per-project overrides already exist in the policy code, checked against fixed limits so the
