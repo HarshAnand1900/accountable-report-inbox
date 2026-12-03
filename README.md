@@ -329,7 +329,7 @@ apps/triage-server   the inbox: HTTP API, checks, x402, payouts, anchors, web pa
 apps/reporter-agent  the agent side: submitReport() SDK, terminal reporter, MCP server, CIS-8 key setup
 packages/shared      what's signed and hashed (submission.ts), fees and tiers (policy.ts)
 agent-card/          the Agent Cards
-docs/                JUDGES.md · AGENTS.md · MAINTAINERS.md · RUNNING.md · DEPLOY.md · CREDENTIAL.md · ARCHITECTURE.md · API.md · DEMO.md
+docs/                JUDGES.md · AGENTS.md · MAINTAINERS.md · RUNNING.md · DEPLOY.md · CREDENTIAL.md · ARCHITECTURE.md · API.md
 ```
 
 Quick start for developers (Node 24; full guide in [RUNNING.md](docs/RUNNING.md)):
