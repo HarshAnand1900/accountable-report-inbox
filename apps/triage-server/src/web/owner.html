@@ -99,11 +99,17 @@ $('prove').onclick = async () => {
         say('Anchoring the proof request on chain (Verify & Access)…');
         v1 = await post(`${base}/v1/request${claim}`);
         say('Approve the proof in your wallet…');
+        say(`Approve the proof in your wallet. Pick the account ${account.slice(0, 6)}… in the proof window.`);
         const presentation = await wallet.requestVerifiablePresentationV1({ ...v1.request, toJSON: () => v1.request });
+        // The wallet answered, so it supports V1: from here, the inbox's verdict is final (no second wallet prompt).
         say('Checking the proof and anchoring the audit record…');
-        r = await post(`${base}/v1`, { requestTx: v1.requestTx, presentation: asText(presentation) });
+        try {
+          r = await post(`${base}/v1`, { requestTx: v1.requestTx, presentation: asText(presentation) });
+        } catch (e) {
+          throw Object.assign(e, { final: true });
+        }
       } catch (e) {
-        if (v1 && /declin|reject|cancel/i.test(String(e?.message ?? e))) throw e; // the owner said no: don't ask twice
+        if (e.final || (v1 && /declin|reject|cancel/i.test(String(e?.message ?? e)))) throw e; // the owner said no: don't ask twice
         console.warn('Verify & Access (V1) failed, using the standard proof', e);
       }
     }

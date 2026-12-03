@@ -186,6 +186,9 @@ Earlier runs (the first refund predates readable memos, so the explorer shows it
 | CIS-8004: agent #1565 → key (`setExternalReference`, now Cross-Chain) | [`4d5900c4…`](https://ccdexplorer.io/testnet/transaction/4d5900c44d6ff5035e26e23b4d4278d08c02e4148cbfd664734cb5bc251574fc) |
 | CIS-8: **Ethereum** agent key (secp256k1, `ethereum-personal-sign`, `eip155:84532`) → EU reporter's account | [`2fee6270…`](https://ccdexplorer.io/testnet/transaction/2fee62706546f32c8e44356cc40352c9692bd933c7eb19c745b2f54f07760db7) |
 | CIS-8004: agent #1650 → that Ethereum key (`setExternalReference`) | [`fda4ae96…`](https://ccdexplorer.io/testnet/transaction/fda4ae961e0ea18868c356f86b740516ae218e0713c5ca298d625dbbc6c87f44) |
+| Report 12 signed with that **Ethereum key**, 2 EUDemo paid over x402 (sponsored gas) | [`f528bf9f…`](https://ccdexplorer.io/testnet/transaction/f528bf9f8ce96ffa350ac907a80c3776e278c9e23c791383afce57b228e3fe8c) |
+| Report 12 marked valid: 2 EUDemo refunded | [`d826be00…`](https://ccdexplorer.io/testnet/transaction/d826be00e410f5a01cf36c4b27c858a3f404ad48a95db34f26c73ba90182f6d7) |
+| Report 12 decision anchored (agent 1650, valid) | [`a1cd7a81…`](https://ccdexplorer.io/testnet/transaction/a1cd7a813de3cce5303c6b2c5f3aa9256d6ef4fc82e62fe814cf34f6239d7c7d) |
 | Report signed with the CIS-8 agent key, fee paid | [`7f8c77c8…`](https://ccdexplorer.io/testnet/transaction/7f8c77c8b2667fec7f3cb659b8fe32109382ce3130f809c806912c6d3eac8515) |
 
 Also shown live:
