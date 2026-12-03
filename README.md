@@ -203,8 +203,10 @@ Also shown live:
 ### Fixes sent upstream while building
 
 - **x402:** the facilitator's `/settle` could report failure for a transfer that had finalized.
-  Reported in [x402-foundation/x402#4492](https://github.com/x402-foundation/x402/issues/4492), with a fix proposed in
-  [#4497](https://github.com/x402-foundation/x402/pull/4497). The inbox works around it by confirming on-chain.
+  Reported in [x402-foundation/x402#4492](https://github.com/x402-foundation/x402/issues/4492). Our fix
+  [#4497](https://github.com/x402-foundation/x402/pull/4497) was closed after review in favor of the maintainers' fix
+  [#4496](https://github.com/x402-foundation/x402/pull/4496), which takes the same approach (open). The inbox works
+  around it by confirming on-chain.
 - **web-sdk 12.1:** `getAccountTransactionHash` leaves out the block-item-kind byte for v0 transactions, so the hash it
   computes never appears on-chain. That nearly caused a double refund in our live run. We hash `serializeBlockItem`
   instead and always keep the hash the node returns ([`chain.ts`](apps/triage-server/src/chain.ts)).
