@@ -54,6 +54,15 @@ registry which account the key is linked to (`owner_of_key`, must be `ownerAccou
 (`agent_by_external_reference`, must be the badge's agent). The x402 fee is still
 paid by the owner account.
 
+**Ethereum key instead** (the kind ERC-8004 agents on Base or Ethereum have): `AGENT_KEY_SCHEME=evm` makes `link-key.ts`
+generate (or use your 32-byte hex `AGENT_KEY`) a secp256k1 key and register it under `eip155:84532`
+(`AGENT_KEY_NAMESPACE` to change). The agent then signs like a wallet's `personal_sign`; the server recovers the key
+from the signature and runs the same two registry checks. Live: the EU reporter, agent #1650:
+
+```bash
+AGENT_KEY_SCHEME=evm ENV_FILE=.env.eur node --env-file=.env.eur apps/reporter-agent/src/link-key.ts
+```
+
 Then decide in the dashboard: **valid** refunds Dev, **junk** sends the spammer's fee to `KEEP_ACCOUNT`.
 Each decision is anchored on-chain with RegisterData; the dashboard links every transaction on CCDExplorer.
 
@@ -69,7 +78,7 @@ VPS, HTTPS, the GitHub App and giving an AI agent the inbox as an MCP tool: [DEP
 | fields per `kind` (security needs `severity`), sizes | 400 |
 | `expiresAt` in the future, at most 15 min | 401 / 400 |
 | `nonce` not used before | 409 |
-| `X-Report-Signature`: owner account's on-chain keys signed the exact submission, **or** `X-Agent-Signature`: the agent's ed25519 key signed it and CIS-8 links that key to `ownerAccount` | 401 / 403 (503 if registry down) |
+| `X-Report-Signature`: owner account's on-chain keys signed the exact submission, **or** `X-Agent-Signature`: the agent's ed25519 or Ethereum key signed it and CIS-8 links that key to `ownerAccount` | 401 / 403 (503 if registry down) |
 | badge valid (registry MCP `check_badge`, REST fallback) | 403 (503 if registry down: fail closed) |
 | badge owner == `ownerAccount` | 403 |
 | owner tier not Blocked; open reports under the tier limit (policy v2: last-10 window, duplicates count ½ toward blocking, any recent junk drops Proven) | 403 / 429 |

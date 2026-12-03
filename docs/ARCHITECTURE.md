@@ -115,6 +115,10 @@ sequenceDiagram
   I-->>O: verified for 30 days
 ```
 
+**Verify & Access (V1)**, when the wallet supports it: the owner's wallet signs a start message (no fee), the inbox
+anchors the request on chain (RegisterData) before the wallet sees it, the SDK checks the answer against that anchor
+(`VerificationAuditRecordV1.createChecked`), and an audit record (hash only) is anchored too.
+
 ## 5. Money
 
 ```mermaid

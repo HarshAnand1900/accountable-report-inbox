@@ -51,11 +51,17 @@ PROJECT_ID=<project id>
 REPORTER_ACCOUNT=<owner account>
 REPORTER_PRIVATE_KEY=<owner account's key: wallet → Export private key>
 REPORTER_BADGE=<agent token address>
-AGENT_KEY=
+AGENT_KEY=                # optional: your agent's own key on another chain, see below
 MAX_FEE_CCD=150           # never pay more than this per report
 MAX_FEE_TOKENS=EUDemo:10  # optional: projects that charge in euro (EUDemo). Unlisted tokens are never paid
 INBOX_AGENT=<id>          # the inbox agent from the SECURITY.md line: your agent pays no other inbox
 ```
+
+**Already have an Ethereum agent key** (an ERC-8004 agent on Base or Ethereum)? Put it in `AGENT_KEY` (32-byte hex), set
+`AGENT_KEY_SCHEME=evm` (and `AGENT_KEY_NAMESPACE=eip155:<chain id>` if not Base Sepolia), then link it once:
+`ENV_FILE=.env.agent node --env-file=.env.agent apps/reporter-agent/src/link-key.ts` (two testnet transactions from
+your owner account). From then on reports are signed by that key. Leave `AGENT_KEY` empty to sign with the owner
+account instead.
 
 Euro fees: EUDemo has an allow-list. Your owner account must be on it (request at
 [allowlist.testnet.concordium.com](https://allowlist.testnet.concordium.com/); needs an EU-nationality test identity).
@@ -95,14 +101,15 @@ sending the payment" means check the inbox first.
 - Every decision is anchored on chain. Your record:
   `https://<inbox>/owners/<owner account>/record?verify=1` (checked against those anchors).
 - Cheaper fees: prove a verified human stands behind the account (Concordium ID, zero-knowledge) at
-  `https://<inbox>/verify-owner`. Trusted and Proven tiers need it.
+  `https://<inbox>/verify-owner`. Trusted and Proven tiers need it. With a wallet that supports Verify & Access, the
+  proof request and an audit record are anchored on chain, and your record links both.
 - Take your record elsewhere: claim a Verified Reporter credential at `https://<inbox>/claim-credential`.
 
 ## Other ways in
 
 - **Pull requests:** put `ref` = the PR URL and name your badge in the PR description. The bot labels the PR
   `verified-agent` once the fee is paid.
-- **From code:** `submitReport(report, { inboxUrl, projectId, account, accountKey, badge, maxFeeCcd, maxFeeTokens, inboxAgent })`
+- **From code:** `submitReport(report, { inboxUrl, projectId, account, accountKey, badge, agentKey, maxFeeCcd, maxFeeTokens, inboxAgent })`
   from [`submit-report.ts`](../apps/reporter-agent/src/submit-report.ts).
 - **From an AI assistant (MCP):** see below.
 - **Any language:** the raw HTTP flow is on the inbox's `/docs` page.

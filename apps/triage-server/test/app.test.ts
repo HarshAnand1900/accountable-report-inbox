@@ -798,26 +798,40 @@ test('owner ID proof: challenge, then a proof for that account and challenge, re
   assert.ok(later.identity.expiredAt, 'says it expired, so the page can ask to renew');
 });
 
-test('owner ID proof via Verify & Access (V1): request anchored, proof checked, audit anchored, receipts on the record', async () => {
+test('owner ID proof via Verify & Access (V1): signed start, anchored request, secret ticket, audit anchored', async () => {
   const post = (path: string, body?: object) => fetch(base + path, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body ?? {}) });
-  const r = await (await post(`/owners/${DEV}/identity/v1/request`)).json();
+  const start = (account: string, by = account, ts = clock) => ({ ts, signature: { by, msg: `Accountable Report Inbox: start a Verify & Access ID proof for ${account} at ${ts}` } });
+  const anchors = () => sent.filter((s) => s.kind === 'anchor').length;
+
+  // Gas drain: nobody but the account's own wallet can make us anchor a request.
+  const before = anchors();
+  assert.equal((await post(`/owners/${DEV}/identity/v1/request`)).status, 400, 'no signature');
+  assert.equal((await post(`/owners/${DEV}/identity/v1/request`, start(DEV, SPAMMER))).status, 401, 'signed by another account');
+  assert.equal((await post(`/owners/${DEV}/identity/v1/request`, start(DEV, DEV, clock - 10 * 60_000))).status, 400, 'stale signature');
+  assert.equal(anchors(), before, 'nothing anchored for any of those');
+
+  const s1 = start(DEV);
+  const r = await (await post(`/owners/${DEV}/identity/v1/request`, s1)).json();
   assert.match(r.requestTx, /^[0-9a-f]{64}$/);
-  assert.equal(r.request.claim, 'doc');
-  assert.deepEqual(sent.filter((s) => s.kind === 'anchor').map((s) => s.hash), [r.requestTx], 'the request is anchored before the wallet sees it');
+  assert.match(r.ticket, /^[0-9a-f]{64}$/);
+  assert.equal(anchors(), before + 1, 'the request is anchored before the wallet sees it');
+  assert.equal((await post(`/owners/${DEV}/identity/v1/request`, s1)).status, 409, 'a signed start works once');
 
-  assert.equal((await post(`/owners/${SPAMMER}/v1`, {})).status, 404);
-  assert.equal((await post(`/owners/${SPAMMER}/identity/v1`, { requestTx: r.requestTx, presentation: `v1-proof-of:${SPAMMER}:${r.requestTx}` })).status, 400, "another account can't use Dev's request");
-  const r2 = await (await post(`/owners/${DEV}/identity/v1/request`)).json();
-  assert.equal((await post(`/owners/${DEV}/identity/v1`, { requestTx: r2.requestTx, presentation: 'forged' })).status, 403);
-  assert.equal((await post(`/owners/${DEV}/identity/v1`, { requestTx: r2.requestTx, presentation: `v1-proof-of:${DEV}:${r2.requestTx}` })).status, 400, 'a request works once');
-
-  const r3 = await (await post(`/owners/${DEV}/identity/v1/request`)).json();
-  const ok = await post(`/owners/${DEV}/identity/v1`, { requestTx: r3.requestTx, presentation: `v1-proof-of:${DEV}:${r3.requestTx}` });
-  assert.equal(ok.status, 200);
+  // Griefing: the request's tx hash is public on chain, but it can't cancel the owner's pending proof.
+  assert.equal((await post(`/owners/${DEV}/identity/v1`, { ticket: r.requestTx, presentation: 'garbage' })).status, 400);
+  assert.equal((await post(`/owners/${SPAMMER}/identity/v1`, { ticket: r.ticket, presentation: 'x' })).status, 400, "another account can't use Dev's ticket");
+  const ok = await post(`/owners/${DEV}/identity/v1`, { ticket: r.ticket, presentation: `v1-proof-of:${DEV}:${r.requestTx}` });
+  assert.equal(ok.status, 200, 'the owner still completes');
   const rec = await (await fetch(`${base}/owners/${DEV}/record`)).json();
   assert.equal(rec.identity.verified, true);
   const audit = sent.filter((s) => s.kind === 'anchor').at(-1)!.hash;
-  assert.deepEqual(rec.identity.onChain, { via: 'Verify & Access (V1)', request: `https://x/transaction/${r3.requestTx}`, audit: `https://x/transaction/${audit}` });
+  assert.deepEqual(rec.identity.onChain, { via: 'Verify & Access (V1)', request: `https://x/transaction/${r.requestTx}`, audit: `https://x/transaction/${audit}` });
+  assert.equal((await post(`/owners/${DEV}/identity/v1`, { ticket: r.ticket, presentation: `v1-proof-of:${DEV}:${r.requestTx}` })).status, 400, 'a ticket works once');
+
+  const r2 = await (await post(`/owners/${DEV}/identity/v1/request`, start(DEV, DEV, clock + 1))).json();
+  assert.equal((await post(`/owners/${DEV}/identity/v1`, { ticket: r2.ticket, presentation: 'forged' })).status, 403);
+  await post(`/owners/${DEV}/identity/v1/request`, start(DEV, DEV, clock + 2));
+  assert.equal((await post(`/owners/${DEV}/identity/v1/request`, start(DEV, DEV, clock + 3))).status, 429, 'at most 3 anchored requests per account per hour');
 
   // A later standard proof replaces the V1 receipts (they belong to the old proof).
   const c = await (await post(`/owners/${DEV}/identity/challenge`)).json();

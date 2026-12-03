@@ -572,8 +572,14 @@ export function createApp(deps: Deps) {
   // ---- Verify & Access (V1): same proof, but the request and an audit record are both anchored on chain ----------
   // shortcut: each V1 proof costs two RegisterData transactions of gas, so at most 20 requests per hour server-wide;
   // pending requests live in memory for 10 minutes. Upgrade with sponsored/batched anchors if real traffic comes.
-  const v1Requests = new Map<string, { account: string; claim: Claim; request: any; until: number }>();
+  // Keyed by a secret ticket only the requester gets: the request's transaction hash is public on chain, so keying by
+  // it would let anyone watching the chain post garbage and cancel an owner's pending proof.
+  const v1Requests = new Map<string, { account: string; claim: Claim; request: any; requestTx: string; until: number }>();
   let v1Window = { since: 0, n: 0 };
+  const v1PerAccount = new Map<string, number[]>(); // request times per account, last hour
+  const v1UsedSignatures = new Set<string>();
+  // What the owner's wallet signs before we pay gas to anchor anything: proof the caller controls the account.
+  const v1StartMessage = (account: string, ts: number) => `Accountable Report Inbox: start a Verify & Access ID proof for ${account} at ${ts}`;
   const anchorNow = async (data: Uint8Array) => {
     const tx = await chain.prepareAnchor(data);
     const hash = (await tx.submit()) || tx.hash;
@@ -583,17 +589,30 @@ export function createApp(deps: Deps) {
   app.post('/owners/:account/identity/v1/request', async (req, res) => {
     if (!deps.identity) return void fail(res, 404, 'ID proofs are not enabled on this inbox');
     if (tooMany(req)) return void fail(res, 429, 'Too many requests from this address; wait a minute');
+    const account = String(req.params.account);
     const t = now();
+    // Anchoring costs us gas, so only the account's own wallet may start one: a fresh, single-use signed message.
+    const { ts, signature } = req.body ?? {};
+    if (typeof ts !== 'number' || Math.abs(t - ts) > 5 * 60_000) return void fail(res, 400, 'ts (ms, within 5 minutes) and signature are required');
+    const sigKey = JSON.stringify([account, ts, signature]);
+    if (v1UsedSignatures.has(sigKey)) return void fail(res, 409, 'This signed start was already used; sign a new one');
+    if (!(await chain.verifySignature(account, v1StartMessage(account, ts), signature))) return void fail(res, 401, 'The signature is not from this account');
+    const recent = (v1PerAccount.get(account) ?? []).filter((x) => t - x < 3_600_000);
+    if (recent.length >= 3) return void fail(res, 429, 'Three anchored ID requests this hour for this account; try later or use the standard proof');
     if (t - v1Window.since > 3_600_000) v1Window = { since: t, n: 0 };
     if (v1Window.n >= 20) return void fail(res, 429, 'Too many anchored ID requests this hour; use the standard proof or try later');
+    if (v1UsedSignatures.size > 10_000) v1UsedSignatures.clear(); // entries older than 5 minutes are useless anyway
+    v1UsedSignatures.add(sigKey);
+    v1PerAccount.set(account, [...recent, t]);
     v1Window.n++;
     for (const [k, v] of v1Requests) if (v.until < t) v1Requests.delete(k);
     const claim: Claim = req.query.claim === 'age' ? 'age' : 'doc';
     try {
       let tx = '';
       const request = await deps.identity.requestV1(claim, siteOf(req), async (d) => (tx = await anchorNow(d)));
-      v1Requests.set(tx, { account: String(req.params.account), claim, request, until: t + 10 * 60_000 });
-      res.json({ request, requestTx: tx, explorer: txLink(tx) });
+      const ticket = randomBytes(32).toString('hex');
+      v1Requests.set(ticket, { account, claim, request, requestTx: tx, until: t + 10 * 60_000 });
+      res.json({ request, ticket, requestTx: tx, explorer: txLink(tx) });
     } catch (e) {
       fail(res, 502, `Could not anchor the request: ${(e as Error).message}`);
     }
@@ -601,14 +620,14 @@ export function createApp(deps: Deps) {
   app.post('/owners/:account/identity/v1', async (req, res) => {
     if (!deps.identity) return void fail(res, 404, 'ID proofs are not enabled on this inbox');
     const account = String(req.params.account);
-    const { requestTx, presentation } = req.body ?? {};
-    const issued = typeof requestTx === 'string' ? v1Requests.get(requestTx) : undefined;
+    const { ticket, presentation } = req.body ?? {};
+    const issued = typeof ticket === 'string' ? v1Requests.get(ticket) : undefined;
     if (!issued || issued.until < now() || issued.account !== account) return void fail(res, 400, 'Unknown or expired request; start again');
-    v1Requests.delete(requestTx); // one use, whatever the outcome
+    v1Requests.delete(ticket); // one use, whatever the outcome
     if (typeof presentation !== 'string' || presentation.length > 200_000) return void fail(res, 400, 'presentation (JSON string) is required');
     const r = await deps.identity.verifyV1(account, issued.request, presentation, anchorNow);
     if ('error' in r) return void fail(res, 403, r.error);
-    db.setOwnerIdentity(account, r.issuer, now(), issued.claim, requestTx, r.auditTx);
+    db.setOwnerIdentity(account, r.issuer, now(), issued.claim, issued.requestTx, r.auditTx);
     res.json({ ownerAccount: account, identity: identityOf(account) });
   });
 

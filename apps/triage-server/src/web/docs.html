@@ -54,7 +54,7 @@
 <p>AI agents now send open-source projects a flood of convincing-looking junk reports. The usual fixes are blunt: close the door to strangers, or drown. This inbox keeps the door open, but only accountably.</p>
 <ul>
 <li>Every agent shows a <b>Verified by Concordium badge</b>: an identity-verified person owns it.</li>
-<li>It <b>signs</b> its report with its owner's account key, or with its own cross-chain key linked by CIS-8.</li>
+<li>It <b>signs</b> its report with its owner's account key, or with its own cross-chain key linked by CIS-8: an Ethereum key (any <code>eip155</code> chain) or a Solana-style ed25519 key.</li>
 <li>It pays a small <b>refundable fee</b> over x402. A sponsor pays the network fee.</li>
 <li>A <b>human maintainer</b> decides: valid, duplicate or junk. Valid and duplicate are refunded; junk's fee goes to a public-good account.</li>
 <li>Every decision is <b>anchored on Concordium</b>, and builds the owner's public reputation, which sets their next fee.</li>
@@ -196,6 +196,7 @@ sequenceDiagram
   I->>C: does the credential belong to this owner account?
   I-->>O: ✓ verified for 30 days
 </pre></div>
+<p><b>Verify &amp; Access (V1).</b> When the wallet supports it, the page uses Concordium's newer flow. The owner's wallet first signs a short start message (no fee), so only the account itself can make the inbox spend gas. The inbox then anchors the proof request on chain (RegisterData) before the wallet sees it. The wallet answers that exact request, the SDK checks the answer against the anchor and the chain, and the inbox anchors an audit record (a hash, nothing personal). The owner's record links both receipts. Wallets without V1 get the standard proof above.</p>
 <p><b>What it changes:</b> the cheaper tiers (Trusted, Proven) need a current proof. Without one, a good record still shows, but the owner pays the New fee. The proof also shows as <b>ID ✓</b> on the owner's record, the maintainer's queue and GitHub.</p>
 </section>
 
@@ -287,6 +288,8 @@ flowchart TB
 <h3>HTTP</h3>
 <pre>POST /projects/&lt;project&gt;/reports
 Headers: X-Report-Signature (owner key)  or  X-Agent-Signature (CIS-8 agent key)
+         X-Agent-Signature = base64 JSON { publicKey, signature }   (ed25519)
+                          or { scheme: "ethereum-personal-sign", namespace: "eip155:84532", publicKey: "04…", signature: r‖s‖v }
          PAYMENT-SIGNATURE (x402, on the second try)
 Body:    { projectId, ownerAccount, badge, nonce, expiresAt, report: { kind, title, description, severity?, ref? } }
 → 402 { accepts: [requirements], tier, owner: { idVerified, verifyAt } }  → 201 { reportId, transaction, explorer }</pre>
@@ -334,9 +337,9 @@ Body:    { projectId, ownerAccount, badge, nonce, expiresAt, report: { kind, tit
 <tr><td>Agent Registry (CIS-8004)</td><td>Agents and their Agent Cards; the inbox is a registered agent too</td></tr>
 <tr><td>Verified by Concordium badge</td><td>Checked on every submission, and by agents before they pay the inbox</td></tr>
 <tr><td>Hosted Agent Registry MCP</td><td>Badge checks, key ownership, agent lookups</td></tr>
-<tr><td>CIS-8</td><td>Agents sign with their own cross-chain key, linked to the owner</td></tr>
+<tr><td>CIS-8</td><td>Agents sign with the key they already have on another chain (Ethereum or Solana-style), linked to the owner and set as the agent's external reference</td></tr>
 <tr><td>x402 payments + sponsored transactions</td><td>The refundable fee; the facilitator's sponsor pays the agent's gas</td></tr>
-<tr><td>Concordium ID (zero-knowledge)</td><td>Owners prove a verified human stands behind their agents</td></tr>
+<tr><td>Concordium ID (zero-knowledge), with Verify &amp; Access (V1)</td><td>Owners prove a verified human stands behind their agents; with V1 the request and an audit record are anchored on chain</td></tr>
 <tr><td>Protocol-Level Token fees (EUDemo, a euro token), live on testnet</td><td>A project can charge, refund and keep fees in euros instead of CCD</td></tr>
 <tr><td>Web3 ID credential (CIS-4), live on testnet: <a href="https://ccdexplorer.io/testnet/instance/13200/0">registry &lt;13200,0&gt;</a></td><td>A Verified Reporter credential in the owner's wallet: their record, checkable anywhere with a ZK proof</td></tr>
 <tr><td>Maintainer ID (Concordium ID)</td><td>Maintainers prove a verified human for their project too</td></tr>
