@@ -99,6 +99,15 @@ Decision answers:
 | `GET /auth/me` | `{ login, projects, installUrl }` when logged in, `401` when not, `404` when GitHub login is off |
 | `POST /auth/logout` | Ends the session |
 
+## Judges' demo (when `DEMO_AGENT_*` is set)
+
+| Route | Does |
+|---|---|
+| `GET /judges/demo` | `{ enabled, runsLeftToday, project }`; `404` when the demo is off |
+| `POST /judges/run` | The demo agent sends a real paid report to the demo project. Returns `{ ticket, reportId, steps, paid, payment }`. `429` while another run is going, more than once per visitor every 3 minutes, or past the daily cap |
+| `GET /judges/report/:ticket` | The maintainer's view of that report: text, badge, signature, fee and links |
+| `POST /judges/decide` | `{ ticket, decision }`: the same answers as the maintainer decision route, for that report only |
+
 ## Pages
 
 `/` (landing), `/app` (maintainer app and public Explore), `/docs` (explainer with diagrams), `/verify-owner` (ID

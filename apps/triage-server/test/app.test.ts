@@ -10,6 +10,7 @@ import { openDb, type Db } from '../src/db.ts';
 import type { BadgeVerdict } from '../src/registry.ts';
 import { signedMessage, type Report, type Submission } from '../../../packages/shared/submission.ts';
 import { evmSign } from '../../reporter-agent/src/submit-report.ts';
+import { judgeDemo } from '../src/judges.ts';
 
 const PAY_TO = '3triageAccount';
 const KEEP = '3publicGoodAccount';
@@ -59,6 +60,7 @@ let events: string[] = []; // what adapters (e.g. GitHub) were told
 let db: Db;
 let base: string;
 let expireOld: () => Promise<number[]>;
+let app: ReturnType<typeof createApp>['app'];
 const servers: { close(): void }[] = [];
 
 beforeEach(async () => {
@@ -91,7 +93,7 @@ beforeEach(async () => {
       return keyOwners[publicKeyHex] ?? null;
     },
     facilitator: { verify: async () => verifyReply, settle: async () => settleReply },
-    config: { payTo: PAY_TO, network: 'ccd:test', feePayer: 'sponsor', adminToken: TOKEN, keepAccount: KEEP, explorer: 'https://x', payoutWaitMs: 0, trustedProjects: ['demo'], euroToken: 'EUDemo' },
+    config: { payTo: PAY_TO, network: 'ccd:test', feePayer: 'sponsor', adminToken: TOKEN, keepAccount: KEEP, explorer: 'https://x', payoutWaitMs: 0, trustedProjects: ['demo'], euroToken: 'EUDemo', demoProject: { id: 'judge-demo', account: DEV } },
     now: () => clock,
     onEvent: (e) => void events.push(`${e.type}:${e.report.id}:${e.report.status}`),
     sessionProjects: (req) => (req.header('Cookie') === 'session=demo-maintainer' ? ['demo'] : []),
@@ -111,6 +113,7 @@ beforeEach(async () => {
     },
   });
   expireOld = made.expireOld;
+  app = made.app;
   const server = made.app.listen(0);
   servers.push(server);
   await new Promise((r) => server.once('listening', r));
@@ -997,4 +1000,49 @@ test('credential documents keep the on-chain registry address after the site mov
   assert.equal(info.schemaUrl, 'https://old.example/credential/JsonSchema2023-verified-reporter.json');
   const schema = await (await fetch(`${url}/credential/JsonSchema2023-verified-reporter.json`)).json();
   assert.equal(schema.$id, info.schemaUrl);
+});
+
+test("judges' demo: only the demo agent submits there, never blocked or limited; a judge decides only their own run", async () => {
+  db.addProject('judge-demo', "Judges' demo");
+  db.setProjectToken('judge-demo', sha256('demo-tok'));
+  const path = '/projects/judge-demo/reports';
+  assert.equal((await submit(submission({ projectId: 'judge-demo', ownerAccount: SPAMMER, badge: 'spamBadge' }), { path })).status, 403, 'other owners are refused');
+
+  judgeDemo(app, {
+    projectId: 'judge-demo', inboxUrl: base, adminToken: 'demo-tok', explorer: 'https://x', db, checkBadge: lastDeps.checkBadge,
+    perVisitorMs: 0, runsPerDay: 4, now: () => clock, // the refused parallel run does not count
+    submit: async (_report, log) => {
+      log('signed by the demo agent');
+      settleReply = { ...settleReply, transaction: randomUUID().replace(/-/g, '').padEnd(64, '0') };
+      const s = await submit(submission({ projectId: 'judge-demo' }), { pay: true, path });
+      return { ok: s.status === 201, status: s.status, body: s.body };
+    },
+  });
+  const post = async (p: string, body: object = {}) => {
+    const r = await fetch(base + p, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
+    return { status: r.status, body: await r.json() };
+  };
+
+  const both = await Promise.all([post('/judges/run'), post('/judges/run')]);
+  assert.deepEqual(both.map((r) => r.status).sort(), [200, 429], 'one run at a time (one demo account nonce)');
+  const first = both.find((r) => r.status === 200)!.body;
+  assert.deepEqual(first.steps, ['signed by the demo agent']);
+
+  const view = await (await fetch(`${base}/judges/report/${first.ticket}`)).json();
+  assert.equal(view.report.id, first.reportId);
+  assert.equal(view.agent.badgeValidNow, true);
+  assert.equal((await fetch(`${base}/judges/report/nope`)).status, 404);
+  assert.equal((await post('/judges/decide', { ticket: 'nope', decision: 'valid' })).status, 404, 'no ticket, no decision');
+
+  // Junk three times: the demo agent is still never blocked, and nothing counts on the owner's real record.
+  for (const ticket of [first.ticket, (await post('/judges/run')).body.ticket, (await post('/judges/run')).body.ticket]) {
+    const d = await post('/judges/decide', { ticket, decision: 'junk' });
+    assert.equal(d.body.complete, true);
+  }
+  assert.equal(sent.filter((s) => s.kind === 'transfer' && s.to === KEEP).length, 3, 'junk fees went to the public-good account');
+  assert.equal((await post('/judges/decide', { ticket: first.ticket, decision: 'valid' })).status, 409, 'a decision is final');
+  assert.equal((await post('/judges/run')).status, 200, 'not blocked after 3 junk');
+  assert.equal((await post('/judges/run')).status, 429, 'daily cap');
+  const record = await (await fetch(`${base}/owners/${DEV}/record`)).json();
+  assert.deepEqual([record.validCount, record.junkCount], [0, 0], 'the demo project is not trusted: no reputation effect');
 });

@@ -154,6 +154,35 @@ TRUSTED_ANCHORERS=<new triage account>,<old triage account>   # only if you move
 The server checks at start that the token has 6 decimals. If `PAY_TO_ACCOUNT` changed, register a badged agent for it
 (agentcards.site/claim): agents refuse to pay an account without one, and the server warns at start.
 
+## 7. Optional: "Try both sides" for judges
+
+Lets a visitor of `/judges` send a real paid report as a demo agent and then decide it as the maintainer. Each run is
+real on testnet: the demo agent pays 50 CCD over x402 into a separate `judge-demo` project, and the visitor's Valid
+refunds it or Junk sends it to `KEEP_ACCOUNT`, followed by the on-chain record.
+
+1. In the wallet, make a **new account** just for this (same identity is fine). Give it test CCD from the faucet.
+2. Claim a badge for it at [agentcards.site/claim](https://agentcards.site/claim). Note the badge's token address.
+3. On the VPS, install the agent SDK's packages once: `cd ~/accountable-report-inbox/apps/reporter-agent && npm ci`.
+4. Add to the VPS `.env`, then `sudo systemctl restart report-inbox`:
+   ```
+   DEMO_AGENT_ACCOUNT=<the new account's address>
+   DEMO_AGENT_KEY=<its private key: wallet → Export private key>
+   DEMO_AGENT_BADGE=<its badge token address>
+   DEMO_RUNS_PER_DAY=30
+   ```
+5. Open `/judges`: step 2 "Try both sides" appears.
+
+Guardrails:
+- Only that account may submit to `judge-demo`. It always pays the New fee and has no open-report limit, so judges'
+  Junk clicks never block it.
+- `judge-demo` isn't a trusted project, so its decisions never count toward anyone's reputation.
+- One run at a time, one run per visitor every 3 minutes, `DEMO_RUNS_PER_DAY` runs a day. A visitor can decide only the
+  report their own click created (a secret ticket, 2 hours).
+
+Cost per run: about 10 CCD of triage gas for the refund or junk transfer and the record. On Junk, the demo account also
+loses its 50 CCD fee. Keep both accounts topped up. A run nobody decides is refunded by the 30-day job. A restart ends
+open tickets; those reports wait for that refund.
+
 ## Operating notes
 
 - Back up `apps/triage-server/data/triage.db` (reports and records). The anchors on-chain are the public backup of

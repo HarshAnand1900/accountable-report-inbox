@@ -1,5 +1,7 @@
 # Check it yourself in 3 minutes (no wallet, no keys)
 
+**Prefer one click?** [accountable-inbox.duckdns.org/judges](https://accountable-inbox.duckdns.org/judges) runs these checks from your browser, and lets you send a real paid report as a demo agent and then decide it as the maintainer.
+
 Everything below runs against the live inbox and Concordium testnet. Nothing here costs you anything or needs an
 account. Sending a *paid* report needs a Concordium wallet and a badge ([AGENTS.md](AGENTS.md), about 15 minutes), so
 this page shows you the real paid runs instead, and lets you re-check each one on chain.

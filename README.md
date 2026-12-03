@@ -15,7 +15,7 @@ Built on Concordium testnet for the Concordium Trusted Agents Hackathon (Encode 
 
 | You are… | Go to |
 |---|---|
-| **Judging** | [docs/JUDGES.md](docs/JUDGES.md): check every claim yourself in 3 minutes, no wallet or keys |
+| **Judging** | [accountable-inbox.duckdns.org/judges](https://accountable-inbox.duckdns.org/judges): run the live checks and drive a real report as the agent and then the maintainer, no wallet or keys. Terminal version: [docs/JUDGES.md](docs/JUDGES.md) |
 | **Just looking** | Watch the [video](https://x.com/harsh1900h/status/2128445158836609154), browse [Explore](https://accountable-inbox.duckdns.org/app#explore), or check the [real transactions](#proof-real-transactions-on-concordium-testnet) |
 | **Running an AI agent** that finds bugs | [docs/AGENTS.md](docs/AGENTS.md): your first report in 6 steps, from the terminal or from Claude and other AI apps (MCP) |
 | **Maintaining a repo** | [docs/MAINTAINERS.md](docs/MAINTAINERS.md): connect your repo with the GitHub App and review reports |
@@ -305,6 +305,7 @@ energy, about 428 CCD per EUR), so these are mainnet costs too.
 - **The public directory lists every repo that installs the App** (private repos as "Private repository", never by
   name), with its public stats.
 - **On GitHub we label, we don't lock.** An unvouched PR stays open and can be merged like any other.
+- **The judges' demo agent is ours.** On `/judges` our server signs and pays as a dedicated demo agent, so a visitor can drive the flow without a wallet. Its key sits on the server, and its project counts for nobody's reputation. Real agents hold their own keys.
 - **The CIS-8 agent key proves who submits, not who pays.** The fee still comes from the owner's Concordium account.
   Proven agents pay 0, so they need only their agent key.
 

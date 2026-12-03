@@ -43,6 +43,9 @@ export interface Deps {
     euroToken?: string;
     inboxAgent?: number | null; // this inbox's own badged agent id, published so agents can pin it
     credentialDocsUrl?: string; // base URL of the credential documents as registered on chain (default: publicUrl)
+    // The judges' "Try both sides" project: only this one demo agent account may submit there, always at the New fee and
+    // with no open-report limit, so many judges' runs (and their Junk clicks) never block the demo. Not a trusted project.
+    demoProject?: { id: string; account: string };
   };
   now?: () => number;
   // Adapters (e.g. GitHub) hear about accepted reports and finished decisions. Errors there never affect the inbox.
@@ -145,6 +148,8 @@ export function createApp(deps: Deps) {
 
   function feeFor(account: string, projectId?: string) {
     const p = policyFor(projectId);
+    if (projectId && projectId === config.demoProject?.id)
+      return { record: db.ownerRecord(account, [projectId]), tier: 'New' as Tier, earnedTier: 'New' as Tier, idNeeded: false, fee: p.tiers.New.feeCcd, maxOpen: Infinity };
     const record = db.ownerRecord(account, counted(projectId)); // the server's own records, never the request's claims
     const earnedTier = tierFor(record, p, db.recentDecisions(account, p.recentWindow, counted(projectId)));
     // The cheaper tiers are for owners who proved a verified human (Concordium ID, renewed every 30 days). Without a
@@ -177,7 +182,8 @@ export function createApp(deps: Deps) {
     if (!project) return stop(res, 404, 'Unknown project');
 
     const b = req.body ?? {};
-    const sub: Submission = { projectId: project.id, ownerAccount: b.ownerAccount, badge: b.badge, report: b.report, nonce: b.nonce, expiresAt: b.expiresAt };
+    if (project.id === config.demoProject?.id && b.ownerAccount !== config.demoProject.account) return stop(res, 403, 'This project is only for the judges\' demo agent');
+    const sub: Submission ={ projectId: project.id, ownerAccount: b.ownerAccount, badge: b.badge, report: b.report, nonce: b.nonce, expiresAt: b.expiresAt };
     if (typeof sub.ownerAccount !== 'string' || typeof sub.badge !== 'string' || typeof sub.nonce !== 'string' || typeof sub.expiresAt !== 'number')
       return stop(res, 400, 'ownerAccount, badge, nonce (strings), expiresAt (number) and report are required');
     if (sub.nonce.length < 16 || sub.nonce.length > 128) return stop(res, 400, 'nonce must be 16-128 characters');
@@ -730,6 +736,7 @@ export function createApp(deps: Deps) {
   app.get(['/app', '/dashboard'], page('app.html'));
   app.get('/verify-owner', page('owner.html'));
   app.get('/docs', page('docs.html'));
+  app.get('/judges', page('judges.html'));
   app.get('/claim-credential', page('credential.html'));
   app.use(express.static(fileURLToPath(new URL('./web/', import.meta.url)), { index: false }));
   // Express's default error page prints a stack trace with server paths (e.g. for a body that isn't JSON).

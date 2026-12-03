@@ -3,7 +3,9 @@
 import { readFile } from 'node:fs/promises';
 import { mkdirSync, readFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
+import { randomBytes } from 'node:crypto';
 import { createApp, sha256 } from './app.ts';
+import { judgeDemo } from './judges.ts';
 import { concordiumChain } from './chain.ts';
 import { openDb } from './db.ts';
 import { githubAdapter } from './github.ts';
@@ -96,6 +98,18 @@ const github = process.env.GITHUB_APP_ID
     })
   : null;
 
+// Optional judges' "Try both sides" demo (see docs/DEPLOY.md): a dedicated demo agent account sends real paid reports to
+// its own untrusted project. Off unless all three DEMO_AGENT_* lines are set.
+const DEMO = process.env.DEMO_AGENT_ACCOUNT && process.env.DEMO_AGENT_KEY && process.env.DEMO_AGENT_BADGE
+  ? { id: env('DEMO_PROJECT_ID', 'judge-demo'), account: process.env.DEMO_AGENT_ACCOUNT, key: process.env.DEMO_AGENT_KEY, badge: process.env.DEMO_AGENT_BADGE }
+  : null;
+const DEMO_TOKEN = randomBytes(24).toString('hex');
+if (DEMO) {
+  db.addProject(DEMO.id, 'Judges\' demo (try both sides)');
+  db.setProjectToken(DEMO.id, sha256(DEMO_TOKEN));
+  db.setProjectFees(DEMO.id, { New: 50, Trusted: 50, Proven: 0 }); // the lowest fee the policy allows
+}
+
 const { app, expireOld } = createApp({
   onEvent: github?.onEvent,
   mountRaw: github?.mount,
@@ -127,15 +141,33 @@ const { app, expireOld } = createApp({
     euroToken: EURO_TOKEN,
     inboxAgent: INBOX_AGENT,
     credentialDocsUrl: process.env.CREDENTIAL_DOCS_URL || undefined,
+    demoProject: DEMO ? { id: DEMO.id, account: DEMO.account } : undefined,
   },
 });
+
+const PORT = Number(process.env.PORT ?? 3000);
+if (DEMO) {
+  // The demo agent uses the same SDK as any outside agent (needs apps/reporter-agent's npm ci).
+  const { submitReport } = await import('../../reporter-agent/src/submit-report.ts');
+  judgeDemo(app, {
+    projectId: DEMO.id,
+    inboxUrl: `http://127.0.0.1:${PORT}`,
+    adminToken: DEMO_TOKEN,
+    explorer: env('EXPLORER_URL', 'https://ccdexplorer.io/testnet'),
+    db,
+    checkBadge: registryClient(env('REGISTRY_URL', 'https://agent-registry-mcp.concordium.com/'), 'testnet'),
+    runsPerDay: Number(process.env.DEMO_RUNS_PER_DAY ?? 30),
+    submit: (report, log) =>
+      submitReport(report, { inboxUrl: `http://127.0.0.1:${PORT}`, projectId: DEMO.id, account: DEMO.account, accountKey: DEMO.key, badge: DEMO.badge, inboxAgent: INBOX_AGENT ?? undefined, maxFeeCcd: 50, log,
+        maxJunkRate: 1 }), // judges are invited to click Junk here, so this project's junk rate says nothing
+  });
+}
 
 // Hourly: auto-refund reports with no decision after 30 days, and finish any decision interrupted by a restart.
 const runExpiry = () => expireOld().catch((e) => console.error('expiry job failed:', e));
 setInterval(runExpiry, 60 * 60_000);
 void runExpiry();
 
-const PORT = Number(process.env.PORT ?? 3000);
 app.listen(PORT, () => {
   console.log(`triage server listening on http://localhost:${PORT} (dashboard: /dashboard)`);
 });
