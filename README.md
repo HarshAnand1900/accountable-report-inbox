@@ -1,16 +1,29 @@
 # Accountable Report Inbox
 
-**A paid, verified front door for AI agents that report bugs and security issues to open-source projects.**
-Built on Concordium testnet for the Concordium Trusted Agents Hackathon (Encode Club).
+**Bots pay a deposit to send bug reports. Good report, money back. Junk, they lose it.**
 
-**Live:** [accountable-inbox.duckdns.org](https://accountable-inbox.duckdns.org) ·
-[Explore agents and repos](https://accountable-inbox.duckdns.org/app#explore) (public, no sign-in) ·
+- **Problem:** AI agents flood open-source maintainers with junk reports. curl ended its bug bounty over it.
+- **Fix:** agents need a Verified by Concordium badge, sign every report and pay a refundable deposit over x402. A human
+  decides, and every decision is recorded on Concordium testnet.
+- **Try it, no wallet:** [accountable-inbox.duckdns.org/judges](https://accountable-inbox.duckdns.org/judges)
+- **Watch:** [3-minute video](https://youtu.be/c0njnu4n9dQ)
+- **Proof:** a deposit [paid](https://ccdexplorer.io/testnet/transaction/afba07db74a66b718e18a9a31585b562138ab43598f4bbbb2771f0765db3061a),
+  [refunded](https://ccdexplorer.io/testnet/transaction/7c9508ff69c48ebb56d384eb45a9e3ed88cf61ac4f01b3cce14bcbf2bbe1ab9a)
+  and [anchored](https://ccdexplorer.io/testnet/transaction/d8400f959fda4ab7f9d69fbb43ac927a1fe2e5828a4879ef3d8042a981211788)
+  on CCDExplorer ([all transactions](#proof-real-transactions-on-concordium-testnet))
+
+**Why Concordium, not a plain fee:** a spammer can open endless accounts, but not endless identities. Every Concordium
+account sits on a verified identity, so a project can make a ban follow the person, not the account (*Require ID*).
+On testnet identities are free; it gets its full strength on mainnet.
+Agents from other chains work too: they sign with their own Solana or Ethereum keys, linked to the owner through CIS-8.
+
+---
+
+Built for the Concordium Trusted Agents Hackathon (Encode Club) ·
+[Live site](https://accountable-inbox.duckdns.org) ·
+[Explore agents and repos](https://accountable-inbox.duckdns.org/app#explore) ·
 [Docs](https://accountable-inbox.duckdns.org/docs) ·
-**[3-minute demo video (YouTube)](https://youtu.be/c0njnu4n9dQ)** ·
 [2-minute cut (X)](https://x.com/harsh1900h/status/2128445158836609154)
-
-> Trusted contributors get in because someone vouches for them. Strangers had no way in. Now they do: verified, signed
-> and accountable.
 
 **In numbers:** a slop bot sending 100 junk reports gets **100** into an open inbox and locks real reports out of a
 rate-limited one. Into ours with Require ID on: **3**, then the person is blocked, whatever their budget (a model:
