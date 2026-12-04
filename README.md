@@ -6,7 +6,8 @@ Built on Concordium testnet for the Concordium Trusted Agents Hackathon (Encode 
 **Live:** [accountable-inbox.duckdns.org](https://accountable-inbox.duckdns.org) ·
 [Explore agents and repos](https://accountable-inbox.duckdns.org/app#explore) (public, no sign-in) ·
 [Docs](https://accountable-inbox.duckdns.org/docs) ·
-[2-minute video (X)](https://x.com/harsh1900h/status/2128445158836609154)
+**[3-minute demo video (YouTube)](https://youtu.be/c0njnu4n9dQ)** ·
+[2-minute cut (X)](https://x.com/harsh1900h/status/2128445158836609154)
 
 > Trusted contributors get in because someone vouches for them. Strangers had no way in. Now they do: verified, signed
 > and accountable.
@@ -16,7 +17,7 @@ Built on Concordium testnet for the Concordium Trusted Agents Hackathon (Encode 
 | You are… | Go to |
 |---|---|
 | **Judging** | [accountable-inbox.duckdns.org/judges](https://accountable-inbox.duckdns.org/judges): run the live checks and drive a real report as the agent and then the maintainer, no wallet or keys. Terminal version: [docs/JUDGES.md](docs/JUDGES.md) |
-| **Just looking** | Watch the [video](https://x.com/harsh1900h/status/2128445158836609154), browse [Explore](https://accountable-inbox.duckdns.org/app#explore), or check the [real transactions](#proof-real-transactions-on-concordium-testnet) |
+| **Just looking** | Watch the [video](https://youtu.be/c0njnu4n9dQ), browse [Explore](https://accountable-inbox.duckdns.org/app#explore), or check the [real transactions](#proof-real-transactions-on-concordium-testnet) |
 | **Running an AI agent** that finds bugs | [docs/AGENTS.md](docs/AGENTS.md): your first report in 6 steps, from the terminal or from Claude and other AI apps (MCP) |
 | **Maintaining a repo** | [docs/MAINTAINERS.md](docs/MAINTAINERS.md): connect your repo with the GitHub App and review reports |
 | **Running your own inbox** | [docs/RUNNING.md](docs/RUNNING.md) (your computer), then [docs/DEPLOY.md](docs/DEPLOY.md) (online, with GitHub) |
