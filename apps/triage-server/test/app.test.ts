@@ -739,12 +739,27 @@ test('person-level bans: accounts proven with the same document share one record
   assert.equal((await prove(DEV, 'person', 'D777')).status, 200);
   verifyReply.payer = settleReply.payer = DEV;
   assert.equal((await submit(submission())).status, 402, 'linked owners go on to the fee');
-  // The open-report limit follows the person too: a second account can't add another open report.
-  settleReply = { ...settleReply, transaction: 'd'.repeat(64) };
-  await paidReport();
+  // The open-report limit follows the person too, even for two accounts paying at the same moment.
   const DEV2 = '3devSecondAccount';
   badges.dev2Badge = { valid: true, ownerAccount: DEV2, agentId: 1602, issues: [], via: 'mcp' };
   assert.equal((await prove(DEV2, 'person', 'D777')).status, 200);
+  const { verify, settle } = lastDeps.facilitator;
+  let n = 0;
+  lastDeps.facilitator.verify = async (p: any) => ({ isValid: true, payer: p.payer });
+  lastDeps.facilitator.settle = async (p: any) => {
+    await new Promise((r) => setTimeout(r, 50)); // a real settle takes seconds
+    return { ...settleReply, payer: p.payer, transaction: String(++n).padStart(64, 'e') };
+  };
+  const paidBy = (ownerAccount: string, badge: string) => {
+    const s = submission({ ownerAccount, badge });
+    const headers = { 'Content-Type': 'application/json', 'X-Report-Signature': sign(s), 'PAYMENT-SIGNATURE': Buffer.from(JSON.stringify({ payer: ownerAccount })).toString('base64') };
+    return fetch(`${base}/projects/demo/reports`, { method: 'POST', headers, body: JSON.stringify(s) }).then((r) => r.status);
+  };
+  try {
+    assert.deepEqual((await Promise.all([paidBy(DEV, 'devBadge'), paidBy(DEV2, 'dev2Badge')])).sort(), [201, 429]);
+  } finally {
+    Object.assign(lastDeps.facilitator, { verify, settle });
+  }
   assert.equal((await submit(submission({ ownerAccount: DEV2, badge: 'dev2Badge' }))).status, 429);
   clock += 31 * 24 * 60 * 60_000;
   assert.equal((await submit(submission())).status, 403, 'the proof must be current');

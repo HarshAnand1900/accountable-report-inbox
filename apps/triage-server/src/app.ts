@@ -245,7 +245,7 @@ export function createApp(deps: Deps) {
     if (fee === null) return stop(res, 403, 'This owner is blocked');
     // A report is stored only after the seconds-long settle, so requests still in flight hold a slot too; otherwise
     // parallel requests could each pass the limit. The check and the claim run with no await between them.
-    const key = `${sub.ownerAccount} ${sub.projectId}`;
+    const key = `${db.samePerson(sub.ownerAccount).sort()[0]} ${sub.projectId}`; // per person, like the limit itself
     if (db.openReports(sub.ownerAccount, sub.projectId) + (claimed.get(key) ?? 0) >= maxOpen)
       return stop(res, 429, `Too many open reports for tier ${tier} (max ${maxOpen}); wait for a decision`);
     if (storing || fee === 0) {
