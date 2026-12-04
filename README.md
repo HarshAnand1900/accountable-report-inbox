@@ -228,6 +228,8 @@ More runs (fees were 2–5 CCD then; the first refund predates readable memos, s
 | Owner ID proof via **Verify & Access (V1)**: proof request anchored before the wallet sees it (CCDVRA) | [`7deffcc8…`](https://ccdexplorer.io/testnet/transaction/7deffcc8132c5f7d4eee35537ec4c525969595fdb4114cf90809369eb5bddb0d) |
 | Same proof verified by the SDK, audit record anchored (CCDVAA, hash only) | [`c5e71944…`](https://ccdexplorer.io/testnet/transaction/c5e7194435d1887f2db9254b0c734f41e59bded4f227e9446bd971e0f5ae13c0) |
 | Report 15: 1 **EURQ** (regulated euro stablecoin) paid over x402, sponsored gas, Trusted tier, Ethereum-key signature | [`7e016c19…`](https://ccdexplorer.io/testnet/transaction/7e016c19107eda0f777a63eda53cde16fccafecaa617b1b19ae6bfd6d747da00) |
+| Report 15 marked valid: 1 EURQ refunded as a token transfer | [`4c6d5bf2…`](https://ccdexplorer.io/testnet/transaction/4c6d5bf2874fd57931600b8165b06e80d0f71ee64008c983bca4e4576652a859) |
+| Report 15 decision anchored | [`e8498cc3…`](https://ccdexplorer.io/testnet/transaction/e8498cc32e629cfacd862c5230581f74b4f9cd75cb68bccb0b3e7b1a022b36db) |
 | First Verified Reporter credential registered in the CIS-4 registry (3 valid, 0 junk, Trusted) | [`2cf1b68d…`](https://ccdexplorer.io/testnet/transaction/2cf1b68d0be879cf76a33d253eaf25d9263d40750302fc1f12012dfaa17d8203) |
 
 Also shown live:

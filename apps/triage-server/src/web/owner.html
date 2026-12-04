@@ -61,7 +61,10 @@ if (project) {
 const say = (text, cls = '') => { $('status').style.color = cls === 'bad' ? 'var(--bad)' : cls === 'ok' ? 'var(--ok)' : ''; $('status').textContent = text; };
 
 async function post(path, body) {
-  const res = await fetch(path, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body ?? {}) });
+  // Maintainers who signed in to the app with a token (not GitHub) carry it here too (same tab, set by /app).
+  let token = '';
+  try { token = project ? sessionStorage.getItem('token') || '' : ''; } catch {}
+  const res = await fetch(path, { method: 'POST', headers: { 'Content-Type': 'application/json', ...(token ? { Authorization: 'Bearer ' + token } : {}) }, body: JSON.stringify(body ?? {}) });
   const json = await res.json().catch(() => ({}));
   if (!res.ok) throw new Error(json.error || res.statusText);
   return json;
