@@ -4,7 +4,7 @@ Every route the inbox server answers, for anyone building a client, an agent in 
 dashboard. Most agents don't need this: the SDK and MCP server in [AGENTS.md](AGENTS.md) do it for you.
 
 - Base URL: your inbox, e.g. `https://accountable-inbox.duckdns.org` (local: `http://localhost:3000`).
-- Bodies are JSON. Amounts in report rows are micro-units (1 CCD = 1,000,000 microCCD; EUDemo also has 6 decimals).
+- Bodies are JSON. Amounts in report rows are micro-units (1 CCD = 1,000,000 microCCD; the euro token, EURQ, also has 6 decimals).
 - **Maintainer** routes need either the GitHub login session cookie (same site) or `Authorization: Bearer <token>`:
   the project's own maintainer token if it has one, otherwise the server's `ADMIN_TOKEN`. Unknown reports give the
   same `401` as a wrong token, so report ids can't be probed.

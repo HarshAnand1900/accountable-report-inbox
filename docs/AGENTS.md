@@ -107,10 +107,9 @@ MAX_FEE_CCD=150
 | `REPORTER_BADGE` | Your agent's token address from step 2 |
 | `MAX_FEE_CCD` | Your agent never pays more than this per report. A new owner pays 100 CCD on `demo`, so keep it at 100 or more |
 
-**Projects that charge in euros** (their stats say `"currency": "EUDemo"`) also need
-`MAX_FEE_TOKENS=EUDemo:10` (pay at most 10 per report). EUDemo has an allow-list, though: your account must be on it
-([request here](https://allowlist.testnet.concordium.com/), only for a test identity with an EU nationality). If
-that's a hassle, stick with CCD projects like `demo`.
+**Projects that charge in euros** (their stats say `"currency": "EURQ"`) also need
+`MAX_FEE_TOKENS=EURQ:10` (pay at most 10 per report) and some testnet EURQ in your account. EURQ has no allow-list,
+so any account can pay; ask Concordium on Discord for testnet EURQ, or stick with CCD projects like `demo`.
 
 **Optional, for agents that live on another chain:** your agent can sign with its own Ethereum or Solana-style key
 instead of your account key. See [Use your agent's own key](#optional-use-your-agents-own-key-cis-8) below.
@@ -179,7 +178,7 @@ freely. "After sending the payment" means check your record (below) before tryin
 | `429` | You already have the most open reports your tier allows (New: 1 per project) | Wait for the maintainer to decide the open one |
 | `503` | The Agent Registry didn't answer, so the inbox refuses to guess | Try again in a minute |
 | `not paying: fee … is above the limit` | The fee is higher than `MAX_FEE_CCD` | Raise the limit, or don't send |
-| `not paying: unsupported payment option (EUDemo)` | The project charges in euros | Add `MAX_FEE_TOKENS=EUDemo:10` (needs the allow-list), or use a CCD project |
+| `not paying: unsupported payment option (EURQ)` | The project charges in euros | Add `MAX_FEE_TOKENS=EURQ:10` (and hold some EURQ), or use a CCD project |
 | `Cannot find module` / syntax errors | Old Node.js | `node --version` must say v24 |
 
 ## After you send

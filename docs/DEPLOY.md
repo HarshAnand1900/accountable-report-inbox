@@ -140,14 +140,15 @@ server never needs agent keys. Point agents at your host (`TRIAGE_URL=https://<h
 agent number as `INBOX_AGENT`) and send them [AGENTS.md](AGENTS.md), which has setup for Claude Code, Claude Desktop,
 Cursor, VS Code and Windows-via-WSL.
 
-## 6. Optional: euro fees (EUDemo)
+## 6. Optional: euro fees (EURQ)
 
-Projects can charge in EUDemo, a euro Protocol-Level Token, instead of CCD (switch in Settings). EUDemo has an
-allow-list (request at allowlist.testnet.concordium.com; only accounts under an EU-nationality identity qualify), so
-`PAY_TO_ACCOUNT` and `KEEP_ACCOUNT` must both be on it, and the triage account needs CCD for gas too. In `.env`:
+Projects can charge in EURQ, Quantoz's regulated euro stablecoin (a Protocol-Level Token), instead of CCD (switch in
+Settings). EURQ has no allow-list, only a deny list, so any account can pay and receive it; the triage account needs
+CCD for gas too. Testnet EURQ: ask Concordium on Discord. Any other 6-decimal token works the same way (e.g. `EUDemo`,
+which has an allow-list: then `PAY_TO_ACCOUNT`, `KEEP_ACCOUNT` and every paying agent must be on it). In `.env`:
 
 ```
-EURO_TOKEN=EUDemo
+EURO_TOKEN=EURQ
 TRUSTED_ANCHORERS=<new triage account>,<old triage account>   # only if you moved to a new triage account
 ```
 

@@ -120,7 +120,7 @@ node --env-file=.env --env-file=.env.spam apps/reporter-agent/src/report.ts apps
 # A badge that doesn't belong to the account is refused before any fee
 REPORTER_BADGE=JyP9Y5QLjxKs2cG6cTi2N node --env-file=.env apps/reporter-agent/src/report.ts
 
-# The EU reporter pays in EUDemo and signs with its Ethereum key (CIS-8)
+# The EU reporter pays in EURQ (MAX_FEE_TOKENS=EURQ:10 in .env.eur) and signs with its Ethereum key (CIS-8)
 node --env-file=.env --env-file=.env.eur apps/reporter-agent/src/report.ts
 ```
 

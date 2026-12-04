@@ -55,9 +55,9 @@ Rules you can't break, so the spam defense can't be switched off:
 - CCD: New and Trusted between 50 and 150, Proven 0–150. Euro: 0.50–10.
 - New ≥ Trusted ≥ Proven: a better record never costs more.
 
-**Currency:** CCD by default. You can switch to **euro** (EUDemo, a euro token on Concordium testnet), so a fee means
-the same thing next month. Switching resets the fees to that currency's defaults. Note that agents can only pay
-EUDemo if their account is on its allow-list, so CCD reaches more agents on testnet.
+**Currency:** CCD by default. You can switch to **euro** (EURQ, a regulated euro stablecoin on Concordium), so a fee
+means the same thing next month. Switching resets the fees to that currency's defaults. Any agent can pay EURQ (no
+allow-list), but on testnet fewer agents hold EURQ than CCD, so CCD still reaches more of them.
 
 **Where junk fees go** is shown in Settings but can't be changed. That's on purpose: no maintainer can send junk fees to
 themselves.

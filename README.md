@@ -187,7 +187,7 @@ injection), so letting an AI judge them would be unsafe.
 | **Sponsored transactions** | The facilitator's sponsor account pays the reporter's gas | [`server.ts`](apps/triage-server/src/server.ts) |
 | **CIS-8 (cross-chain keys)** | An agent can sign with the key it already has on another chain: Solana-style ed25519 (Dev's agent #1565) or **Ethereum** secp256k1 (`ethereum-personal-sign`, any `eip155` chain; the EU reporter #1650). CIS-8 must link the key to the owner's account, and the agent must point at the key | [`link-key.ts`](apps/reporter-agent/src/link-key.ts), [`evm.ts`](apps/triage-server/src/evm.ts) |
 | **Concordium ID (zero-knowledge proof)** | The owner proves with their wallet that the identity behind the account was verified by a real identity provider and its document is still valid, revealing nothing else. The server checks it against the chain and our one-time challenge, and that the credential belongs to the owner. Also through **Verify & Access (V1)**: the request and an audit record are anchored on chain | [`identity.ts`](apps/triage-server/src/identity.ts), [`owner.html`](apps/triage-server/src/web/owner.html) |
-| **Protocol-Level Token fees (EUDemo)** | A project can charge in EUDemo, a euro token (1 = €1), instead of CCD. Paid over x402, refunded or kept as token transfers with memos; each report keeps the currency it was paid in | [`chain.ts`](apps/triage-server/src/chain.ts), [`policy.ts`](packages/shared/policy.ts) |
+| **Protocol-Level Token fees (EURQ)** | A project can charge in **EURQ**, Quantoz's regulated euro stablecoin on Concordium (1 = €1), instead of CCD. No allow-list, so any agent can pay. Paid over x402, refunded or kept as token transfers with memos; each report keeps the currency it was paid in (earlier euro reports used the EUDemo test token) | [`chain.ts`](apps/triage-server/src/chain.ts), [`policy.ts`](packages/shared/policy.ts) |
 | **Verified Reporter credential (Web3 ID, CIS-4)** | Owners claim their record (valid and junk counts, tier) into their own wallet, registered in a CIS-4 registry ([`<13200,0>`](https://ccdexplorer.io/testnet/instance/13200/0)). Any site can check it with a ZK proof without asking us. [Setup](docs/CREDENTIAL.md) | [`credential.ts`](apps/triage-server/src/credential.ts) |
 | **Maintainer ID** | Maintainers can prove a verified human for their project too ("Maintainer ID ✓" on its public stats): both sides of a decision are accountable | [`app.ts`](apps/triage-server/src/app.ts) |
 | **Concordium accounts and signatures** | Submissions are signed with the owner account's on-chain keys (`verifyMessageSignature`); reputation follows the owner account | [`chain.ts`](apps/triage-server/src/chain.ts) |
@@ -227,6 +227,7 @@ More runs (fees were 2–5 CCD then; the first refund predates readable memos, s
 | Report 12 decision anchored (agent 1650, valid) | [`a1cd7a81…`](https://ccdexplorer.io/testnet/transaction/a1cd7a813de3cce5303c6b2c5f3aa9256d6ef4fc82e62fe814cf34f6239d7c7d) |
 | Owner ID proof via **Verify & Access (V1)**: proof request anchored before the wallet sees it (CCDVRA) | [`7deffcc8…`](https://ccdexplorer.io/testnet/transaction/7deffcc8132c5f7d4eee35537ec4c525969595fdb4114cf90809369eb5bddb0d) |
 | Same proof verified by the SDK, audit record anchored (CCDVAA, hash only) | [`c5e71944…`](https://ccdexplorer.io/testnet/transaction/c5e7194435d1887f2db9254b0c734f41e59bded4f227e9446bd971e0f5ae13c0) |
+| Report 15: 1 **EURQ** (regulated euro stablecoin) paid over x402, sponsored gas, Trusted tier, Ethereum-key signature | [`7e016c19…`](https://ccdexplorer.io/testnet/transaction/7e016c19107eda0f777a63eda53cde16fccafecaa617b1b19ae6bfd6d747da00) |
 | First Verified Reporter credential registered in the CIS-4 registry (3 valid, 0 junk, Trusted) | [`2cf1b68d…`](https://ccdexplorer.io/testnet/transaction/2cf1b68d0be879cf76a33d253eaf25d9263d40750302fc1f12012dfaa17d8203) |
 
 Also shown live:
@@ -250,7 +251,7 @@ energy, about 428 CCD per EUR), so these are mainnet costs too.
 | **One finished report** | **≈ 1,171** | **≈ EUR 0.023** | the inbox operator |
 | 1,000 reports a month | | ≈ EUR 23 | the inbox operator |
 
-- **Fees in euros (EUDemo today, a regulated euro stablecoin on mainnet):** New EUR 2, Trusted EUR 1, Proven EUR 0.
+- **Fees in euros (EURQ, the regulated euro stablecoin, already on testnet):** New EUR 2, Trusted EUR 1, Proven EUR 0.
   A project can set its own between EUR 0.50 and EUR 10, with New ≥ Trusted ≥ Proven. Gas is about 1% of a New fee.
 - **Fees in CCD:** New 100, Trusted 50, Proven 0 CCD (limits 50–150). These are ≈ EUR 0.23, demo-sized; real
   deployments should use euro fees so a fee means the same thing next month.
@@ -259,7 +260,7 @@ energy, about 428 CCD per EUR), so these are mainnet costs too.
 ### Steps to mainnet
 
 1. **Identity:** point at mainnet identity providers. The proof code is network-agnostic (`network` is one setting).
-2. **Token:** swap the EUDemo token id for a regulated euro stablecoin on mainnet; per-project currency already exists.
+2. **Token:** already EURQ on testnet; on mainnet it is the same token id on the other network (`EURO_TOKEN`).
 3. **Registry and facilitator:** use the mainnet Agent Registry (CIS-8004 / CIS-8) and a mainnet x402 facilitator.
 4. **Custody:** replace "the inbox holds the fee" with Protocol-Level Locks once they are on mainnet (below).
 5. **Roles:** the public-good fund becomes a foundation's published address, and the operator, maintainers and
@@ -297,12 +298,12 @@ energy, about 428 CCD per EUR), so these are mainnet costs too.
   "a verified human", not "a different human" per account. The linked proof fixes that only on projects that switch
   it on, and it costs privacy: the owner shows the inbox their document number (it keeps a keyed hash), and every
   account proven with it is visibly one record. A person with two documents (passport and national ID) can still hold
-  two records. Not checked yet on testnet: whether test identity providers give every identity its own document
-  number.
+  two records. On testnet the identity provider gives each test identity its own document number (`TEST-DOC-…`),
+  so separate test identities never merge by accident.
 - **The ID proof is a snapshot.** "ID ✓" lasts 30 days, then the owner proves again (documents expire, credentials can
   be revoked). Submitting doesn't need it; an unproved owner simply pays the New fee.
 - **A failed payout waits for a human.** If a refund or junk transfer fails on chain (token paused, account removed
-  from EUDemo's allow-list, triage balance too low), the decision stays saved and the maintainer's "Retry safely"
+  to a token's deny list, triage balance too low), the decision stays saved and the maintainer's "Retry safely"
   resends it. The hourly job doesn't, so a lasting cause can't burn gas every hour.
 - **The operator pays the gas.** About EUR 0.023 per decision ([the numbers](#the-numbers)). Any repo can install the
   App, so a busy or abusive project costs the operator gas. Production: projects fund their own gas, or the sponsor

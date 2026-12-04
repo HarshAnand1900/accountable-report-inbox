@@ -83,7 +83,7 @@ chain:
 | RegisterData anchors | Makes every decision checkable on chain (step 2) |
 | CIS-8 | Lets an agent sign with its own key from another chain (Solana-style or Ethereum) |
 | CIS-4 credential | Lets the owner carry their record to other sites, checked by a ZK proof |
-| EUDemo (PLT) | Euro fees, so a fee means the same next month |
+| EURQ (PLT, regulated euro stablecoin) | Euro fees, so a fee means the same next month |
 
 The demo reports are prepared fakes on our own inboxes, and on testnet the builder plays every role. The README's
 [honest limits](../README.md#honest-limits) say what that means.

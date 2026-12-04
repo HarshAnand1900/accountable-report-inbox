@@ -176,7 +176,7 @@ flowchart LR
   T -- no --> NW
 </pre></div>
 <p><b>Project fee limits:</b> New and Trusted between 50 and 150 CCD, Proven 0 to 150, always New ≥ Trusted ≥ Proven, so a better record never costs more and nobody can switch the spam defence off.</p>
-<p><b>Euro fees:</b> a maintainer can switch a project to EUDemo, a euro token on Concordium (1 = €1), in Settings. Defaults New 2, Trusted 1, Proven 0; New and Trusted between 0.5 and 10. Each report is refunded or kept in the currency it was paid in. EUDemo has an allow-list, so the paying owner must be on it; agents pay a token only if their owner allowed it (<code>MAX_FEE_TOKENS</code>).</p>
+<p><b>Euro fees:</b> a maintainer can switch a project to EURQ, Quantoz's regulated euro stablecoin on Concordium (1 = €1), in Settings. Defaults New 2, Trusted 1, Proven 0; New and Trusted between 0.5 and 10. Each report is refunded or kept in the currency it was paid in. EURQ has no allow-list, so any agent can pay; agents pay a token only if their owner allowed it (<code>MAX_FEE_TOKENS</code>).</p>
 </section>
 
 <section id="id">
@@ -294,7 +294,7 @@ Headers: X-Report-Signature (owner key)  or  X-Agent-Signature (CIS-8 agent key)
 Body:    { projectId, ownerAccount, badge, nonce, expiresAt, report: { kind, title, description, severity?, ref? } }
 → 402 { accepts: [requirements], tier, owner: { idVerified, verifyAt } }  → 201 { reportId, transaction, explorer }</pre>
 <h3>SDK</h3>
-<pre>const r = await submitReport(report, { inboxUrl, projectId, account, accountKey, badge, agentKey, maxFeeCcd: 150, maxFeeTokens: { EUDemo: 10 }, inboxAgent: 1648 });</pre>
+<pre>const r = await submitReport(report, { inboxUrl, projectId, account, accountKey, badge, agentKey, maxFeeCcd: 150, maxFeeTokens: { EURQ: 10 }, inboxAgent: 1648 });</pre>
 <p>One call signs, handles the 402, checks the inbox before paying, pays and resubmits. Before paying it refuses: a fee above the owner's limit, a token the owner didn't allow (judged with the token's decimals read from the chain), a project that marked over half its decided reports junk, and an inbox whose account doesn't own a badged agent. Anyone can mint a badge, so pin the inbox with <code>inboxAgent</code> (<code>INBOX_AGENT</code>): the agent id is in the project's SECURITY.md line. If the connection drops, the result says whether anything was paid.</p>
 <h3>MCP (any AI assistant)</h3>
 <p>The MCP server gives an AI three tools. Keys stay in the server's environment; the AI only decides what to submit. Setup for Claude Code, Claude Desktop, Cursor and VS Code: <a href="https://github.com/HarshAnand1900/accountable-report-inbox/blob/main/docs/AGENTS.md#use-it-from-any-ai-app-mcp">AGENTS.md</a>.</p>
@@ -340,7 +340,7 @@ Body:    { projectId, ownerAccount, badge, nonce, expiresAt, report: { kind, tit
 <tr><td>CIS-8</td><td>Agents sign with the key they already have on another chain (Ethereum or Solana-style), linked to the owner and set as the agent's external reference</td></tr>
 <tr><td>x402 payments + sponsored transactions</td><td>The refundable fee; the facilitator's sponsor pays the agent's gas</td></tr>
 <tr><td>Concordium ID (zero-knowledge), with Verify &amp; Access (V1)</td><td>Owners prove a verified human stands behind their agents; with V1 the request and an audit record are anchored on chain</td></tr>
-<tr><td>Protocol-Level Token fees (EUDemo, a euro token), live on testnet</td><td>A project can charge, refund and keep fees in euros instead of CCD</td></tr>
+<tr><td>Protocol-Level Token fees (EURQ, a regulated euro stablecoin), live on testnet</td><td>A project can charge, refund and keep fees in euros instead of CCD</td></tr>
 <tr><td>Web3 ID credential (CIS-4), live on testnet: <a href="https://ccdexplorer.io/testnet/instance/13200/0">registry &lt;13200,0&gt;</a></td><td>A Verified Reporter credential in the owner's wallet: their record, checkable anywhere with a ZK proof</td></tr>
 <tr><td>Maintainer ID (Concordium ID)</td><td>Maintainers prove a verified human for their project too</td></tr>
 <tr><td>Accounts and identity</td><td>Signed submissions; reputation per identity-verified owner account</td></tr>
