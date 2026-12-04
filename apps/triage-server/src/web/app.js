@@ -268,7 +268,7 @@ function renderQueue() {
         stat('Junk', st.junk ?? 0, '#F79A3B', 'Fee to public good'),
         stat('Duplicate', st.duplicate ?? 0, '#8DD9F0', 'Fee refunded'),
         stat('Expired', st.expired ?? 0, 'var(--line)', 'Auto-refunded'),
-        stat('Public junk rate', st.junkRate == null ? '—' : Math.round(st.junkRate * 100) + '%', 'var(--neuBg)', 'Shown on your public stats'))),
+        stat('Public junk rate', st.junkRate == null ? '—' : Math.round(st.junkRate * 100) + '%', 'var(--neuBg)', 'Shown on your public stats. Junk given to blocked spammers is left out'))),
     h('div', { style: 'display:grid;grid-template-columns:repeat(auto-fit,minmax(260px,1fr));gap:16px' },
       h('div', { class: 'card', style: 'padding:18px 20px' }, h('div', { style: 'font-size:14px;font-weight:600' }, open.length ? `Next up: ${open[0].title}` : 'Nothing waiting'),
         h('div', { class: 'muted', style: 'font-size:12px;margin-top:2px' }, open.length ? `${open[0].ownerTier} owner · ${ccd(open[0].fee_micro, open[0].currency)} refundable` : 'New reports appear here, best owners first.')),

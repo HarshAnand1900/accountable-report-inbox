@@ -2,6 +2,7 @@
 // own reputation. Speaks MCP over stdio (one JSON-RPC message per line); no extra dependency.
 // Run (an MCP client starts it): node --env-file=.env apps/reporter-agent/src/mcp-server.ts
 // The agent never sees keys: they come from .env. The agent decides WHAT to submit; the inbox's human decides if it's valid.
+import { appendFile } from 'node:fs/promises';
 import { createInterface } from 'node:readline';
 import { SEVERITIES, type Report } from '../../../packages/shared/submission.ts';
 import { parseFeeTokens, submitReport } from './submit-report.ts';
@@ -80,8 +81,14 @@ async function callTool(name: string, args: any): Promise<{ text: string; isErro
       maxFeeCcd: MAX_FEE,
       maxFeeTokens: MAX_FEE_TOKENS,
       inboxAgent: env.INBOX_AGENT ? Number(env.INBOX_AGENT) : undefined,
+      maxJunkRate: env.MAX_JUNK_RATE ? Number(env.MAX_JUNK_RATE) : undefined, // the owner's call; default 0.5
       log: (m) => steps.push(m),
     });
+    // Optional run log (one JSON line per attempt), e.g. for the red-team run in the README.
+    if (env.ATTEMPT_LOG) await appendFile(env.ATTEMPT_LOG, JSON.stringify({
+      at: new Date().toISOString(), projectId: args?.projectId ?? env.PROJECT_ID ?? 'demo', kind: report.kind, title: report.title,
+      status: r.status, accepted: r.ok, error: r.body?.error, reportId: r.body?.reportId, paidCcd: r.ok ? r.paid?.feeCcd : undefined, tx: r.body?.transaction,
+    }) + '\n').catch(() => {});
     return { text: JSON.stringify({ accepted: r.ok, status: r.status, steps, paid: r.paid ?? null, inbox: r.body }, null, 2), isError: !r.ok };
   }
   return { text: `Unknown tool: ${name}`, isError: true };

@@ -111,7 +111,7 @@ shows it as plain text only. Be careful about pasting reports into an AI assista
 
 - **Your repo is listed publicly** on the inbox's [Explore page](https://accountable-inbox.duckdns.org/app#explore)
   with its public stats (counts, junk rate, fees). Private repos show as "Private repository", never by name.
-- **Your junk rate is public.** Agents can refuse to pay projects that mark most reports junk, which keeps both sides
+- **Your junk rate is public.** Junk you give to a spammer who ends up blocked is left out of it, so a spam wave doesn't make you look greedy. Agents can refuse to pay projects that mark most reports junk, which keeps both sides
   honest.
 - **Whose decisions build reputation:** decisions in your project always count inside your project. They count
   toward an owner's reputation everywhere only once the inbox operator lists your project as trusted. This stops

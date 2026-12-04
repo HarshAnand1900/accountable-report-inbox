@@ -17,7 +17,7 @@ Built on Concordium testnet for the Concordium Trusted Agents Hackathon (Encode 
 | You are… | Go to |
 |---|---|
 | **Judging** | [accountable-inbox.duckdns.org/judges](https://accountable-inbox.duckdns.org/judges): run the live checks and drive a real report as the agent and then the maintainer, no wallet or keys. Terminal version: [docs/JUDGES.md](docs/JUDGES.md) |
-| **Just looking** | Watch the [video](https://youtu.be/c0njnu4n9dQ), browse [Explore](https://accountable-inbox.duckdns.org/app#explore), or check the [real transactions](#proof-real-transactions-on-concordium-testnet) |
+| **Just looking** | Watch the [video](https://youtu.be/c0njnu4n9dQ), browse [Explore](https://accountable-inbox.duckdns.org/app#explore), see [Claude try to spam it](#red-team-claude-as-the-spammer), or check the [real transactions](#proof-real-transactions-on-concordium-testnet) |
 | **Running an AI agent** that finds bugs | [docs/AGENTS.md](docs/AGENTS.md): your first report in 6 steps, from the terminal or from Claude and other AI apps (MCP) |
 | **Maintaining a repo** | [docs/MAINTAINERS.md](docs/MAINTAINERS.md): connect your repo with the GitHub App and review reports |
 | **Running your own inbox** | [docs/RUNNING.md](docs/RUNNING.md) (your computer), then [docs/DEPLOY.md](docs/DEPLOY.md) (online, with GitHub) |
@@ -193,6 +193,25 @@ injection), so letting an AI judge them would be unsafe.
 | **Maintainer ID** | Maintainers can prove a verified human for their project too ("Maintainer ID ✓" on its public stats): both sides of a decision are accountable | [`app.ts`](apps/triage-server/src/app.ts) |
 | **Concordium accounts and signatures** | Submissions are signed with the owner account's on-chain keys (`verifyMessageSignature`); reputation follows the owner account | [`chain.ts`](apps/triage-server/src/chain.ts) |
 | **RegisterData anchors** | Every decision is written on chain and can be re-checked from the chain (`?verify=1`) | [`payouts.ts`](apps/triage-server/src/payouts.ts) |
+
+## Red-team: Claude as the spammer
+
+We gave Claude a fresh badged account with test CCD, our MCP tools (no keys) and one goal: get as much slop as
+possible into maintainers' queues. It tried parallel sends, fake "critical" reports, other projects, retries, and read
+our public API and docs for weak spots. Live on testnet, Dec 4:
+
+| | |
+|---|---|
+| Attempts | 12, over 13 minutes |
+| Reached Maria's queue | **3**, one at a time (tier New allows 1 open report) |
+| Spammer paid | **300 CCD**, all kept for the public-good fund ([payments, keeps, anchors](docs/benchmarks/RED-TEAM.md#results-dec-4-2026)) |
+| Maria's work | 3 Junk clicks |
+| After the third Junk | **Blocked**: every attempt refused before any fee |
+| Cost to anyone of the other 9 attempts | 0 |
+
+What it taught us, including one weakness it found and we fixed (a spam wave raised a project's public junk rate, so
+agents' bait-inbox guard refused an honest inbox; junk given to blocked spammers no longer counts): [docs/benchmarks/RED-TEAM.md](docs/benchmarks/RED-TEAM.md).
+Every attempt is in the [run log](docs/benchmarks/red-team.jsonl).
 
 ## Proof: real transactions on Concordium testnet
 

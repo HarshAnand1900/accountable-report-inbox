@@ -680,14 +680,25 @@ export function createApp(deps: Deps) {
 
   // Public stats for a project, so a maintainer's junk rate is visible too.
   function statsOf(projectId: string) {
-    const counts: Record<string, number> = { open: 0, valid: 0, junk: 0, duplicate: 0, expired: 0 };
-    for (const r of db.projectReports(projectId)) counts[r.decision ?? 'open']++;
-    const decided = counts.valid + counts.junk + counts.duplicate;
-    return { project: projectId, ...counts, junkRate: decided ? counts.junk / decided : null, fees: feesOf(policyFor(projectId)), currency: assetOf(projectId), maintainerId: maintainerIdOf(projectId), requireId: !!db.project(projectId)?.require_id };
+    const counts: Record<string, number> = { open: 0, valid: 0, junk: 0, duplicate: 0, expired: 0, junkFromBlocked: 0 };
+    // Junk given to an owner the trusted record blocks is spam handled, not a greedy maintainer, so the junk rate agents
+    // judge inboxes by leaves it out (else a spam wave makes a good inbox look like a bait inbox). Only trusted
+    // projects' decisions can block someone there, so an untrusted bait inbox can't use this to clean its own rate.
+    const blocked = new Map<string, boolean>();
+    const isBlocked = (a: string) => {
+      if (!blocked.has(a)) blocked.set(a, tierFor(db.ownerRecord(a, trusted), policy, db.recentDecisions(a, policy.recentWindow, trusted)) === 'Blocked');
+      return blocked.get(a)!;
+    };
+    for (const r of db.projectReports(projectId)) {
+      counts[r.decision ?? 'open']++;
+      if (r.decision === 'junk' && isBlocked(r.owner_account)) counts.junkFromBlocked++;
+    }
+    const decided = counts.valid + counts.junk + counts.duplicate - counts.junkFromBlocked;
+    return { project: projectId, ...counts, junkRate: decided ? (counts.junk - counts.junkFromBlocked) / decided : null, fees: feesOf(policyFor(projectId)), currency: assetOf(projectId), maintainerId: maintainerIdOf(projectId), requireId: !!db.project(projectId)?.require_id };
   }
   function projectHint(projectId: string) {
     const s = statsOf(projectId);
-    return { id: projectId, trusted: trusted.includes(projectId), decided: s.valid + s.junk + s.duplicate, junkRate: s.junkRate };
+    return { id: projectId, trusted: trusted.includes(projectId), decided: s.valid + s.junk - s.junkFromBlocked + s.duplicate, junkRate: s.junkRate };
   }
   app.get('/projects/:id/stats', (req, res) => {
     if (!db.project(String(req.params.id))) return void fail(res, 404, 'Unknown project');

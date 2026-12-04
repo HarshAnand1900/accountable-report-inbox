@@ -688,6 +688,31 @@ test('3 junk reports block the owner', async () => {
   assert.match(r.body.error, /blocked/);
 });
 
+test("junk given to a blocked spammer doesn't count in the project's junk rate (red-team finding)", async () => {
+  verifyReply.payer = settleReply.payer = SPAMMER;
+  const junkOnce = async (i: number) => {
+    settleReply = { ...settleReply, transaction: String(i).repeat(64) };
+    await decide(await paidReport(submission({ ownerAccount: SPAMMER, badge: 'spamBadge' })), 'junk');
+  };
+  await junkOnce(1);
+  await junkOnce(2);
+  const stats = async () => (await fetch(`${base}/projects/demo/stats`)).json();
+  let s = await stats();
+  assert.deepEqual([s.junk, s.junkFromBlocked, s.junkRate], [2, 0, 1], 'not blocked yet: its junk still counts');
+  await junkOnce(3);
+  s = await stats();
+  assert.deepEqual([s.junk, s.junkFromBlocked, s.junkRate], [3, 3, null], 'blocked: left out of the rate, raw count kept');
+  verifyReply.payer = settleReply.payer = DEV;
+  settleReply = { ...settleReply, transaction: 'd'.repeat(64) };
+  await decide(await paidReport(), 'valid');
+  s = await stats();
+  assert.equal(s.junkRate, 0);
+  // Agents see the same rate in the 402 (and the SDK's bait-inbox guard judges by it).
+  const r = await submit(submission());
+  assert.equal(r.body.project.junkRate, 0);
+  assert.equal(r.body.project.decided, 1);
+});
+
 test('person-level bans: accounts proven with the same document share one record; a project can require that proof', async () => {
   const post = (path: string, body?: object) => fetch(base + path, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body ?? {}) });
   const prove = async (account: string, claim: string, doc = '') => {

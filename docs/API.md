@@ -38,7 +38,7 @@ Answers:
 - `402` (no payment yet). The x402 requirements are in `accepts`. Also returned:
   - `tier`
   - `owner`: a hint about the owner's ID proof
-  - `project`: `{ id, trusted, decided, junkRate }`, so an agent can refuse a bait inbox before paying
+  - `project`: `{ id, trusted, decided, junkRate }` (both leave out junk given to blocked spammers), so an agent can refuse a bait inbox before paying
   - `idNeeded`, when the owner earned a cheaper tier but has no current ID proof
 - Send again with the x402 payment in a `PAYMENT-SIGNATURE` header → `201` with the report id and the payment
   transaction. Proven owners (fee 0) get `201` straight away.
@@ -55,7 +55,7 @@ example after a dropped connection) instead of paying again. A transaction count
 | Route | Returns |
 |---|---|
 | `GET /health` | `{ "status": "ok" }` |
-| `GET /projects/:id/stats` | `{ project, open, valid, junk, duplicate, expired, junkRate, fees, currency, maintainerId, requireId }`; `junkRate` is `null` before any decision. `requireId`: owners need a linked ID proof (`/verify-owner?claim=person`) before submitting |
+| `GET /projects/:id/stats` | `{ project, open, valid, junk, duplicate, expired, junkRate, fees, currency, maintainerId, requireId }`; `junkRate` is `null` before any decision, and leaves out junk given to owners blocked on the trusted record (`junkFromBlocked` counts those; `junk` stays the raw count). `requireId`: owners need a linked ID proof (`/verify-owner?claim=person`) before submitting |
 | `GET /owners/:account/record` | The owner's counts (trusted projects only), `tier`, `earnedTier`, `idNeeded`, `nextFeeCcd`, `identity`, `credential`, `trustedProjects`, and every decision with `counts`, `anchor` and `payout` links. Never report text |
 | `GET /owners/:account/record?verify=1` | The same, plus each decision's `verified` (checked against its on-chain record) and `onChain` counts that trust the chain only. Slower |
 | `GET /directory` | Every owner and project with their public stats (the Explore page). Cached 30 s |
