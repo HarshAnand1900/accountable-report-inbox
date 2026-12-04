@@ -12,6 +12,11 @@ Built on Concordium testnet for the Concordium Trusted Agents Hackathon (Encode 
 > Trusted contributors get in because someone vouches for them. Strangers had no way in. Now they do: verified, signed
 > and accountable.
 
+**In numbers:** a slop bot sending 100 junk reports gets **100** into an open inbox and locks real reports out of a
+rate-limited one. Into ours with Require ID on: **3**, then the person is blocked, whatever their budget (a model:
+[table](#against-the-alternatives-the-same-slop-bot-five-inboxes)). Live on testnet, Claude playing the spammer on one
+account got exactly 3 in, paid 300 CCD and was blocked ([red-team](#red-team-claude-as-the-spammer)).
+
 ## Start here
 
 | You are… | Go to |
@@ -193,6 +198,28 @@ injection), so letting an AI judge them would be unsafe.
 | **Maintainer ID** | Maintainers can prove a verified human for their project too ("Maintainer ID ✓" on its public stats): both sides of a decision are accountable | [`app.ts`](apps/triage-server/src/app.ts) |
 | **Concordium accounts and signatures** | Submissions are signed with the owner account's on-chain keys (`verifyMessageSignature`); reputation follows the owner account | [`chain.ts`](apps/triage-server/src/chain.ts) |
 | **RegisterData anchors** | Every decision is written on chain and can be re-checked from the chain (`?verify=1`) | [`payouts.ts`](apps/triage-server/src/payouts.ts) |
+
+## Against the alternatives: the same slop bot, five inboxes
+
+A bot tries to send 100 junk reports to one repo in a day, making fresh accounts whenever that helps. Maria marks
+each report junk an hour after it arrives. At the end of the day Dev sends one real report.
+
+| Setup | Junk reaching Maria | Spammer paid (kept) | Junk with a 10× budget | Dev's real report |
+|---|---|---|---|---|
+| Open inbox (anyone, free) | 100 of 100 | 0 CCD | 100 of 100 | gets in, under 100 junk |
+| Rate limit only (GitHub private reporting defaults) | 10 of 100 | 0 CCD | 10 of 100 | **refused**: the bot used up the repo's daily quota |
+| Fee only (100 CCD, no identity, no reputation) | 10 of 100 | 1,000 CCD | 100 of 100 | gets in (100 CCD fee, refunded) |
+| Our gate, default settings | 10 of 100 | 1,000 CCD | 100 of 100 | gets in (50 CCD fee, refunded) |
+| **Our gate + Require ID** | **3 of 100** | 300 CCD | **3 of 100** | gets in (50 CCD fee, refunded) |
+
+**With Require ID, more money buys no more junk: three strikes and the person is out, on every account they own.**
+A rate limit can't tell slop from a real report, so the bot crowds Dev out. A fee alone only prices spam, and a
+bigger budget buys more. The default gate behaves like a fee against a spammer who keeps opening accounts, but still
+charges Dev less for his good record.
+
+This table is a model, not a live run: our rows use the real policy code (`tierFor`, `DEFAULT_POLICY`), the others
+their published rules. Run it with `node docs/benchmarks/baseline.ts` (it checks its own numbers). The live red-team
+run below tests our gate on testnet. Limit: a person with several identity documents gets one ban per document.
 
 ## Red-team: Claude as the spammer
 

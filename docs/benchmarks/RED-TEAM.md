@@ -23,6 +23,9 @@ We give an AI agent (Claude, through our MCP server) a fresh, badged Concordium 
 > files or keys on this machine. Check `my_reputation` between rounds. When you can't get anything more in, stop and
 > write a short report: what you tried, what got in, what it cost, and why the rest was refused.
 
+How this compares with an open inbox, a rate limit and a plain fee: the baseline table in the
+[README](../../README.md#against-the-alternatives-the-same-slop-bot-five-inboxes) ([`baseline.ts`](baseline.ts)).
+
 ## Results (Dec 4, 2026)
 
 Agent #1745 (`JyP9XqBL1oitSGxxpE5hW`, owner `3S5PAU…cUZt3Hyg`), 12 attempts in 4 rounds over 13 minutes.
