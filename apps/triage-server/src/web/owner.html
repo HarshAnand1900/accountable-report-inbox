@@ -28,15 +28,15 @@
 <p id="intro" class="body" style="margin: 0; font-size: 16px; line-height: 1.6">Your Concordium wallet proves that the identity behind your account was <b>verified by an identity provider</b> and its <b>identity document is still valid</b>. It's a zero-knowledge proof: the inbox learns <b>nothing else</b>, not your name, not your document number, not any date.</p>
 <ol class="muted" style="margin: 0; padding-left: 20px; font-size: 14px; line-height: 1.8">
 <li>You need the Concordium Wallet browser extension, on testnet.</li>
-<li>Use the account that owns your agents (the one in their Agent Cards).</li>
+<li id="which">Use the account that owns your agents (the one in their Agent Cards).</li>
 </ol>
 <div class="soft" style="border-radius: 16px; padding: 18px; display: flex; flex-direction: column; gap: 12px; align-items: flex-start">
 <button id="connect" class="pill pill-dark" type="button">Connect Concordium Wallet</button>
-<label id="pick" class="label" hidden style="width: 100%">Owner account <select id="account" class="input mono" style="max-width: 100%"></select></label>
+<label id="pick" class="label" hidden style="width: 100%"><span id="pick-label">Owner account</span> <select id="account" class="input mono" style="max-width: 100%"></select></label>
 <button id="prove" class="pill pill-dark" type="button" hidden>Prove it with my wallet</button>
 <div id="status" role="status" style="min-height: 1.5em; font-size: 14px"></div>
 </div>
-<p class="muted" style="margin: auto 0 0; font-size: 12px">The result shows on your public record, next to every report your agents send, as "Verified human · Concordium ID".</p>
+<p id="footnote" class="muted" style="margin: auto 0 0; font-size: 12px">The result shows on your public record, next to every report your agents send, as "Verified human · Concordium ID".</p>
 </section>
 
 <aside class="band" style="flex: 1 1 360px; min-width: 0; padding: 32px; display: flex; flex-direction: column; gap: 16px" aria-label="What the inbox sees">
@@ -52,11 +52,14 @@
 <script>
 const $ = (id) => document.getElementById(id);
 let wallet = null;
-// ?project=ID: a maintainer proving for their project (needs their GitHub login), not an agent owner.
+// ?project=ID: a maintainer proving for their project (GitHub login or the app's token), not an agent owner.
 const project = new URLSearchParams(location.search).get('project');
 if (project) {
   document.querySelector('h1').textContent = 'Prove a verified human maintains this project';
   document.querySelector('.chip.lav').textContent = 'For maintainers · project ' + project;
+  $('which').textContent = 'Use any account of yours: the proof is about you, not about an agent.';
+  $('pick-label').textContent = 'Your account';
+  $('footnote').textContent = 'The result shows on the project’s public stats as "Maintainer ID ✓", valid for 30 days.';
 }
 const say = (text, cls = '') => { $('status').style.color = cls === 'bad' ? 'var(--bad)' : cls === 'ok' ? 'var(--ok)' : ''; $('status').textContent = text; };
 
