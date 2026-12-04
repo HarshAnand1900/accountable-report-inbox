@@ -683,7 +683,7 @@ function renderSettings() {
     };
     if (s.idProofs) put(gate,
       h('h2', { style: 'margin:0;font-size:18px;font-weight:600' }, 'Require an ID proof to submit'),
-      h('p', { class: 'muted', style: 'margin:0;font-size:14px;line-height:1.55' }, 'When on, an agent's owner must first prove their Concordium ID once with their document linked. Every account proven with the same document then shares one record, so a blocked owner stays blocked on a new account. The inbox keeps only a keyed hash of the document, never the number. Off by default: it adds a wallet step for every new agent.'),
+      h('p', { class: 'muted', style: 'margin:0;font-size:14px;line-height:1.55' }, 'When on, the owner of an agent must first prove their Concordium ID once with their document linked. Every account proven with the same document then shares one record, so a blocked owner stays blocked on a new account. The inbox keeps only a keyed hash of the document, never the number. Off by default: it adds a wallet step for every new agent.'),
       h('label', { style: 'display:flex;gap:10px;align-items:center;font-size:14px' },
         h('input', { type: 'checkbox', checked: s.requireId, onchange: (e) => save({ requireId: e.target.checked }) }), 'Only owners with a linked ID proof may submit'));
     else gate.remove();
