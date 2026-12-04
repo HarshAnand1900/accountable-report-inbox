@@ -108,8 +108,12 @@ beforeEach(async () => {
       verify: async (account, challenge, _expected, p) => (p === `proof-of:${account}:${challenge}` ? { issuer: 0 } : { error: 'The proof did not verify' }),
       // V1: the fake anchors through the real route's anchor function (the fake chain), like the SDK would.
       requestV1: async (claim, site, anchor) => ({ type: 'ConcordiumVerificationRequestV1', claim, site, transactionRef: await anchor(new Uint8Array([1])) }) as any,
-      verifyV1: async (account, request: any, p, anchor) =>
-        p === `v1-proof-of:${account}:${request.transactionRef}` ? { issuer: 0, auditTx: await anchor(new Uint8Array([2])) } : { error: 'The proof did not verify' },
+      // "…|<doc no>" also reveals a document (the 'person' claim).
+      verifyV1: async (account, request: any, p, anchor) => {
+        const [proof, docNo] = p.split('|');
+        if (proof !== `v1-proof-of:${account}:${request.transactionRef}`) return { error: 'The proof did not verify' };
+        return { issuer: 0, auditTx: await anchor(new Uint8Array([2])), revealed: docNo ? { idDocIssuer: 'FI', idDocType: '1', idDocNo: docNo } : {} };
+      },
     },
   });
   expireOld = made.expireOld;
@@ -682,6 +686,68 @@ test('3 junk reports block the owner', async () => {
   const r = await submit(submission({ ownerAccount: SPAMMER, badge: 'spamBadge' }));
   assert.equal(r.status, 403);
   assert.match(r.body.error, /blocked/);
+});
+
+test('person-level bans: accounts proven with the same document share one record; a project can require that proof', async () => {
+  const post = (path: string, body?: object) => fetch(base + path, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body ?? {}) });
+  const prove = async (account: string, claim: string, doc = '') => {
+    clock += 1;
+    const ts = clock;
+    const r = await (await post(`/owners/${account}/identity/v1/request?claim=${claim}`, { ts, signature: { by: account, msg: `Accountable Report Inbox: start a Verify & Access ID proof for ${account} at ${ts}` } })).json();
+    return post(`/owners/${account}/identity/v1`, { ticket: r.ticket, presentation: `v1-proof-of:${account}:${r.requestTx}${doc ? '|' + doc : ''}` });
+  };
+  const SPAM2 = '3spamOwnerNewAccount';
+  badges.spam2Badge = { valid: true, ownerAccount: SPAM2, agentId: 1601, issues: [], via: 'mcp' };
+  const asSpam2 = () => submission({ ownerAccount: SPAM2, badge: 'spam2Badge' });
+
+  // The spammer links their account to a document, then gets blocked there.
+  assert.equal((await prove(SPAMMER, 'person')).status, 403, 'a person proof must reveal the document');
+  assert.equal((await prove(SPAMMER, 'person', 'X123')).status, 200);
+  verifyReply.payer = settleReply.payer = SPAMMER;
+  for (let i = 0; i < 3; i++) {
+    settleReply = { ...settleReply, transaction: String(i).repeat(64) };
+    await decide(await paidReport(submission({ ownerAccount: SPAMMER, badge: 'spamBadge' })), 'junk');
+  }
+
+  // A fresh account starts clean (New), until it is proven with the same document: then it is blocked too.
+  assert.equal((await submit(asSpam2())).status, 402);
+  assert.equal((await prove(SPAM2, 'doc')).status, 200, 'a proof without the document links nothing');
+  assert.equal((await submit(asSpam2())).status, 402);
+  assert.equal((await prove(SPAM2, 'person', 'X123')).status, 200);
+  const r = await submit(asSpam2());
+  assert.equal(r.status, 403);
+  assert.match(r.body.error, /blocked/);
+  assert.equal((await (await fetch(`${base}/owners/${SPAM2}/record`)).json()).identity.personLinked, true);
+  assert.equal((await prove(SPAM2, 'doc')).status, 200);
+  assert.equal((await submit(asSpam2())).status, 403, 'a later proof without the document does not unlink');
+  clock += 61 * 60_000; // past the 3-proofs-per-hour cap
+  assert.equal((await prove(SPAM2, 'person', 'Y999')).status, 200);
+  assert.equal((await submit(asSpam2())).status, 403, 'a proof with a second document does not move the account to a clean person');
+  assert.equal(db.ownerRecord(DEV).junkCount, 0, 'another document is another person');
+  assert.equal(db.ownerIdentity(SPAMMER)!.person!.includes('X123'), false, 'only a keyed hash is stored');
+
+  // The switch: off by default; on, an owner without a linked proof is refused before any fee.
+  const put = (body: object, headers: object = admin) => fetch(`${base}/projects/demo/settings`, { method: 'PUT', headers: { 'Content-Type': 'application/json', ...headers }, body: JSON.stringify(body) });
+  assert.equal((await (await fetch(`${base}/projects/demo/settings`, { headers: admin })).json()).requireId, false);
+  assert.equal((await put({ requireId: true }, {})).status, 401, 'maintainer only');
+  assert.equal((await put({ requireId: 'yes' })).status, 400);
+  assert.equal((await put({ requireId: true })).status, 200);
+  assert.equal((await (await fetch(`${base}/projects/demo/stats`)).json()).requireId, true, 'agents can see it before paying');
+  const refused = await submit(submission());
+  assert.equal(refused.status, 403);
+  assert.match(refused.body.error, /verify-owner\?claim=person/);
+  assert.equal((await prove(DEV, 'person', 'D777')).status, 200);
+  verifyReply.payer = settleReply.payer = DEV;
+  assert.equal((await submit(submission())).status, 402, 'linked owners go on to the fee');
+  // The open-report limit follows the person too: a second account can't add another open report.
+  settleReply = { ...settleReply, transaction: 'd'.repeat(64) };
+  await paidReport();
+  const DEV2 = '3devSecondAccount';
+  badges.dev2Badge = { valid: true, ownerAccount: DEV2, agentId: 1602, issues: [], via: 'mcp' };
+  assert.equal((await prove(DEV2, 'person', 'D777')).status, 200);
+  assert.equal((await submit(submission({ ownerAccount: DEV2, badge: 'dev2Badge' }))).status, 429);
+  clock += 31 * 24 * 60 * 60_000;
+  assert.equal((await submit(submission())).status, 403, 'the proof must be current');
 });
 
 test('no decision after 30 days: auto-refund, no reputation change', async () => {

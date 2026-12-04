@@ -1,5 +1,6 @@
 // SQLite storage (Node's built-in node:sqlite, no extra dependency).
 import { DatabaseSync } from 'node:sqlite';
+import { randomBytes } from 'node:crypto';
 
 export type Decision = 'valid' | 'junk' | 'duplicate' | 'expired';
 // IN_QUEUE: waiting for the maintainer. DECIDED: decision saved, money not moved yet.
@@ -68,6 +69,7 @@ export function openDb(path: string) {
     CREATE TABLE IF NOT EXISTS project_identity (project_id TEXT PRIMARY KEY, account TEXT NOT NULL, login TEXT,
       issuer INTEGER NOT NULL, claim TEXT NOT NULL, verified_at INTEGER NOT NULL);
     CREATE TABLE IF NOT EXISTS used_nonces (nonce TEXT PRIMARY KEY, expires_at INTEGER NOT NULL);
+    CREATE TABLE IF NOT EXISTS meta (k TEXT PRIMARY KEY, v TEXT NOT NULL);
   `);
 
   // Columns added after the first release: add them to existing databases, keeping the data.
@@ -84,8 +86,15 @@ export function openDb(path: string) {
   addColumn('reports', 'currency', "TEXT NOT NULL DEFAULT 'CCD'");  // 'CCD' or the token id the fee was paid in
   addColumn('owner_identity', 'request_tx', 'TEXT'); // Verify & Access (V1): anchored request
   addColumn('owner_identity', 'audit_tx', 'TEXT');   // Verify & Access (V1): anchored audit record
+  addColumn('owner_identity', 'person', 'TEXT'); // keyed hash of the ID document (issuer, type, number): one per person
+  addColumn('projects', 'require_id', 'INTEGER NOT NULL DEFAULT 0'); // 1: only owners with a person-linked ID proof may submit
   addColumn('owner_identity', 'claim', "TEXT NOT NULL DEFAULT 'age'"); // what the ID proof showed: 'age' | 'doc'               // JSON {New, Trusted, Proven} in CCD; null = default policy
 
+  // A record follows the person: every account proven with the same ID document shares one record (and one ban).
+  const samePerson = (account: string) => {
+    const linked = (s.samePerson.all(account) as { account: string }[]).map((r) => r.account);
+    return linked.includes(account) ? linked : [account];
+  };
   const s = {
     project: db.prepare('SELECT * FROM projects WHERE id = ?'),
     addProject: db.prepare('INSERT OR IGNORE INTO projects (id, name, keep_account) VALUES (?, ?, ?)'),
@@ -95,10 +104,16 @@ export function openDb(path: string) {
     allProjects: db.prepare('SELECT id, name, github_repo FROM projects ORDER BY id'),
     allOwners: db.prepare(`SELECT owner_account AS account, json_group_array(DISTINCT agent_id) AS agents, MAX(created_at) AS last,
       COUNT(*) AS reports FROM reports GROUP BY owner_account ORDER BY last DESC`),
-    setIdentity: db.prepare(`INSERT INTO owner_identity (account, issuer, verified_at, claim, request_tx, audit_tx) VALUES (?, ?, ?, ?, ?, ?)
+    // Once an account is linked to a person, it stays linked to that person: a later proof without the document, or
+    // with a second document, can't move a banned account to a clean record.
+    setIdentity: db.prepare(`INSERT INTO owner_identity (account, issuer, verified_at, claim, request_tx, audit_tx, person) VALUES (?, ?, ?, ?, ?, ?, ?)
       ON CONFLICT(account) DO UPDATE SET issuer = excluded.issuer, verified_at = excluded.verified_at, claim = excluded.claim,
-      request_tx = excluded.request_tx, audit_tx = excluded.audit_tx`),
-    identity: db.prepare('SELECT issuer, verified_at, claim, request_tx, audit_tx FROM owner_identity WHERE account = ?'),
+      request_tx = excluded.request_tx, audit_tx = excluded.audit_tx, person = COALESCE(person, excluded.person)`),
+    samePerson: db.prepare(`SELECT account FROM owner_identity WHERE person = (SELECT person FROM owner_identity WHERE account = ?)`),
+    setProjectRequireId: db.prepare('UPDATE projects SET require_id = ? WHERE id = ?'),
+    getMeta: db.prepare('SELECT v FROM meta WHERE k = ?'),
+    setMeta: db.prepare('INSERT OR IGNORE INTO meta (k, v) VALUES (?, ?)'),
+    identity: db.prepare('SELECT issuer, verified_at, claim, request_tx, audit_tx, person FROM owner_identity WHERE account = ?'),
     addCredential: db.prepare('INSERT INTO owner_credentials (account, holder_id, tx, issued_at, valid_until, valid_reports, tier) VALUES (?, ?, ?, ?, ?, ?, ?)'),
     credential: db.prepare('SELECT holder_id, tx, issued_at, valid_until, valid_reports, tier FROM owner_credentials WHERE account = ? ORDER BY issued_at DESC LIMIT 1'),
     credentialsToday: db.prepare('SELECT COUNT(*) AS n FROM owner_credentials WHERE account = ? AND issued_at > ?'),
@@ -109,11 +124,11 @@ export function openDb(path: string) {
     setProjectFees: db.prepare('UPDATE projects SET fees = ? WHERE id = ?'),
     setProjectCurrency: db.prepare('UPDATE projects SET currency = ?, fees = NULL WHERE id = ?'),
     // ?1 = JSON list of the project ids whose decisions count (null = all projects).
-    recentDecisions: db.prepare(`SELECT decision FROM reports WHERE owner_account = ?2 AND decision IN ('valid', 'junk', 'duplicate')
+    recentDecisions: db.prepare(`SELECT decision FROM reports WHERE owner_account IN (SELECT value FROM json_each(?2)) AND decision IN ('valid', 'junk', 'duplicate')
       AND (?1 IS NULL OR project_id IN (SELECT value FROM json_each(?1))) ORDER BY decided_at DESC, id DESC LIMIT ?3`),
     owner: db.prepare(`SELECT COUNT(*) FILTER (WHERE decision = 'valid') AS v, COUNT(*) FILTER (WHERE decision = 'junk') AS j,
       COUNT(*) FILTER (WHERE decision = 'duplicate') AS d FROM reports
-      WHERE owner_account = ?2 AND (?1 IS NULL OR project_id IN (SELECT value FROM json_each(?1)))`),
+      WHERE owner_account IN (SELECT value FROM json_each(?2)) AND (?1 IS NULL OR project_id IN (SELECT value FROM json_each(?1)))`),
     bumpOwner: db.prepare(`INSERT INTO owners (account, valid_count, junk_count, duplicate_count) VALUES (?, ?, ?, ?)
       ON CONFLICT(account) DO UPDATE SET valid_count = valid_count + excluded.valid_count,
         junk_count = junk_count + excluded.junk_count, duplicate_count = duplicate_count + excluded.duplicate_count`),
@@ -122,7 +137,7 @@ export function openDb(path: string) {
     nonceUsed: db.prepare('SELECT 1 FROM used_nonces WHERE nonce = ?'),
     useNonce: db.prepare('INSERT INTO used_nonces (nonce, expires_at) VALUES (?, ?)'),
     forgetNonces: db.prepare('DELETE FROM used_nonces WHERE expires_at < ?'),
-    openCount: db.prepare("SELECT COUNT(*) AS n FROM reports WHERE owner_account = ? AND project_id = ? AND status = 'IN_QUEUE'"),
+    openCount: db.prepare("SELECT COUNT(*) AS n FROM reports WHERE owner_account IN (SELECT value FROM json_each(?)) AND project_id = ? AND status = 'IN_QUEUE'"),
     insertReport: db.prepare(`INSERT INTO reports (project_id, owner_account, badge, agent_id, kind, title, description, severity,
       content_hash, fee_micro, currency, payer, payment_tx, status, policy_version, created_at, signed_via, ref)
       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'IN_QUEUE', ?, ?, ?, ?)`),
@@ -175,26 +190,34 @@ export function openDb(path: string) {
       void s.setProjectIdentity.run(projectId, account, login, issuer, claim, at),
     projectIdentity: (projectId: string) =>
       (s.projectIdentity.get(projectId) as { account: string; login: string | null; issuer: number; claim: string; verified_at: number } | undefined) ?? null,
-    setOwnerIdentity: (account: string, issuer: number, at: number, claim: string, requestTx: string | null = null, auditTx: string | null = null) =>
-      void s.setIdentity.run(account, issuer, at, claim, requestTx, auditTx),
+    setOwnerIdentity: (account: string, issuer: number, at: number, claim: string, requestTx: string | null = null, auditTx: string | null = null, person: string | null = null) =>
+      void s.setIdentity.run(account, issuer, at, claim, requestTx, auditTx, person),
     ownerIdentity: (account: string) =>
-      (s.identity.get(account) as { issuer: number; verified_at: number; claim: string; request_tx: string | null; audit_tx: string | null } | undefined) ?? null,
+      (s.identity.get(account) as { issuer: number; verified_at: number; claim: string; request_tx: string | null; audit_tx: string | null; person: string | null } | undefined) ?? null,
+    // Every account proven with the same ID document as this one (the account itself when none).
+    samePerson,
+    setProjectRequireId: (id: string, on: boolean) => void s.setProjectRequireId.run(on ? 1 : 0, id),
+    // The secret that keys document hashes, made once per database: without it, a leaked hash can't be matched to a document.
+    personKey: () => {
+      s.setMeta.run('person_key', randomBytes(32).toString('hex'));
+      return (s.getMeta.get('person_key') as { v: string }).v;
+    },
     setProjectFees: (id: string, fees: object | null) => s.setProjectFees.run(fees ? JSON.stringify(fees) : null, id),
     // Switching currency resets the fees to that currency's defaults (100 CCD is not 100 EUR).
     setProjectCurrency: (id: string, currency: 'CCD' | 'EUR') => s.setProjectCurrency.run(currency, id),
     project: (id: string) =>
-      s.project.get(id) as { id: string; name: string; keep_account: string | null; admin_token_sha256: string | null; github_repo: string | null; fees: string | null; currency: 'CCD' | 'EUR' } | undefined,
+      s.project.get(id) as { id: string; name: string; keep_account: string | null; admin_token_sha256: string | null; github_repo: string | null; fees: string | null; currency: 'CCD' | 'EUR'; require_id: number } | undefined,
     // Reputation counts only decisions from `projects` (omitted = all). The inbox passes its trusted projects plus the
     // one being submitted to, so a self-run project can't farm a reputation that counts anywhere else.
     recentDecisions: (account: string, limit: number, projects?: string[]) =>
-      (s.recentDecisions.all(projects ? JSON.stringify(projects) : null, account, limit) as { decision: string }[]).map((r) => r.decision),
+      (s.recentDecisions.all(projects ? JSON.stringify(projects) : null, JSON.stringify(samePerson(account)), limit) as { decision: string }[]).map((r) => r.decision),
 
     ownerRecord(account: string, projects?: string[]): OwnerRecord {
-      const r = s.owner.get(projects ? JSON.stringify(projects) : null, account) as { v: number; j: number; d: number };
+      const r = s.owner.get(projects ? JSON.stringify(projects) : null, JSON.stringify(samePerson(account))) as { v: number; j: number; d: number };
       return { validCount: r.v, junkCount: r.j, duplicateCount: r.d };
     },
-    // Per project, so one slow maintainer can't lock an agent out of every other project.
-    openReports: (account: string, projectId: string) => (s.openCount.get(account, projectId) as { n: number }).n,
+    // Per project, so one slow maintainer can't lock an agent out of every other project. Per person, like the record.
+    openReports: (account: string, projectId: string) => (s.openCount.get(JSON.stringify(samePerson(account)), projectId) as { n: number }).n,
     paymentUsed: (txHash: string) => !!s.paymentUsed.get(txHash),
     markPaymentUsed: (txHash: string) => void (s.paymentUsed.get(txHash) || s.usePayment.run(txHash)),
     nonceUsed: (nonce: string) => !!s.nonceUsed.get(nonce),

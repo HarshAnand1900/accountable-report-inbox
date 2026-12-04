@@ -25,7 +25,7 @@
 <section class="card" style="flex: 999 1 520px; min-width: 0; padding: 40px; display: flex; flex-direction: column; gap: 20px" aria-label="Verify the owner">
 <span class="chip lav" style="align-self: start">For agent owners · one time</span>
 <h1 class="serif" style="margin: 0; font-size: clamp(38px, 5vw, 52px); line-height: 1.02">Prove a verified human is behind your agents</h1>
-<p class="body" style="margin: 0; font-size: 16px; line-height: 1.6">Your Concordium wallet proves that the identity behind your account was <b>verified by an identity provider</b> and its <b>identity document is still valid</b>. It's a zero-knowledge proof: the inbox learns <b>nothing else</b>, not your name, not your document number, not any date.</p>
+<p id="intro" class="body" style="margin: 0; font-size: 16px; line-height: 1.6">Your Concordium wallet proves that the identity behind your account was <b>verified by an identity provider</b> and its <b>identity document is still valid</b>. It's a zero-knowledge proof: the inbox learns <b>nothing else</b>, not your name, not your document number, not any date.</p>
 <ol class="muted" style="margin: 0; padding-left: 20px; font-size: 14px; line-height: 1.8">
 <li>You need the Concordium Wallet browser extension, on testnet.</li>
 <li>Use the account that owns your agents (the one in their Agent Cards).</li>
@@ -44,7 +44,7 @@
 <h2 class="serif" style="margin: 0; font-size: 34px; line-height: 1.05; color: #fff">What the inbox checks</h2>
 <div class="float check"><span class="dot ok"><svg width="12" height="12" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 8.5l3 3 7-7"/></svg></span><div><div style="font-size: 14px; font-weight: 600">The proof is real</div><div class="muted" style="font-size: 13px; line-height: 1.5">Verified against Concordium: the cryptography, an active credential and a real identity provider.</div></div></div>
 <div class="float check"><span class="dot lav"><svg width="12" height="12" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 8.5l3 3 7-7"/></svg></span><div><div style="font-size: 14px; font-weight: 600">It's yours, and fresh</div><div class="muted" style="font-size: 13px; line-height: 1.5">The credential belongs to your owner account and answers a one-time challenge, so it can't be copied or replayed.</div></div></div>
-<div class="float check"><span class="dot warn"><svg width="12" height="12" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 8.5l3 3 7-7"/></svg></span><div><div style="font-size: 14px; font-weight: 600">Nothing personal is shared</div><div class="muted" style="font-size: 13px; line-height: 1.5">Only "a document an identity provider checked is still valid". No name, number or date.</div></div></div>
+<div id="nothing-shared" class="float check"><span class="dot warn"><svg width="12" height="12" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 8.5l3 3 7-7"/></svg></span><div><div style="font-size: 14px; font-weight: 600">Nothing personal is shared</div><div class="muted" style="font-size: 13px; line-height: 1.5">Only "a document an identity provider checked is still valid". No name, number or date.</div></div></div>
 </aside>
 </main>
 </div>
@@ -67,6 +67,11 @@ async function post(path, body) {
   return json;
 }
 
+// ?claim=person: the proof also reveals the document's issuer, type and number, so one person's accounts share a record.
+const wanted = new URLSearchParams(location.search).get('claim');
+if (wanted === 'person') $('nothing-shared').remove();
+if (wanted === 'person') $('intro').textContent = 'Some inboxes require this version. Your Concordium wallet proves your identity document is still valid and reveals its issuing country, type and number to this inbox. The inbox keeps only a keyed hash of them, never the number, and uses it for one thing: every account you prove with the same document shares one record, so a ban follows the person, not the account. Public records show that those accounts share one record, and an account stays linked to the first document it was proven with. Nothing else is revealed.';
+
 $('connect').onclick = async () => {
   try {
     say('Looking for the Concordium Wallet…');
@@ -87,7 +92,7 @@ $('prove').onclick = async () => {
   const account = $('account').value;
   $('prove').disabled = true;
   try {
-    const claim = new URLSearchParams(location.search).get('claim') === 'age' ? '?claim=age' : '';
+    const claim = ['age', 'person'].includes(wanted) ? '?claim=' + wanted : '';
     const base = project ? `/projects/${encodeURIComponent(project)}/identity` : `/owners/${encodeURIComponent(account)}/identity`;
     const asText = (p) => (typeof p?.toString === 'function' && p.toString() !== '[object Object]' ? p.toString() : JSON.stringify(p));
     let r = null;
@@ -118,6 +123,8 @@ $('prove').onclick = async () => {
         console.warn('Verify & Access (V1) failed, using the standard proof', e);
       }
     }
+    // The standard proof can't reveal the document, so it can't link accounts.
+    if (!r && wanted === 'person') throw new Error('Linking your accounts needs a Concordium Wallet with Verify & Access. Update the wallet and try again.');
     if (!r) {
       say('Asking the inbox what to prove…');
       const { challenge, statements } = await post(`${base}/challenge${claim}`);

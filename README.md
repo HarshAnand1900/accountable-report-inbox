@@ -124,6 +124,13 @@ The ID proof is a zero-knowledge proof from the owner's Concordium wallet that a
 account, renewed every 30 days. Without one, a good record still shows but pays the New fee. The "last 10" rule means
 a good name can't be spent on a burst of free junk.
 
+**Bans that follow the person (per project).** A maintainer can switch on "Require an ID proof to submit". Owners
+then prove once with Verify & Access and reveal their ID document's issuing country, type and number to the inbox. The
+inbox keeps only a keyed hash of them, never the number. Every account proven with the same document shares one
+record (and one open-report limit), so an owner blocked on one account is blocked on the next. An account stays
+linked to the first document it was proven with. Off by default, because it adds a wallet step for
+every new agent.
+
 **Where the money goes:**
 
 ```mermaid
@@ -156,7 +163,8 @@ maintainer can't change. And every project's junk rate is public: agents refuse 
 half of their reports junk.
 
 **Can a spammer just make new accounts?** Yes, but each new account starts at the highest fee, may have only one open
-report per project, and is blocked after 3 junk. Spam becomes expensive, not impossible.
+report per project, and is blocked after 3 junk. Spam becomes expensive, not impossible. On projects that require a
+linked ID proof, a new account doesn't help: it's proven with the same document, so it gets the same record.
 
 **Does an AI decide what's junk?** No, only a human. Reports can contain hidden instructions for AI tools (prompt
 injection), so letting an AI judge them would be unsafe.
@@ -284,11 +292,13 @@ energy, about 428 CCD per EUR), so these are mainnet costs too.
 - **Testnet identities are not real** (test identity providers issue them without real checks).
 - **A spammer can reset with a new account.** One person can hold several accounts, and Concordium can't link them
   without the owner's identity proofs. Tiers make a reset cost money (top fee, one open report, blocked after 3 junk);
-  they don't prevent it.
-- **One verified identity can stand behind several accounts.** Each can pass the ID proof, so "ID ✓" means "a verified
-  human", not "a different human" per account. Proving one person = one account would mean revealing name, date of
-  birth and document number. We don't ask for that on purpose: holding that data would make the inbox a store of
-  personal data.
+  they don't prevent it. Projects that require a linked ID proof close this (see the next point for what that costs).
+- **One verified identity can stand behind several accounts.** Each can pass the standard ID proof, so "ID ✓" means
+  "a verified human", not "a different human" per account. The linked proof fixes that only on projects that switch
+  it on, and it costs privacy: the owner shows the inbox their document number (it keeps a keyed hash), and every
+  account proven with it is visibly one record. A person with two documents (passport and national ID) can still hold
+  two records. Not checked yet on testnet: whether test identity providers give every identity its own document
+  number.
 - **The ID proof is a snapshot.** "ID ✓" lasts 30 days, then the owner proves again (documents expire, credentials can
   be revoked). Submitting doesn't need it; an unproved owner simply pays the New fee.
 - **A failed payout waits for a human.** If a refund or junk transfer fails on chain (token paused, account removed

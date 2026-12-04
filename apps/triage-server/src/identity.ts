@@ -21,7 +21,9 @@ import {
 import { randomBytes, randomUUID } from 'node:crypto';
 
 export const MIN_AGE = 18;
-export type Claim = 'age' | 'doc';
+// 'person': 'doc' plus the document's issuer, type and number revealed to the inbox, so one person's accounts share a record.
+export type Claim = 'age' | 'doc' | 'person';
+export const PERSON_ATTRIBUTES = ['idDocIssuer', 'idDocType', 'idDocNo'] as const;
 
 export interface IdentityProofs {
   // The statement the owner must prove now, from any identity provider on this chain: 'age' = 18 or older;
@@ -33,7 +35,7 @@ export interface IdentityProofs {
   // checked against that anchor and the chain, and an audit record (hash only) is anchored too. `anchor` sends the
   // bytes and resolves with the finalized transaction hash.
   requestV1(claim: Claim, site: string, anchor: Anchor): Promise<VerificationRequestV1.JSON>;
-  verifyV1(account: string, request: VerificationRequestV1.JSON, presentationJson: string, anchor: Anchor): Promise<{ issuer: number; auditTx: string } | { error: string }>;
+  verifyV1(account: string, request: VerificationRequestV1.JSON, presentationJson: string, anchor: Anchor): Promise<{ issuer: number; auditTx: string; revealed: Record<string, string> } | { error: string }>;
 }
 export type Anchor = (data: Uint8Array) => Promise<string>;
 
@@ -71,7 +73,7 @@ export function identityProofs(client: ConcordiumGRPCClient, network: 'Testnet' 
   return {
     async statements(claim = 'doc') {
       return new Web3StatementBuilder()
-        .addForIdentityCredentials(await idps(), (b) => (claim === 'doc' ? b.addRange('idDocExpiresAt', today(), '99991231') : b.addMinimumAge(MIN_AGE)))
+        .addForIdentityCredentials(await idps(), (b) => (claim === 'age' ? b.addMinimumAge(MIN_AGE) : b.addRange('idDocExpiresAt', today(), '99991231')))
         .getStatements();
     },
 
@@ -79,7 +81,11 @@ export function identityProofs(client: ConcordiumGRPCClient, network: 'Testnet' 
       const dids = (await idps()).map((i) => new IdentityProviderDID(network, i));
       // Account credentials only: an identity-only proof (no account) couldn't be tied to the owner's account.
       const claims = VerificationRequestV1.claimsBuilder()
-        .addAccountClaims(dids, (b) => (claim === 'doc' ? b.addRange('idDocExpiresAt', today(), '99991231') : b.addMinimumAge(MIN_AGE)))
+        .addAccountClaims(dids, (b) => {
+          if (claim === 'age') return void b.addMinimumAge(MIN_AGE);
+          b.addRange('idDocExpiresAt', today(), '99991231');
+          if (claim === 'person') for (const a of PERSON_ATTRIBUTES) b.revealAttribute(a);
+        })
         .getClaims();
       const context = VerificationRequestV1.createSimpleContext(randomBytes(32), randomUUID(), site, `accountable-report-inbox owner ID (${claim})`);
       const tx = await anchor(VerificationRequestV1.createAnchor(context, claims, { app: 'accountable-report-inbox' }));
@@ -111,7 +117,10 @@ export function identityProofs(client: ConcordiumGRPCClient, network: 'Testnet' 
           return { error: `Your wallet answered with account ${info.accountAddress.address}, not ${account}. Pick the owner account and try again` };
         // The public audit trail: only a hash of request + presentation goes on chain.
         const auditTx = await anchor(VerificationAuditRecordV1.createAnchor(checked.result, { app: 'accountable-report-inbox' }));
-        return { issuer: Number(idp[2]), auditTx };
+        // Revealed attributes come back as proven "attribute = value" statements (checked by createChecked above).
+        const revealed: Record<string, string> = {};
+        for (const st of vc[0]?.credentialSubject?.statement ?? []) if (st?.type === 'AttributeValue') revealed[st.attributeTag] = String(st.attributeValue);
+        return { issuer: Number(idp[2]), auditTx, revealed };
       } catch (e) {
         return { error: `The proof did not verify: ${(e as Error).message}` };
       }

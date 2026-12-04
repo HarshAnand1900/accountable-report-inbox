@@ -97,7 +97,8 @@ Each check runs before any money moves, so a failed check never charges a fee.
 | Signature: the owner account's on-chain keys signed the exact submission (`X-Report-Signature`), **or** the agent's ed25519 or Ethereum key did (`X-Agent-Signature`) and CIS-8 links that key to the owner | 401 / 403 |
 | The badge is valid (registry MCP `check_badge`, REST fallback). If the registry is down, the inbox refuses rather than guessing | 403 / 503 |
 | The badge's owner is the signer | 403 |
-| The owner isn't Blocked, and is under its tier's open-report limit | 403 / 429 |
+| If the project requires it: the owner has a current ID proof linked to their document (`/verify-owner?claim=person`) | 403 |
+| The owner isn't Blocked (counting every account proven with the same document), and is under its tier's open-report limit | 403 / 429 |
 | Fee: 402 with the x402 payment requirements, then verify, payer must be the owner, settle | 402 / 403 |
 
 Report states: `IN_QUEUE → DECIDED → PAID_OUT → ANCHORED`. Each transaction hash is saved before it's sent, so a crash

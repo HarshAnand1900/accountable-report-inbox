@@ -1,6 +1,6 @@
 // The triage server's HTTP routes. All outside services come in as `deps`, so tests can swap in fakes.
 import express, { type Request, type Response } from 'express';
-import { createHash, randomBytes, timingSafeEqual } from 'node:crypto';
+import { createHash, createHmac, randomBytes, timingSafeEqual } from 'node:crypto';
 import { readFile } from 'node:fs/promises';
 import { fileURLToPath } from 'node:url';
 import { effectivePolicy, FEE_RULES, policyWithFees, tierFor, type Currency, type FeeSettings, type Tier } from '../../../packages/shared/policy.ts';
@@ -10,7 +10,7 @@ import type { Chain } from './chain.ts';
 import type { Db, Decision, ReportRow } from './db.ts';
 import type { CheckBadge, OwnerOfKey } from './registry.ts';
 import { finishReport, verifyAnchor } from './payouts.ts';
-import { MIN_AGE, type Claim, type IdentityProofs } from './identity.ts';
+import { MIN_AGE, PERSON_ATTRIBUTES, type Claim, type IdentityProofs } from './identity.ts';
 import { CREDENTIAL_TYPE, credentialDocs, type CredentialIssuer, type ReporterAttributes } from './credential.ts';
 
 export interface Facilitator {
@@ -237,6 +237,10 @@ export function createApp(deps: Deps) {
     // An agent key must belong to this exact agent (cross-chain agent: its CIS-8004 external_reference is the key).
     if (agentHeader && linked?.agentId !== badge.agentId) return stop(res, 403, "Agent key is not this agent's external reference");
 
+    // Projects that require it: the owner must hold a current ID proof linked to their document, so a ban on one
+    // account also holds on every other account of the same person.
+    if (project.require_id && !(identityOf(sub.ownerAccount).verified && db.ownerIdentity(sub.ownerAccount)?.person))
+      return stop(res, 403, `This project requires an ID proof that links your accounts. Prove it once at ${config.publicUrl ?? `${req.protocol}://${req.get('host')}`}/verify-owner?claim=person`);
     const { tier, fee, maxOpen, idNeeded } = feeFor(sub.ownerAccount, sub.projectId);
     if (fee === null) return stop(res, 403, 'This owner is blocked');
     // A report is stored only after the seconds-long settle, so requests still in flight hold a slot too; otherwise
@@ -421,11 +425,12 @@ export function createApp(deps: Deps) {
     const id = db.ownerIdentity(account);
     // A proof is a snapshot (documents expire, credentials get revoked): it counts for 30 days, then the owner proves again.
     if (id && now() - id.verified_at > ID_PROOF_VALID_MS) return { verified: false, expiredAt: id.verified_at + ID_PROOF_VALID_MS };
-    const what = id?.claim === 'doc' ? 'a valid identity document' : `age ${MIN_AGE}+`;
+    const what = id?.claim === 'age' ? `age ${MIN_AGE}+` : 'a valid identity document';
     if (!id) return { verified: false };
+    // personLinked: accounts proven with the same document share one record, so a ban follows the person.
     // Verify & Access proofs leave two public receipts: the anchored request and the anchored audit record (hashes only).
     const onChain = id.request_tx && id.audit_tx ? { via: 'Verify & Access (V1)', request: txLink(id.request_tx), audit: txLink(id.audit_tx) } : undefined;
-    return { verified: true, claim: id.claim, proves: `${what}, verified by Concordium identity provider ${id.issuer}`, verifiedAt: id.verified_at, validUntil: id.verified_at + ID_PROOF_VALID_MS, ...(onChain ? { onChain } : {}) };
+    return { verified: true, claim: id.claim, personLinked: !!id.person, proves: `${what}, verified by Concordium identity provider ${id.issuer}`, verifiedAt: id.verified_at, validUntil: id.verified_at + ID_PROOF_VALID_MS, ...(onChain ? { onChain } : {}) };
   }
   // shortcut: challenges live in memory for 10 minutes (a restart drops pending ones; the owner just tries again).
   // `project` is set when a maintainer proves for a project instead of an owner for an account.
@@ -612,7 +617,7 @@ export function createApp(deps: Deps) {
     v1PerAccount.set(account, [...recent, t]);
     v1Window.n++;
     for (const [k, v] of v1Requests) if (v.until < t) v1Requests.delete(k);
-    const claim: Claim = req.query.claim === 'age' ? 'age' : 'doc';
+    const claim: Claim = req.query.claim === 'age' ? 'age' : req.query.claim === 'person' ? 'person' : 'doc';
     try {
       let tx = '';
       const request = await deps.identity.requestV1(claim, siteOf(req), async (d) => (tx = await anchorNow(d)));
@@ -633,7 +638,11 @@ export function createApp(deps: Deps) {
     if (typeof presentation !== 'string' || presentation.length > 200_000) return void fail(res, 400, 'presentation (JSON string) is required');
     const r = await deps.identity.verifyV1(account, issued.request, presentation, anchorNow);
     if ('error' in r) return void fail(res, 403, r.error);
-    db.setOwnerIdentity(account, r.issuer, now(), issued.claim, issued.requestTx, r.auditTx);
+    // Only a keyed hash of the document is kept, never the number itself.
+    const doc = PERSON_ATTRIBUTES.map((a) => r.revealed[a]);
+    if (issued.claim === 'person' && doc.some((v) => !v)) return void fail(res, 403, 'The proof did not reveal the document fields that were asked for');
+    const person = issued.claim === 'person' ? createHmac('sha256', db.personKey()).update(JSON.stringify(doc)).digest('hex') : null;
+    db.setOwnerIdentity(account, r.issuer, now(), issued.claim, issued.requestTx, r.auditTx, person);
     res.json({ ownerAccount: account, identity: identityOf(account) });
   });
 
@@ -674,7 +683,7 @@ export function createApp(deps: Deps) {
     const counts: Record<string, number> = { open: 0, valid: 0, junk: 0, duplicate: 0, expired: 0 };
     for (const r of db.projectReports(projectId)) counts[r.decision ?? 'open']++;
     const decided = counts.valid + counts.junk + counts.duplicate;
-    return { project: projectId, ...counts, junkRate: decided ? counts.junk / decided : null, fees: feesOf(policyFor(projectId)), currency: assetOf(projectId), maintainerId: maintainerIdOf(projectId) };
+    return { project: projectId, ...counts, junkRate: decided ? counts.junk / decided : null, fees: feesOf(policyFor(projectId)), currency: assetOf(projectId), maintainerId: maintainerIdOf(projectId), requireId: !!db.project(projectId)?.require_id };
   }
   function projectHint(projectId: string) {
     const s = statsOf(projectId);
@@ -708,13 +717,18 @@ export function createApp(deps: Deps) {
     const p = db.project(id)!;
     const rules = FEE_RULES[currencyOf(id)];
     res.json({ currency: assetOf(id), euroToken: config.euroToken ?? null, inboxAgent: config.inboxAgent ?? null, fees: feesOf(policyFor(id)), defaults: rules.defaults,
-      limits: { paidFeeMin: rules.paidFeeMin, feeMax: rules.feeMax }, junkFeesGoTo: p.keep_account ?? config.keepAccount });
+      limits: { paidFeeMin: rules.paidFeeMin, feeMax: rules.feeMax }, junkFeesGoTo: p.keep_account ?? config.keepAccount, requireId: !!p.require_id, idProofs: !!deps.identity });
   });
   app.put('/projects/:id/settings', (req, res) => {
     const id = String(req.params.id);
     if (!db.project(id) || !isAdmin(req, id)) return void fail(res, 401, "This project's maintainer login is required");
     const b = req.body ?? {};
-    if (!('fees' in b) && !('currency' in b)) return void fail(res, 400, 'Send fees or currency');
+    if (!('fees' in b) && !('currency' in b) && !('requireId' in b)) return void fail(res, 400, 'Send fees, currency or requireId');
+    if ('requireId' in b) {
+      if (typeof b.requireId !== 'boolean') return void fail(res, 400, 'requireId must be true or false');
+      if (b.requireId && !deps.identity) return void fail(res, 400, 'This inbox has no ID proofs set up');
+      db.setProjectRequireId(id, b.requireId);
+    }
     // Open reports keep the currency they were paid in; only new submissions use the new one.
     if ('currency' in b) {
       if (b.currency !== 'CCD' && b.currency !== 'EUR') return void fail(res, 400, "currency must be 'CCD' or 'EUR'");
@@ -726,7 +740,7 @@ export function createApp(deps: Deps) {
       try { policyWithFees(fees, currencyOf(id)); } catch (e) { return void fail(res, 400, (e as Error).message); }
       db.setProjectFees(id, fees);
     } else if ('fees' in b) db.setProjectFees(id, null); // back to the defaults
-    res.json({ currency: assetOf(id), fees: feesOf(policyFor(id)) });
+    res.json({ currency: assetOf(id), fees: feesOf(policyFor(id)), requireId: !!db.project(id)!.require_id });
   });
 
   // The web pages (plain HTML/CSS/JS in ./web): landing, the maintainer app, and the owner's ID proof page.

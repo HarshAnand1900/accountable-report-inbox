@@ -666,6 +666,9 @@ function renderSettings() {
   // Maintainer ID: the people deciding prove a verified human too (Concordium ID), shown on the public stats.
   const mid = h('section', { class: 'card', style: 'padding:28px;display:flex;flex-direction:column;gap:12px' }, h('h2', { style: 'margin:0;font-size:18px;font-weight:600' }, 'Maintainer ID'));
   page.append(mid);
+  // Person-level bans: only owners whose ID proof links their accounts may submit here.
+  const gate = h('section', { class: 'card', style: 'padding:28px;display:flex;flex-direction:column;gap:12px' });
+  page.append(gate);
   const m = S.stats?.maintainerId;
   mid.append(m?.verified
     ? h('p', { class: 'body', style: 'margin:0;font-size:14px' }, '✓ A maintainer proved a verified human: ' + m.proves + '. Valid until ' + new Date(m.validUntil).toLocaleDateString() + '.')
@@ -675,9 +678,15 @@ function renderSettings() {
     const inputs = {};
     const msg = h('p', { class: 'muted', style: 'margin:0;font-size:13px', role: 'status' });
     const save = async (body) => {
-      try { const r = await api(`/projects/${encodeURIComponent(S.project)}/settings`, { method: 'PUT', body: JSON.stringify(body) }); settingsCache = 'currency' in body ? null : { ...s, fees: r.fees }; toast('currency' in body ? 'Currency switched' : 'Fees saved'); load(); }
+      try { const r = await api(`/projects/${encodeURIComponent(S.project)}/settings`, { method: 'PUT', body: JSON.stringify(body) }); settingsCache = 'currency' in body ? null : { ...s, fees: r.fees, requireId: r.requireId }; toast('currency' in body ? 'Currency switched' : 'requireId' in body ? 'Saved' : 'Fees saved'); load(); }
       catch (e) { msg.textContent = e.message; msg.style.color = 'var(--bad)'; }
     };
+    if (s.idProofs) put(gate,
+      h('h2', { style: 'margin:0;font-size:18px;font-weight:600' }, 'Require an ID proof to submit'),
+      h('p', { class: 'muted', style: 'margin:0;font-size:14px;line-height:1.55' }, 'When on, an agent's owner must first prove their Concordium ID once with their document linked. Every account proven with the same document then shares one record, so a blocked owner stays blocked on a new account. The inbox keeps only a keyed hash of the document, never the number. Off by default: it adds a wallet step for every new agent.'),
+      h('label', { style: 'display:flex;gap:10px;align-items:center;font-size:14px' },
+        h('input', { type: 'checkbox', checked: s.requireId, onchange: (e) => save({ requireId: e.target.checked }) }), 'Only owners with a linked ID proof may submit'));
+    else gate.remove();
     put(fees, 
       h('div', { style: 'display:flex;justify-content:space-between;align-items:center;gap:12px;flex-wrap:wrap' }, h('h2', { style: 'margin:0;font-size:18px;font-weight:600' }, 'Fees'), h('span', { class: 'chip neu' }, `Defaults ${s.defaults.New} / ${s.defaults.Trusted} / ${s.defaults.Proven} ${s.currency}`)),
       // Fee currency: CCD, or the inbox's euro token (a Protocol-Level Token) when it has one.

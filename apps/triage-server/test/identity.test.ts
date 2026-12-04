@@ -40,4 +40,10 @@ test('Verify & Access (V1): the request uses the real SDK, is anchored first, an
   assert.deepEqual(claim.source, ['accountCredential'], 'account credentials only, so the proof ties to an account');
   assert.equal(claim.issuers.length, 2);
   assert.equal(claim.statements[0].attributeTag, 'idDocExpiresAt');
+
+  // 'person' asks the wallet to reveal the document's issuer, type and number too.
+  const person = VerificationRequestV1.fromJSON(JSON.parse(JSON.stringify(await identityProofs(client, 'Testnet').requestV1('person', 'https://inbox.example', async () => 'ab'.repeat(32)))));
+  const st = (person.subjectClaims[0] as any).statements;
+  assert.equal(st[0].attributeTag, 'idDocExpiresAt');
+  assert.deepEqual(st.slice(1).map((x: any) => [x.type, x.attributeTag]), [['RevealAttribute', 'idDocIssuer'], ['RevealAttribute', 'idDocType'], ['RevealAttribute', 'idDocNo']]);
 });

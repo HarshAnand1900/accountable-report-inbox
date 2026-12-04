@@ -55,7 +55,7 @@ example after a dropped connection) instead of paying again. A transaction count
 | Route | Returns |
 |---|---|
 | `GET /health` | `{ "status": "ok" }` |
-| `GET /projects/:id/stats` | `{ project, open, valid, junk, duplicate, expired, junkRate, fees, currency, maintainerId }`; `junkRate` is `null` before any decision |
+| `GET /projects/:id/stats` | `{ project, open, valid, junk, duplicate, expired, junkRate, fees, currency, maintainerId, requireId }`; `junkRate` is `null` before any decision. `requireId`: owners need a linked ID proof (`/verify-owner?claim=person`) before submitting |
 | `GET /owners/:account/record` | The owner's counts (trusted projects only), `tier`, `earnedTier`, `idNeeded`, `nextFeeCcd`, `identity`, `credential`, `trustedProjects`, and every decision with `counts`, `anchor` and `payout` links. Never report text |
 | `GET /owners/:account/record?verify=1` | The same, plus each decision's `verified` (checked against its on-chain record) and `onChain` counts that trust the chain only. Slower |
 | `GET /directory` | Every owner and project with their public stats (the Explore page). Cached 30 s |
@@ -67,8 +67,8 @@ example after a dropped connection) instead of paying again. A transaction count
 |---|---|
 | `GET /projects/:id/reports` | The queue: open reports first, then by the owner's tier (Proven first), then oldest. Each row has the report, `ownerRecord`, `ownerTier`, `ownerIdentity`, `badgeNow` (re-checked while open) and explorer `links` |
 | `POST /reports/:id/decision` | Body `{ "decision": "valid" \| "junk" \| "duplicate" }`. Sends the refund or junk transfer, then the on-chain record. Slow (up to about a minute) |
-| `GET /projects/:id/settings` | `{ currency, euroToken, inboxAgent, fees, defaults, limits, junkFeesGoTo }` |
-| `PUT /projects/:id/settings` | `{ "fees": { New, Trusted, Proven } }`, `{ "fees": null }` (back to defaults) or `{ "currency": "CCD" \| "EUR" }` (resets fees). Broken rules give `400` with the reason |
+| `GET /projects/:id/settings` | `{ currency, euroToken, inboxAgent, fees, defaults, limits, junkFeesGoTo, requireId, idProofs }` |
+| `PUT /projects/:id/settings` | `{ "fees": { New, Trusted, Proven } }`, `{ "fees": null }` (back to defaults) or `{ "currency": "CCD" \| "EUR" }` (resets fees), or `{ "requireId": true \| false }` (only owners with a linked ID proof may submit). Broken rules give `400` with the reason |
 | `POST /admin/expire` | Refunds reports with no decision after 30 days. Server `ADMIN_TOKEN` only (the hourly job does the same) |
 
 Decision answers:
@@ -85,7 +85,7 @@ Decision answers:
 |---|---|
 | `POST /owners/:account/identity/challenge` | One-time challenge and statement for the owner's ZK ID proof |
 | `POST /owners/:account/identity` | `{ challenge, presentation }`: verified against the chain |
-| `POST /owners/:account/identity/v1/request` | Verify & Access (V1): `{ ts, signature }` (the account's wallet signs a start message) → the request, anchored on chain, and a secret `ticket` |
+| `POST /owners/:account/identity/v1/request` | Verify & Access (V1): `{ ts, signature }` (the account's wallet signs a start message) → the request, anchored on chain, and a secret `ticket`. `?claim=person` also reveals the ID document's issuer, type and number; the inbox keeps a keyed hash, and accounts proven with the same document share one record |
 | `POST /owners/:account/identity/v1` | `{ ticket, presentation }`: checked by the SDK, then an audit record is anchored |
 | `POST /projects/:id/identity/challenge`, `POST /projects/:id/identity` | The same ZK proof for a project's maintainer (needs the maintainer login) |
 | `POST /owners/:account/credential/challenge`, `POST /owners/:account/credential` | Claim a Verified Reporter credential into the owner's wallet ([CREDENTIAL.md](CREDENTIAL.md)) |
