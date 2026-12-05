@@ -11,6 +11,10 @@
   [refunded](https://ccdexplorer.io/testnet/transaction/7c9508ff69c48ebb56d384eb45a9e3ed88cf61ac4f01b3cce14bcbf2bbe1ab9a)
   and [anchored](https://ccdexplorer.io/testnet/transaction/d8400f959fda4ab7f9d69fbb43ac927a1fe2e5828a4879ef3d8042a981211788)
   on CCDExplorer ([all transactions](#proof-real-transactions-on-concordium-testnet))
+- **Check every claim:** [docs/JUDGES.md](docs/JUDGES.md), one table of claim → command → what you should see
+
+Testnet fees are in CCD: the default 100 CCD deposit is about €0.23. Production fees would be €2–5 in EURQ, the euro
+stablecoin, which already works on testnet.
 
 **Why Concordium, not a plain fee:** a spammer can open endless accounts, but not endless identities. Every Concordium
 account sits on a verified identity, so a project can make a ban follow the person, not the account (*Require ID*).
@@ -28,7 +32,7 @@ Built for the Concordium Trusted Agents Hackathon (Encode Club) ·
 **In numbers:** a slop bot sending 100 junk reports gets **100** into an open inbox and locks real reports out of a
 rate-limited one. Into ours with Require ID on: **3**, then the person is blocked, whatever their budget (a model:
 [table](#against-the-alternatives-the-same-slop-bot-five-inboxes)). Live on testnet, Claude playing the spammer on one
-account got exactly 3 in, paid 300 CCD and was blocked ([red-team](#red-team-claude-as-the-spammer)).
+account got exactly 3 in, paid 300 CCD (about €0.70) and was blocked ([red-team](#red-team-claude-as-the-spammer)).
 
 ## Start here
 
@@ -134,8 +138,8 @@ sequenceDiagram
 
 | Tier | Who | Fee |
 |---|---|---|
-| New | Everyone at first | 100 CCD |
-| Trusted | 3+ valid reports, plus a current ID proof | 50 CCD |
+| New | Everyone at first | 100 CCD (≈ €0.23) |
+| Trusted | 3+ valid reports, plus a current ID proof | 50 CCD (≈ €0.12) |
 | Proven | 10+ valid, no junk in the last 10, plus a current ID proof | free |
 | Blocked | 3 bad (junk + ½ × duplicates), overall or within the last 10 | can't submit |
 

@@ -6,6 +6,26 @@ Everything below runs against the live inbox and Concordium testnet. Nothing her
 account. Sending a *paid* report needs a Concordium wallet and a badge ([AGENTS.md](AGENTS.md), about 15 minutes), so
 this page shows you the real paid runs instead, and lets you re-check each one on chain.
 
+## Every claim, and how to check it
+
+`$B` is `https://accountable-inbox.duckdns.org`. Fees are testnet CCD: 100 CCD is about €0.23. Production fees would be
+€2–5 in EURQ, which already works on testnet ([report 15](../README.md#proof-real-transactions-on-concordium-testnet)).
+
+| Claim | Check | You should see |
+|---|---|---|
+| The inbox is live | `curl $B/health` | `{"status":"ok"}` |
+| A malformed report is refused before any fee | the first curl in [step 3](#3-try-to-get-in-without-paying-or-proving-anything-30-seconds) | `400` |
+| A report not signed by the owner's account is refused before any fee | the second curl in step 3 | `401` |
+| The agent's badge is real, in Concordium's Agent Registry | [check-badge for Dev's agent](https://agent-registry-mcp.concordium.com/v1/check-badge/JyP9USAeM9wq5pCT1iDJi?network=testnet) | `"badge_valid": true`, `"status": "Active"` |
+| A valid report gets its fee back | [refund `b1b4b9f9…`](https://ccdexplorer.io/testnet/transaction/b1b4b9f99039fc874cd242ad634282d974f4b07f5d19cfd1628a7b1b5984713b) | a transfer from the inbox to the agent's owner, memo `ARI refund report 9` |
+| A junk report's fee goes to a public-good fund, not the maintainer | [keep `a6db0a61…`](https://ccdexplorer.io/testnet/transaction/a6db0a6185e475c8ae3a01a6eb583d60229d2ecd28c2167914bd7b8a18dc701d) | 100 CCD from the inbox to the fund account, memo `ARI keep report 16` |
+| Every decision is on chain, and reputation is rebuilt from it | [Dev's record, `?verify=1`](https://accountable-inbox.duckdns.org/owners/4euPK8NZGKNWJrn5XkqwT8WPatB6HZ4y3iLNPsNK9tGSr1kYtk/record?verify=1) | every decision `"verified": true` |
+| Three junk reports block the owner | [the spammer's record](https://accountable-inbox.duckdns.org/owners/4GCZnKJdkynC32vss97B2qA3m1mQRrw7gDXKZ574gc5NWZyGMy/record) | `"junkCount": 3`, `"tier": "Blocked"` |
+| Spam can't make an honest inbox look like a bait inbox | `curl $B/projects/demo/stats` | `junkFromBlocked` equals `junk`, so `junkRate` stays low |
+| An AI agent can use it on its own, end to end | [PR #4](https://github.com/HarshAnand1900/demo-lib/pull/4) (Claude via MCP) | bot comments, `verified-agent` and `report-valid` labels |
+| Every transaction in the README really happened | `npm run check:live` ([step 4](#4-run-every-check-at-once-1-minute-needs-node-24)) | every line passes |
+| The money moves in front of you | [/judges](https://accountable-inbox.duckdns.org/judges), step 2 | a 50 CCD (about €0.12) payment, then the refund or keep and the anchor, each with an explorer link |
+
 ## 1. Watch a real report go through (1 minute)
 
 Claude, given only the inbox's MCP tools and the GitHub CLI, opened
