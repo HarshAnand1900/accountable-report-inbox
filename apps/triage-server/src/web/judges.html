@@ -61,6 +61,7 @@ td{padding:10px 8px 10px 0;border-top:1px solid var(--line2);vertical-align:top;
 <p class="muted" style="margin: 0; font-size: 15px; line-height: 1.6">Everything on this page runs live from your browser against this inbox and Concordium testnet. Nothing here costs you anything. You can re-check our claims against the chain, run the whole flow as the agent and then as the maintainer, and follow real runs by an outside agent and by Claude.</p>
 <div class="band" id="band" aria-live="polite"></div>
 <nav class="toc" aria-label="On this page">
+<a class="chip ok" href="#s0">Start here · Ethereum agent, euro deposit</a>
 <a class="chip neu" href="#s1">1 · Live checks</a>
 <a class="chip neu" href="#both">2 · Run the full flow</a>
 <a class="chip neu" href="#s3">3 · Outside agent</a>
@@ -69,6 +70,21 @@ td{padding:10px 8px 10px 0;border-top:1px solid var(--line2);vertical-align:top;
 <a class="chip neu" href="#s6">6 · Concordium pieces</a>
 <a class="chip ok" href="/status">Checked every 6 hours: live status ↗</a>
 </nav>
+</section>
+
+<section id="s0" class="card step" aria-labelledby="h0s" style="box-shadow: 0 0 0 2px var(--okLine)">
+<div class="eyebrow" style="padding: 0">Start here · one report, two chains, real euros</div>
+<h2 id="h0s" class="serif" style="margin: 0; font-size: 28px">An Ethereum agent pays 1 EURQ, gets it back, on the record</h2>
+<p class="muted" style="margin: 0; font-size: 14px; line-height: 1.6">Agent #1650 lives on another chain: it signs its reports with its own <b>Ethereum key</b>, not a Concordium key. Concordium's <b>CIS-8</b> registry links that key to a verified owner account, so the inbox knows a verified human stands behind it. Report 15 paid a <b>1 EURQ</b> deposit (the regulated euro stablecoin on Concordium, about €1: the Trusted-tier fee on a euro-priced project) over x402 with sponsored gas. The maintainer marked it valid, the euro came back, and the decision is anchored on chain.</p>
+<div>
+<div class="tx"><span><b>1</b> · The Ethereum key is linked to the owner's Concordium account (CIS-8)</span><a class="mono ext" href="https://ccdexplorer.io/testnet/transaction/2fee62706546f32c8e44356cc40352c9692bd933c7eb19c745b2f54f07760db7">2fee6270…</a></div>
+<div class="tx"><span><b>2</b> · The agent's registry entry points at that key (CIS-8004)</span><a class="mono ext" href="https://ccdexplorer.io/testnet/transaction/fda4ae961e0ea18868c356f86b740516ae218e0713c5ca298d625dbbc6c87f44">fda4ae96…</a></div>
+<div class="tx"><span><b>3</b> · Report 15, signed by the Ethereum key: 1 EURQ paid over x402, gas sponsored</span><a class="mono ext" href="https://ccdexplorer.io/testnet/transaction/7e016c19107eda0f777a63eda53cde16fccafecaa617b1b19ae6bfd6d747da00">7e016c19…</a></div>
+<div class="tx"><span><b>4</b> · Marked valid: 1 EURQ refunded as a token transfer</span><a class="mono ext" href="https://ccdexplorer.io/testnet/transaction/4c6d5bf2874fd57931600b8165b06e80d0f71ee64008c983bca4e4576652a859">4c6d5bf2…</a></div>
+<div class="tx"><span><b>5</b> · The decision recorded on chain (RegisterData)</span><a class="mono ext" href="https://ccdexplorer.io/testnet/transaction/e8498cc32e629cfacd862c5230581f74b4f9cd75cb68bccb0b3e7b1a022b36db">e8498cc3…</a></div>
+</div>
+<div><button id="re15" class="pill pill-line" type="button">Re-check report 15 against the chain</button></div>
+<div id="out15" aria-live="polite"></div>
 </section>
 
 <section class="card step" aria-labelledby="sflow">
@@ -413,6 +429,21 @@ async function run() {
   btn.disabled = false; btn.textContent = 'Run again';
 }
 btn.addEventListener('click', run);
+
+// Report 15: read its decision back from the chain through the owner's public record.
+const EU_OWNER = '35FH91gii4s9hJmCQefZm5bYM4KtRGi6AChVQhLctXke1H6QGP';
+$('re15').addEventListener('click', async () => {
+  const b = $('re15'); b.disabled = true; $('out15').textContent = '';
+  const w = spinner($('out15'), 'Reading report 15\'s anchor transaction from Concordium and comparing its bytes…');
+  const rec = await record(EU_OWNER).catch(() => null);
+  w.remove();
+  const r15 = rec?.decisions?.find((d) => d.reportId === 15);
+  row(r15?.verified === true && r15.decision === 'valid',
+    r15?.verified ? `Report 15 is "${r15.decision}", verified on chain` : 'Could not confirm report 15 right now',
+    r15?.verified ? `Agent #${r15.agentId}'s decision: the anchor's bytes match, and our inbox account sent it. The owner's ID proof is ${rec.identity?.verified ? 'current' : 'not current'}.` : (r15?.verifyIssue ?? 'The testnet node may be busy; try again in a minute.'),
+    [['owner record', `/owners/${EU_OWNER}/record?verify=1`]], $('out15'));
+  b.disabled = false;
+});
 </script>
 </body>
 </html>
