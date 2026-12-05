@@ -53,6 +53,40 @@ WantedBy=multi-user.target
 Adjust `User`, the paths and the Node version to what `whoami`, `pwd` and `which node` print. Then:
 `sudo systemctl daemon-reload && sudo systemctl enable --now report-inbox && journalctl -u report-inbox -f`
 
+**Optional: the public `/status` page.** A timer runs the read-only live checks (`npm run check:live`) every 6 hours and
+saves the result in `apps/triage-server/data/status.json`, which `/status` shows. It reads only and needs no keys (no
+`--env-file`). Set `INBOX=` in the service if your inbox isn't `https://accountable-inbox.duckdns.org`.
+
+`/etc/systemd/system/report-inbox-check.service`:
+
+```ini
+[Unit]
+Description=Accountable Report Inbox: live checks for /status
+
+[Service]
+Type=oneshot
+User=ubuntu
+WorkingDirectory=/home/ubuntu/accountable-report-inbox
+ExecStart=/home/ubuntu/.nvm/versions/node/v24.10.0/bin/node apps/triage-server/src/status-check.ts
+```
+
+`/etc/systemd/system/report-inbox-check.timer`:
+
+```ini
+[Unit]
+Description=Run the live checks every 6 hours
+
+[Timer]
+OnBootSec=5min
+OnUnitActiveSec=6h
+
+[Install]
+WantedBy=timers.target
+```
+
+Then `sudo systemctl daemon-reload && sudo systemctl enable --now report-inbox-check.timer`, and run it once now with
+`sudo systemctl start report-inbox-check` (takes about a minute; `journalctl -u report-inbox-check` shows the result).
+
 ## 2. HTTPS with Caddy (GitHub webhooks need HTTPS)
 
 No domain needed: `sslip.io` turns your IP into a hostname (`3-110-20-5.sslip.io` → `3.110.20.5`).

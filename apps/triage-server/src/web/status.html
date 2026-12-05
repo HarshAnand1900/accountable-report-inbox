@@ -1,0 +1,83 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Live Status</title>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600&amp;family=JetBrains+Mono:wght@400;500&amp;family=Newsreader:opsz,wght@6..72,300;6..72,400&amp;display=swap">
+<link rel="icon" href="/logo.svg" type="image/svg+xml">
+<link rel="stylesheet" href="/app.css">
+<script src="/theme.js"></script>
+<style>
+a{color:var(--link)}
+.res{display:flex;gap:12px;align-items:flex-start;padding:11px 0;border-top:1px solid var(--line2);font-size:14px;line-height:1.5}
+.res:first-child{border-top:0}
+.hist{display:flex;gap:4px;flex-wrap:wrap}
+.hist span{width:14px;height:28px;border-radius:4px}
+.hist .ok,.hist .bad{display:block}
+</style>
+</head>
+<body>
+<header>
+<div class="wrap" style="display: flex; align-items: center; justify-content: space-between; gap: 16px; flex-wrap: wrap; padding-top: 18px; padding-bottom: 18px">
+<a href="/" style="display: flex; align-items: center; gap: 10px; text-decoration: none; color: var(--ink)">
+<img src="/logo.svg" alt="" width="36" height="36" style="flex: none; display: block">
+<span style="font-weight: 600; font-size: 17px; letter-spacing: -0.01em">accountable</span>
+</a>
+<div style="display: flex; gap: 8px; align-items: center; flex-wrap: wrap"><button type="button" class="pill pill-line pill-sm" data-theme-toggle>Dark</button><a class="pill pill-line pill-sm" href="/docs">Docs</a><a class="pill pill-line pill-sm" href="/judges">For judges</a><a class="pill pill-dark pill-sm" href="/app">Open the app</a></div>
+</div>
+</header>
+
+<main class="wrap" style="padding-top: 16px; padding-bottom: 56px; display: flex; flex-direction: column; gap: 20px; max-width: 880px">
+<section style="display: flex; flex-direction: column; gap: 12px">
+<span class="chip lav" style="align-self: start">Checked every 6 hours · read-only</span>
+<h1 class="serif" style="margin: 0; font-size: clamp(36px, 5vw, 52px); line-height: 1.04">Is it working right now?</h1>
+<p class="muted" style="margin: 0; font-size: 15px; line-height: 1.6">Every 6 hours this server runs the same live checks anyone can run with <span class="mono">npm run check:live</span>: the inbox refuses bad reports before any deposit, agents' records match their on-chain anchors, badges are valid in Concordium's Agent Registry, and every transaction linked in the README is finalized on testnet. The checks only read; they send nothing on chain and move no CCD.</p>
+</section>
+
+<section class="card" style="padding: 28px; display: flex; flex-direction: column; gap: 14px" aria-live="polite">
+<div id="head" class="muted">Loading the latest run…</div>
+<div id="checks"></div>
+</section>
+
+<section class="card" style="padding: 28px; display: flex; flex-direction: column; gap: 12px">
+<h2 class="serif" style="margin: 0; font-size: 24px">Recent runs</h2>
+<div id="hist" class="hist" role="list" aria-label="Recent runs, newest first"></div>
+<p class="muted" style="margin: 0; font-size: 13px; line-height: 1.6">Newest first. A run that fails is tried once more a minute later before it counts as red; a red run usually means Concordium's public testnet node was briefly unreachable. Want to see it happen live instead? <a class="ext" href="/judges">Run the full flow on the judges page</a>.</p>
+</section>
+</main>
+
+<script>
+const $ = (id) => document.getElementById(id);
+const ago = (t) => { const m = Math.round((Date.now() - t) / 60_000); return m < 60 ? `${m} min ago` : m < 48 * 60 ? `${Math.round(m / 60)} h ago` : `${Math.round(m / 1440)} days ago`; };
+const el = (tag, cls, text) => { const e = document.createElement(tag); if (cls) e.className = cls; if (text !== undefined) e.textContent = text; return e; };
+
+fetch('/status.json').then(async (r) => {
+  if (!r.ok) { $('head').textContent = 'No live check has run on this server yet.'; return; }
+  const { runs } = await r.json();
+  const last = runs[0];
+  const ok = last.failed === 0 && last.passed > 0;
+  $('head').textContent = '';
+  const big = el('div', 'serif', ok ? `All ${last.passed} checks passed` : `${last.failed} of ${last.passed + last.failed} checks failed`);
+  big.style.cssText = 'font-size:32px;line-height:1.1;color:' + (ok ? 'var(--ok)' : 'var(--bad)');
+  const sub = el('div', 'muted', `Last run ${ago(last.at)} (${new Date(last.at).toLocaleString()}), took ${Math.round(last.durationMs / 1000)} s. ${runs.filter((x) => x.failed === 0 && x.passed > 0).length} of the last ${runs.length} runs were all green.`);
+  sub.style.cssText = 'font-size:14px;margin-top:6px';
+  $('head').append(big, sub);
+  for (const c of last.checks) {
+    const row = el('div', 'res');
+    const dot = el('span', 'dot ' + (c.ok ? 'ok' : 'bad'), c.ok ? '✓' : '✕');
+    dot.setAttribute('aria-label', c.ok ? 'pass' : 'fail');
+    row.append(dot, el('div', null, c.name));
+    $('checks').append(row);
+  }
+  for (const x of runs) {
+    const s = el('span', x.failed === 0 && x.passed > 0 ? 'ok' : 'bad');
+    s.setAttribute('role', 'listitem');
+    s.title = `${new Date(x.at).toLocaleString()}: ${x.passed} passed, ${x.failed} failed`;
+    s.setAttribute('aria-label', s.title);
+    $('hist').append(s);
+  }
+}).catch(() => { $('head').textContent = 'Could not load the status.'; });
+</script>
+</body>
+</html>

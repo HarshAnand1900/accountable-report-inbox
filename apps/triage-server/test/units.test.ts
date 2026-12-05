@@ -127,3 +127,9 @@ test('signMessage (reporter) and verifyMessageSignature (server) agree; tamperin
   assert.equal(await verifyMessageSignature(signedMessage(s), overWire, accountInfo), true);
   assert.equal(await verifyMessageSignature(signedMessage({ ...s, nonce: 'm'.repeat(16) }), overWire, accountInfo), false);
 });
+
+test('status check: reads top-level TAP results, ignores subtests', async () => {
+  const { parseTap } = await import('../src/status-check.ts');
+  const tap = 'TAP version 13\n# Subtest: the inbox is up\nok 1 - the inbox is up\n  ---\n  ...\n    ok 1 - inner subtest\nnot ok 2 - every README tx is finalized\n# pass 1\n';
+  assert.deepEqual(parseTap(tap), [{ name: 'the inbox is up', ok: true }, { name: 'every README tx is finalized', ok: false }]);
+});

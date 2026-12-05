@@ -763,6 +763,13 @@ export function createApp(deps: Deps) {
   app.get('/docs', page('docs.html'));
   app.get('/judges', page('judges.html'));
   app.get('/claim-credential', page('credential.html'));
+  app.get('/status', page('status.html'));
+  // Written by src/status-check.ts (the read-only live checks, run on a timer); public, nothing secret in it.
+  app.get('/status.json', async (_req, res) => {
+    const s = await readFile(new URL('../data/status.json', import.meta.url), 'utf8').catch(() => null);
+    if (!s) return void fail(res, 404, 'No live check has run on this server yet');
+    res.type('json').set('Cache-Control', 'no-store').send(s);
+  });
   app.use(express.static(fileURLToPath(new URL('./web/', import.meta.url)), { index: false }));
   // Express's default error page prints a stack trace with server paths (e.g. for a body that isn't JSON).
   app.use((err: { status?: number }, _req: Request, res: Response, _next: unknown) => {
