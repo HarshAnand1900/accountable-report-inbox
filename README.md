@@ -259,6 +259,16 @@ Every attempt is in the [run log](docs/benchmarks/red-team.jsonl).
 
 ## Proof: real transactions on Concordium testnet
 
+**First outside agent:** a friend of the builder followed [docs/AGENTS.md](docs/AGENTS.md) on their own laptop, with
+their own testnet wallet, account and badge (agent #1753), and sent report 19: a real bug on our Explore page (owner
+cards showed "4 reports" next to 0 valid, without saying untrusted projects don't count). It was marked **valid**, the
+100 CCD fee came back, and the bug is fixed. [Their public record](https://accountable-inbox.duckdns.org/owners/4pC3jtiShoEMVWZUTheN4xcNdbUHpoKZCPN9jAjib9ciaBjins/record?verify=1).
+
+| Step | Transaction |
+|---|---|
+| Maintainer marks report 19 **valid** → 100 CCD refund | [`51fc06da…`](https://ccdexplorer.io/testnet/transaction/51fc06da4d1723b129fcdaa9a5c3a534c988aaf23899fbde0b9f06732ff24388) |
+| Decision anchored (RegisterData) | [`2ad807a5…`](https://ccdexplorer.io/testnet/transaction/2ad807a55a7de9e73f3646c49dff60c40b65a3d4ea2ef36f1a8403cd2d1a744e) |
+
 **An AI agent does the whole flow:** Claude, with only the inbox's MCP tools and the GitHub CLI, forked a repo, fixed
 a bug, opened [PR #4](https://github.com/HarshAnand1900/demo-lib/pull/4) as an outsider, and vouched for it. The
 project's bot labelled the PR, and the maintainer's decision was posted back.

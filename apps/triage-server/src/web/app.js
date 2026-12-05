@@ -494,7 +494,8 @@ function renderExplore(lookup) {
     h('div', { style: 'display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:6px;text-align:center' },
       [[o.validCount, 'valid', 'background:var(--okSoft)'], [o.junkCount, 'junk', ''], [o.duplicateCount, 'duplicate', '']].map(([n, l, bg]) =>
         h('div', { class: bg ? '' : 'soft', style: 'border-radius:10px;padding:8px 4px;' + bg }, h('div', { style: 'font-size:18px;font-weight:500' + (l === 'junk' && n ? ';color:var(--bad)' : '') }, n), h('div', { class: 'muted', style: 'font-size:11px' }, l)))),
-    h('div', { class: 'muted', style: 'display:flex;justify-content:space-between;font-size:12px' }, h('span', null, `${o.reports} report${o.reports === 1 ? '' : 's'} · active ${ago(o.lastActivity)}`), h('span', { style: 'color:var(--link)' }, 'View record →')));
+    h('div', { class: 'muted', style: 'display:flex;justify-content:space-between;font-size:12px' }, h('span', { title: 'Counts above are decisions in trusted projects only' }, `${o.reports} report${o.reports === 1 ? '' : 's'}` +
+      (o.reports > o.validCount + o.junkCount + o.duplicateCount ? ` (${o.reports - o.validCount - o.junkCount - o.duplicateCount} open or in untrusted projects, not counted)` : '') + ` · active ${ago(o.lastActivity)}`), h('span', { style: 'color:var(--link)' }, 'View record →')));
   const repoRow = (p) => h('div', { style: 'display:grid;grid-template-columns:2fr .6fr .6fr .6fr .6fr 1.2fr 1.3fr;gap:16px;padding:16px 24px;border-top:1px solid var(--line2);align-items:center;font-size:14px' },
     h('div', { style: 'min-width:0' }, p.repo ? h('a', { href: 'https://github.com/' + p.repo, target: '_blank', rel: 'noopener', class: 'ext', style: 'font-weight:500;overflow-wrap:anywhere' }, p.repo) : h('span', { style: 'font-weight:500' }, p.name),
       h('div', { style: 'display:flex;gap:6px;margin-top:6px;flex-wrap:wrap' }, h('span', { class: 'mono muted', style: 'font-size:11px' }, p.id),
@@ -552,6 +553,7 @@ function renderOwner(account) {
   const agents = [...new Set(rec.decisions.map((d) => d.agentId))];
   const fees = { New: 100, Trusted: 50, Proven: 0 };
   const bad = rec.junkCount + rec.duplicateCount / 2;
+  const uncounted = rec.decisions.filter((d) => d.decision && d.counts === false).length;
   const toTrusted = Math.max(0, 3 - rec.validCount), toProven = Math.max(0, 10 - rec.validCount);
   const progress = rec.tier === 'New' ? [rec.validCount / 3, `${toTrusted} more valid to reach Trusted`] : rec.tier === 'Trusted' ? [rec.validCount / 10, `${toProven} more valid to reach Proven`] : rec.tier === 'Proven' ? [1, 'Top tier: free submissions'] : [0, 'Blocked: too many bad decisions'];
   const stat = (label, n, bar, note, color) => h('div', { class: 'float stat' }, h('div', { class: 'muted', style: 'font-size:13px' }, label), h('div', { class: 'stat-n', style: color ? 'color:' + color : '' }, n), h('div', { class: 'stat-bar', style: 'background:' + bar }), h('div', { class: 'muted', style: 'font-size:12px;margin-top:8px' }, note));
@@ -570,6 +572,7 @@ function renderOwner(account) {
                 rec.identity?.verified ? h('span', { class: 'chip ok', title: rec.identity.proves + ', valid until ' + new Date(rec.identity.validUntil).toLocaleDateString() }, 'Verified human · Concordium ID') : h('a', { class: 'chip neu', href: '/verify-owner' }, rec.identity?.expiredAt ? 'ID proof expired · renew ↗' : 'ID not proved yet · verify ↗'),
                 rec.identity?.verified && rec.identity.onChain ? h('a', { class: 'chip ok', href: rec.identity.onChain.audit, target: '_blank', rel: 'noopener', title: 'Verify & Access: the proof request and its audit record are anchored on chain (hashes only)' }, 'ID proof receipt on-chain ↗') : null,
                 h('span', { class: 'chip neu' }, `${rec.onChain?.valid ?? 0} valid confirmed on-chain`),
+                uncounted ? h('span', { class: 'chip neu', title: 'Untrusted projects can’t build reputation; their decisions count only there' }, `${uncounted} decided in untrusted projects (not counted)`) : null,
                 rec.credential?.issued ? h('a', { class: 'chip lav', href: rec.credential.transaction, target: '_blank', rel: 'noopener', title: 'Verified Reporter credential (Concordium Web3 ID), valid until ' + new Date(rec.credential.validUntil).toLocaleDateString() }, `Credential: ${rec.credential.validReports} valid ↗`)
                   : rec.validCount > 0 && rec.tier !== 'Blocked' ? h('a', { class: 'chip neu', href: '/claim-credential' }, 'Claim Verified Reporter credential ↗') : null))),
           h('div', { class: 'float', style: 'flex:1 1 300px;min-width:0;padding:24px' },
