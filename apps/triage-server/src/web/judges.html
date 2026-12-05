@@ -249,6 +249,7 @@ const stopClock = () => { clearInterval(tick); return performance.now() - t0; };
 fetch('/judges/demo').then((r) => (r.ok ? r.json() : null)).then((d) => {
   if (!d?.enabled) { $('off').hidden = false; $('ctl').hidden = true; return; }
   $('left').textContent = `${d.runsLeftToday} runs left today`;
+  if (d.runsLeftToday === 0) { $('send').disabled = true; $('left').textContent = "Today's runs are used up; steps 3 and 4 show earlier real runs."; }
 }).catch(() => { $('off').hidden = false; $('ctl').hidden = true; });
 
 $('send').addEventListener('click', async () => {
@@ -263,8 +264,10 @@ $('send').addEventListener('click', async () => {
   w.remove();
   for (const s of r.body.steps ?? []) row(null, s, '', [], $('agentOut'));
   if (r.status !== 200) {
-    ['badge', 'sign', '402', 'pay'].forEach((k) => stage(k, 'fail'));
-    row(false, 'The run did not go through', (r.body.error ?? `HTTP ${r.status}`) + '. Testnet nodes sometimes hiccup; try again in a minute.', [], $('agentOut'));
+    // A limit (429) isn't a failed flow: nothing was attempted, so leave the strip as it was.
+    const limit = r.status === 429 || r.status === 415;
+    if (limit) resetFlow(); else ['badge', 'sign', '402', 'pay'].forEach((k) => stage(k, 'fail'));
+    row(false, limit ? 'Not started' : 'The run did not go through', (r.body.error ?? `HTTP ${r.status}`) + (limit ? '' : '. Testnet nodes sometimes hiccup; try again in a minute. Nothing is charged for a run that fails.'), [], $('agentOut'));
     send.disabled = false; return;
   }
   ['badge', 'sign', '402'].forEach((k) => stage(k, 'done'));
@@ -274,13 +277,14 @@ $('send').addEventListener('click', async () => {
     'Badge checked, signature checked, priced from the owner\'s record, paid and settled on chain. The deposit went to the inbox; Concordium\'s facilitator sponsor paid the gas, so the agent needed none.', r.body.payment ? [['payment on CCDExplorer', r.body.payment]] : [], $('agentOut'));
   ticket = r.body.ticket; reportOfRun = r.body.reportId;
   if (r.body.runsLeftToday !== undefined) $('left').textContent = `${r.body.runsLeftToday} runs left today`;
-  await showReport();
+  // The send button stays off until this paid report is decided, so it can't be left open with no one to decide it.
+  send.textContent = 'Send another report (after you decide this one)';
+  try { await showReport(); } catch (e) { row(false, 'Could not load the report for you to decide', `${e}. Reload the page; the report waits in the demo inbox and is refunded automatically after 30 days.`, [], $('agentOut')); send.disabled = false; return; }
   $('maint').scrollIntoView({ behavior: 'smooth', block: 'start' });
-  send.disabled = false; send.textContent = 'Send another report';
 });
 
 async function showReport() {
-  const v = await fetch(`/judges/report/${ticket}`).then((x) => x.json());
+  const v = await fetch(`/judges/report/${ticket}`).then((x) => { if (!x.ok) throw new Error(`HTTP ${x.status}`); return x.json(); });
   ownerOfRun = v.agent.owner;
   $('maint').hidden = false;
   $('decide').querySelectorAll('button').forEach((b) => (b.disabled = false));
@@ -304,9 +308,15 @@ $('decide').addEventListener('click', async (e) => {
   const r = await post('/judges/decide', { ticket, decision: d }).catch((x) => ({ status: 0, body: { error: String(x) } }));
   const took = stopClock();
   w.remove();
+  if (r.status === 404) {
+    // The ticket is gone (expired after 2 hours, or the server restarted): this run can't be decided from here any more.
+    stage('payout', 'fail'); stage('anchor', 'fail');
+    row(false, 'This run can no longer be decided here', `${r.body.error ?? 'Unknown ticket'}. The report stays in the demo inbox and is refunded automatically after 30 days.`, [], $('decOut'));
+    $('send').disabled = false; $('send').textContent = 'Send a new report'; return;
+  }
   if (r.status !== 200) {
     stage('payout', 'fail'); stage('anchor', 'fail');
-    row(false, 'The decision did not finish', (r.body.error ?? `HTTP ${r.status}`) + '. Your decision is saved; click the same button again to finish. It never pays twice.', [], $('decOut'));
+    row(false, 'The decision did not finish', (r.body.error ?? `HTTP ${r.status}`) + '. Click the same button again to finish. It never pays twice.', [], $('decOut'));
     buttons.forEach((b) => (b.disabled = b.dataset.d !== d)); return;
   }
   const links = [];
@@ -319,6 +329,7 @@ $('decide').addEventListener('click', async (e) => {
   }
   stage('payout', 'done'); stage('anchor', 'done', secs(took));
   row(true, `Done: marked ${d}, ${d === 'junk' ? 'deposit kept for the public-good fund' : 'deposit refunded'} and anchored in ${secs(took)}`, 'Both transactions are final on Concordium testnet. Click them to check.', links, $('decOut'));
+  $('send').disabled = false; $('send').textContent = 'Send another report';
   await verifyRun(d, took);
 });
 
@@ -326,9 +337,12 @@ $('decide').addEventListener('click', async (e) => {
 async function verifyRun(d, decideMs) {
   stage('verify', 'now');
   const w = spinner($('decOut'), 'Reading the anchor transaction back from the chain and comparing its bytes…');
-  const rec = await fetch(`/owners/${ownerOfRun}/record?verify=1`).then((x) => x.json()).catch(() => null);
+  const read = () => fetch(`/owners/${ownerOfRun}/record?verify=1`).then((x) => x.json()).catch(() => null);
+  const find = (rec) => rec?.decisions?.find((x) => x.reportId === reportOfRun);
+  let mine = find(await read());
+  // Testnet nodes sometimes answer late or with a 502: try once more before showing a failure.
+  if (mine?.verified !== true) { await new Promise((r) => setTimeout(r, 4000)); mine = find(await read()); }
   w.remove();
-  const mine = rec?.decisions?.find((x) => x.reportId === reportOfRun);
   const ok = mine?.verified === true && mine.decision === d;
   stage('verify', ok ? 'done' : 'fail');
   row(ok, ok ? `Re-checked from the chain: report #${reportOfRun} is "${d}", verified` : 'Could not confirm the decision from the chain yet',
@@ -381,7 +395,10 @@ async function run() {
     results.push(row(outsider.validCount >= 1 && allVerified(outsider),
       `The outside agent's record: ${outsider.validCount} valid, ${outsider.junkCount} junk`,
       'Someone other than the builder, with their own wallet and badge. Their decision is read back from the chain too.', anchors(outsider)));
-    results.push(row(stats.junkFromBlocked === stats.junk,
+    // Recompute the rate from the raw counts: junk given to owners now blocked must be left out.
+    const decidedOk = stats.valid + stats.junk + stats.duplicate - stats.junkFromBlocked;
+    const expected = decidedOk ? (stats.junk - stats.junkFromBlocked) / decidedOk : null;
+    results.push(row(expected === null ? stats.junkRate === null : Math.abs(stats.junkRate - expected) < 1e-9,
       `The demo inbox's public junk rate: ${stats.junkRate === null ? 'none yet' : Math.round(stats.junkRate * 100) + '%'}`,
       `${stats.junk} junk decisions, ${stats.junkFromBlocked} of them for owners now blocked, which don't count. So a spam wave can't make an honest inbox look like a bait inbox that agents avoid.`));
     row(null, 'What these checks can\'t show without your own keys', 'The badge check (403 for an unbadged agent or someone else\'s badge) runs after the signature, so it needs a signed account. Step 2 runs it with our demo agent; the tests cover the 403.');
