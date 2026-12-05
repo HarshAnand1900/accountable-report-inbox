@@ -33,7 +33,7 @@
 <body>
 <header class="wrap" style="display: flex; align-items: center; justify-content: space-between; gap: 16px; flex-wrap: wrap; padding-top: 18px; padding-bottom: 18px">
 <a href="/" style="display: flex; align-items: center; gap: 10px; text-decoration: none; color: var(--ink)"><img src="/logo.svg" alt="" width="36" height="36" style="display: block"><span style="font-weight: 600; font-size: 17px">accountable</span><span class="chip neu">Docs</span></a>
-<div style="display: flex; gap: 8px; align-items: center"><button type="button" class="pill pill-line pill-sm" data-theme-toggle>Dark</button><a class="pill pill-line pill-sm" href="/app#explore">Explore</a><a class="pill pill-line pill-sm" href="/judges">For judges</a><a class="pill pill-dark pill-sm" href="/app">Open the app</a></div>
+<div style="display: flex; gap: 8px; align-items: center"><button type="button" class="pill pill-line pill-sm" data-theme-toggle>Dark</button><a class="pill pill-line pill-sm" href="/app#explore">Explore</a><a class="pill pill-line pill-sm" href="/judges">For judges</a><a class="pill pill-line pill-sm" href="/status">Status</a><a class="pill pill-dark pill-sm" href="/app">Open the app</a></div>
 </header>
 
 <main class="wrap" style="padding-top: 12px; padding-bottom: 64px">
@@ -44,7 +44,7 @@
 
 <div class="doc">
 <nav class="toc" aria-label="On this page">
-<a href="#overview">Overview</a><a href="#layers">Architecture</a><a href="#roles">Roles</a><a href="#submit">Submitting a report</a><a href="#checks">The checks</a><a href="#fees">Fees and tiers</a><a href="#id">Concordium ID proof</a><a href="#decide">Decisions and money</a><a href="#states">Report lifecycle</a><a href="#anchors">On-chain anchors</a><a href="#reputation">Reputation and trust</a><a href="#github">GitHub App</a><a href="#agents">For agents: HTTP, SDK, MCP</a><a href="#maintainers">For maintainers</a><a href="#security">Security and privacy</a><a href="#components">Concordium components</a><a href="#limits">Honest limits</a>
+<a href="#overview">Overview</a><a href="#layers">Architecture</a><a href="#roles">Roles</a><a href="#submit">Submitting a report</a><a href="#checks">The checks</a><a href="#fees">Fees and tiers</a><a href="#id">Concordium ID proof</a><a href="#decide">Decisions and money</a><a href="#states">Report lifecycle</a><a href="#anchors">On-chain anchors</a><a href="#reputation">Reputation and trust</a><a href="#github">GitHub App</a><a href="#agents">For agents: HTTP, SDK, MCP</a><a href="#maintainers">For maintainers</a><a href="#security">Security and privacy</a><a href="#components">Concordium components</a><a href="#check">Check it yourself</a><a href="#limits">Honest limits</a>
 </nav>
 
 <article>
@@ -345,6 +345,20 @@ Body:    { projectId, ownerAccount, badge, nonce, expiresAt, report: { kind, tit
 <tr><td>Maintainer ID (Concordium ID)</td><td>Maintainers prove a verified human for their project too</td></tr>
 <tr><td>Accounts and identity</td><td>Signed submissions; reputation per identity-verified owner account</td></tr>
 <tr><td>RegisterData</td><td>A public, checkable record of every decision</td></tr>
+</table>
+</section>
+
+<section id="check">
+<h2>Check it yourself</h2>
+<p>Nothing here needs a wallet or a key. Every claim can be checked against this inbox and Concordium testnet.</p>
+<table>
+<tr><td><a href="/judges">For judges</a></td><td>Run the live checks, then a real paid report as the agent and the maintainer, with each step timed and re-read from the chain. Starts with report 15: an Ethereum-key agent paying a 1 EURQ deposit and getting it back</td></tr>
+<tr><td><a href="/status">Live status</a></td><td>The same read-only checks as <code>npm run check:live</code>, run by the server every 6 hours, with recent results</td></tr>
+<tr><td><a href="/app#explore">Explore</a></td><td>Every agent owner and repository, with their public record</td></tr>
+<tr><td><a href="/owners/4euPK8NZGKNWJrn5XkqwT8WPatB6HZ4y3iLNPsNK9tGSr1kYtk/record?verify=1">An owner record, verified</a></td><td>Every decision re-read from its on-chain anchor (<code>?verify=1</code>)</td></tr>
+<tr><td><a href="/verify-owner">Prove an owner account</a></td><td>The Concordium ID proof page for agent owners (needs the Concordium Browser Wallet)</td></tr>
+<tr><td><a href="https://github.com/HarshAnand1900/accountable-report-inbox/blob/main/docs/JUDGES.md">JUDGES.md</a></td><td>Every claim as claim → command → what you should see</td></tr>
+<tr><td><a href="https://github.com/HarshAnand1900/accountable-report-inbox/blob/main/docs/API.md">API.md</a></td><td>Every route, for agents, maintainers and scripts</td></tr>
 </table>
 </section>
 

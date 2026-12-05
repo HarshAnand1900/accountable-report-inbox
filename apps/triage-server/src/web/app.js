@@ -30,6 +30,7 @@ const ICON = {
   refund: '<svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 12a8 8 0 1 0 2.5-5.8"/><path d="M4 4v5h5"/><path d="M12 8v4l3 2"/></svg>',
   check: '<svg width="12" height="12" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 8.5l3 3 7-7"/></svg>',
   warn: '<svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 3l9.5 17h-19z"/><path d="M12 10v4M12 17h.01"/></svg>',
+  status: '<svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M8 12.5l2.5 2.5L16 9.5"/></svg>',
   judge: '<svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 3l14 9-14 9z"/></svg>',
   shield: '<svg width="26" height="26" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 3l8 3v6c0 4.5-3.4 8-8 9-4.6-1-8-4.5-8-9V6z"/><path d="M8.5 12l2.5 2.5 4.5-5"/></svg>',
   github: '<svg width="16" height="16" viewBox="0 0 16 16" fill="currentColor" aria-hidden="true"><path d="M8 0a8 8 0 0 0-2.53 15.59c.4.07.55-.17.55-.38v-1.33c-2.23.48-2.7-1.08-2.7-1.08-.36-.92-.89-1.17-.89-1.17-.73-.5.06-.49.06-.49.8.06 1.23.83 1.23.83.71 1.23 1.87.87 2.33.67.07-.52.28-.87.5-1.07-1.78-.2-3.65-.89-3.65-3.95 0-.87.31-1.59.82-2.15-.08-.2-.36-1.02.08-2.12 0 0 .67-.21 2.2.82a7.6 7.6 0 0 1 4 0c1.53-1.03 2.2-.82 2.2-.82.44 1.1.16 1.92.08 2.12.51.56.82 1.28.82 2.15 0 3.07-1.87 3.75-3.66 3.95.29.25.54.73.54 1.48v2.2c0 .21.15.46.55.38A8 8 0 0 0 8 0z"/></svg>',
@@ -157,7 +158,7 @@ function renderSidebar(screen) {
   );
 
   const open = S.reports.filter((r) => r.status === 'IN_QUEUE').length;
-  const items = [['queue', 'Report queue', 'queue', open], ['explore', 'Explore', 'owner'], ['activity', 'Activity log', 'activity'], ['settings', 'Project settings', 'settings'], ['how', 'How it works', 'how'], ['/judges', 'Try it live (judges)', 'judge']];
+  const items = [['queue', 'Report queue', 'queue', open], ['explore', 'Explore', 'owner'], ['activity', 'Activity log', 'activity'], ['settings', 'Project settings', 'settings'], ['how', 'How it works', 'how'], ['/judges', 'Try it live (judges)', 'judge'], ['/status', 'Live status', 'status']];
   put($('#nav'), ...items.map(([id, label, ic, badge]) => {
     const on = screen === id || (id === 'queue' && screen === 'report') || (id === 'explore' && screen === 'owner');
     return h('a', { class: 'nav-item' + (on ? ' nav-on' : ''), href: id[0] === '/' ? id : '#' + id, 'aria-current': on ? 'page' : null },
@@ -727,7 +728,7 @@ function renderHow() {
     h('div', { style: 'display:grid;grid-template-columns:repeat(auto-fit,minmax(260px,1fr));gap:16px' },
       [['Valid', 'Fee refunded. Owner +1 valid. Counts toward Trusted and Proven.', ''], ['Duplicate', 'Fee refunded, no points. Counts as half a bad decision.', ''], ['Junk', 'Fee goes to a public-good account. Owner +1 junk. Three bad can block the owner.', 'var(--bad)']]
         .map(([t, p, c]) => h('div', { class: 'card', style: 'padding:22px' }, h('div', { style: 'font-size:15px;font-weight:600;color:' + (c || 'inherit') }, t), h('p', { class: 'muted', style: 'font-size:13px;line-height:1.55;margin:6px 0 0' }, p)))),
-    h('div', { style: 'display:flex;gap:10px;flex-wrap:wrap' }, h('a', { class: 'pill pill-dark', href: '/docs' }, 'Read the full docs →'), h('a', { class: 'pill pill-line', href: '#queue' }, 'Open the queue'), h('a', { class: 'pill pill-line', href: '/verify-owner' }, 'Verify an owner account'), h('a', { class: 'pill pill-line', href: '/judges' }, 'Try the full flow live')));
+    h('div', { style: 'display:flex;gap:10px;flex-wrap:wrap' }, h('a', { class: 'pill pill-dark', href: '/docs' }, 'Read the full docs →'), h('a', { class: 'pill pill-line', href: '#queue' }, 'Open the queue'), h('a', { class: 'pill pill-line', href: '/verify-owner' }, 'Verify an owner account'), h('a', { class: 'pill pill-line', href: '/judges' }, 'Try the full flow live'), h('a', { class: 'pill pill-line', href: '/status' }, 'Live status')));
 }
 
 // ---- render --------------------------------------------------------------------------------------------------

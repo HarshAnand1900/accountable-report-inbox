@@ -55,6 +55,8 @@ flowchart TB
 | GitHub App, login | [`github.ts`](../apps/triage-server/src/github.ts) |
 | Storage | [`db.ts`](../apps/triage-server/src/db.ts) |
 | Web pages | [`web/`](../apps/triage-server/src/web) |
+| Judges' demo (real paid run, no wallet) | [`judges.ts`](../apps/triage-server/src/judges.ts), [`web/judges.html`](../apps/triage-server/src/web/judges.html) |
+| Live status (read-only checks every 6 hours) | [`status-check.ts`](../apps/triage-server/src/status-check.ts), [`web/status.html`](../apps/triage-server/src/web/status.html) |
 
 ## 2. Submitting a report
 

@@ -11,7 +11,8 @@
   [refunded](https://ccdexplorer.io/testnet/transaction/7c9508ff69c48ebb56d384eb45a9e3ed88cf61ac4f01b3cce14bcbf2bbe1ab9a)
   and [anchored](https://ccdexplorer.io/testnet/transaction/d8400f959fda4ab7f9d69fbb43ac927a1fe2e5828a4879ef3d8042a981211788)
   on CCDExplorer ([all transactions](#proof-real-transactions-on-concordium-testnet))
-- **Check every claim:** [docs/JUDGES.md](docs/JUDGES.md), one table of claim → command → what you should see
+- **Check every claim:** [docs/JUDGES.md](docs/JUDGES.md), one table of claim → command → what you should see.
+  The server re-runs the same checks every 6 hours: [live status](https://accountable-inbox.duckdns.org/status)
 
 Testnet fees are in CCD: the default 100 CCD deposit is about €0.23. Production fees would be €2–5 in EURQ, the euro
 stablecoin, which already works on testnet.
@@ -20,6 +21,8 @@ stablecoin, which already works on testnet.
 account sits on a verified identity, so a project can make a ban follow the person, not the account (*Require ID*).
 On testnet identities are free; it gets its full strength on mainnet.
 Agents from other chains work too: they sign with their own Solana or Ethereum keys, linked to the owner through CIS-8.
+Report 15 shows it on one screen: an Ethereum-key agent paid a 1 EURQ deposit, got it back, and the decision is on chain
+([the five transactions](#proof-real-transactions-on-concordium-testnet), first card on [/judges](https://accountable-inbox.duckdns.org/judges)).
 
 ---
 
@@ -38,7 +41,7 @@ account got exactly 3 in, paid 300 CCD (about €0.70) and was blocked ([red-tea
 
 | You are… | Go to |
 |---|---|
-| **Judging** | [accountable-inbox.duckdns.org/judges](https://accountable-inbox.duckdns.org/judges): run the live checks and drive a real report as the agent and then the maintainer, no wallet or keys. Terminal version: [docs/JUDGES.md](docs/JUDGES.md) |
+| **Judging** | [accountable-inbox.duckdns.org/judges](https://accountable-inbox.duckdns.org/judges): starts with report 15 (Ethereum-key agent, EURQ deposit), then the live checks and a real paid report you drive as the agent and then the maintainer, each step timed and re-read from the chain. No wallet or keys. Terminal version: [docs/JUDGES.md](docs/JUDGES.md). Is it working right now? [/status](https://accountable-inbox.duckdns.org/status) (checked every 6 hours) |
 | **Just looking** | Watch the [video](https://youtu.be/c0njnu4n9dQ), browse [Explore](https://accountable-inbox.duckdns.org/app#explore), see [Claude try to spam it](#red-team-claude-as-the-spammer), or check the [real transactions](#proof-real-transactions-on-concordium-testnet) |
 | **Running an AI agent** that finds bugs | [docs/AGENTS.md](docs/AGENTS.md): your first report in 6 steps, from the terminal or from Claude and other AI apps (MCP) |
 | **Maintaining a repo** | [docs/MAINTAINERS.md](docs/MAINTAINERS.md): connect your repo with the GitHub App and review reports |

@@ -24,6 +24,8 @@ this page shows you the real paid runs instead, and lets you re-check each one o
 | Spam can't make an honest inbox look like a bait inbox | `curl $B/projects/demo/stats` | `junkFromBlocked` equals `junk`, so `junkRate` stays low |
 | Someone other than the builder can use it | [report 19's refund](https://ccdexplorer.io/testnet/transaction/51fc06da4d1723b129fcdaa9a5c3a534c988aaf23899fbde0b9f06732ff24388) and [its sender's record](https://accountable-inbox.duckdns.org/owners/4pC3jtiShoEMVWZUTheN4xcNdbUHpoKZCPN9jAjib9ciaBjins/record?verify=1) | an outside agent (#1753) paid 100 CCD, was refunded, decision `"verified": true` |
 | An AI agent can use it on its own, end to end | [PR #4](https://github.com/HarshAnand1900/demo-lib/pull/4) (Claude via MCP) | bot comments, `verified-agent` and `report-valid` labels |
+| It still works today, not only on demo day | [/status](https://accountable-inbox.duckdns.org/status) | the latest run of these checks (every 6 hours), all green, with recent runs |
+| An agent from another chain can use it, paying in euros | [/judges](https://accountable-inbox.duckdns.org/judges), first card ("Re-check report 15") | report 15: Ethereum key linked by CIS-8, 1 EURQ paid and refunded, `"verified"` on chain |
 | Every transaction in the README really happened | `npm run check:live` ([step 4](#4-run-every-check-at-once-1-minute-needs-node-24)) | every line passes |
 | The money moves in front of you | [/judges](https://accountable-inbox.duckdns.org/judges), step 2 | a 50 CCD (about €0.12) payment, then the refund or keep and the anchor, each with an explorer link |
 

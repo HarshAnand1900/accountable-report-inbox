@@ -60,6 +60,7 @@ example after a dropped connection) instead of paying again. A transaction count
 | `GET /owners/:account/record?verify=1` | The same, plus each decision's `verified` (checked against its on-chain record) and `onChain` counts that trust the chain only. Slower |
 | `GET /directory` | Every owner and project with their public stats (the Explore page). Cached 30 s |
 | `GET /credentials/info` | Whether Verified Reporter credentials are switched on |
+| `GET /status.json` | `{ runs: [{ at, durationMs, passed, failed, checks: [{ name, ok }] }] }`, newest first (up to 60): the read-only live checks the server runs every 6 hours (`src/status-check.ts`, [DEPLOY.md](DEPLOY.md)). `404` until the first run |
 
 ## Maintainer
 
@@ -110,5 +111,6 @@ Decision answers:
 
 ## Pages
 
-`/` (landing), `/app` (maintainer app and public Explore), `/docs` (explainer with diagrams), `/verify-owner` (ID
-proof), `/claim-credential` (credential).
+`/` (landing), `/app` (maintainer app and public Explore), `/docs` (explainer with diagrams), `/judges` (live checks
+and a real paid run, no wallet), `/status` (live check results), `/verify-owner` (ID proof), `/claim-credential`
+(credential).
