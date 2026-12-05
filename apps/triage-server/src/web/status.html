@@ -12,9 +12,7 @@
 a{color:var(--link)}
 .res{display:flex;gap:12px;align-items:flex-start;padding:11px 0;border-top:1px solid var(--line2);font-size:14px;line-height:1.5}
 .res:first-child{border-top:0}
-.hist{display:flex;gap:4px;flex-wrap:wrap}
-.hist span{width:14px;height:28px;border-radius:4px}
-.hist .ok,.hist .bad{display:block}
+.hist .res{align-items:center;flex-wrap:wrap}
 </style>
 </head>
 <body>
@@ -70,13 +68,20 @@ fetch('/status.json').then(async (r) => {
     row.append(dot, el('div', null, c.name));
     $('checks').append(row);
   }
-  for (const x of runs) {
-    const s = el('span', x.failed === 0 && x.passed > 0 ? 'ok' : 'bad');
-    s.setAttribute('role', 'listitem');
-    s.title = `${new Date(x.at).toLocaleString()}: ${x.passed} passed, ${x.failed} failed`;
-    s.setAttribute('aria-label', s.title);
-    $('hist').append(s);
+  for (const x of runs.slice(0, 20)) {
+    const good = x.failed === 0 && x.passed > 0;
+    const row = el('div', 'res');
+    row.setAttribute('role', 'listitem');
+    const dot = el('span', 'dot ' + (good ? 'ok' : 'bad'), good ? '✓' : '✕');
+    dot.setAttribute('aria-label', good ? 'all passed' : 'failed');
+    const when = el('div', null, `${new Date(x.at).toLocaleString()} · ${ago(x.at)}`);
+    when.style.flex = '1';
+    const what = el('div', 'muted mono', `${x.passed} passed${x.failed ? `, ${x.failed} failed` : ''} · ${Math.round(x.durationMs / 1000)} s`);
+    what.style.fontSize = '13px';
+    row.append(dot, when, what);
+    $('hist').append(row);
   }
+  if (runs.length === 1) { const n = el('div', 'muted', 'Only one run so far; a new one is added every 6 hours.'); n.style.fontSize = '13px'; $('hist').append(n); }
 }).catch(() => { $('head').textContent = 'Could not load the status.'; });
 </script>
 </body>
