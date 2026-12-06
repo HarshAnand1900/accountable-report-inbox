@@ -1,0 +1,23 @@
+# Offline tests on every push and pull request. The live testnet checks run on the server every 6 hours (/status).
+name: tests
+on:
+  push:
+  pull_request:
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+      - run: npm ci
+        working-directory: apps/triage-server
+      - run: npm ci
+        working-directory: apps/reporter-agent
+      - name: Inbox server
+        run: node --test test/*.test.ts
+        working-directory: apps/triage-server
+      - name: Agent SDK and MCP server
+        run: node --test test/*.test.ts
+        working-directory: apps/reporter-agent

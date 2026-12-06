@@ -59,7 +59,7 @@ if (project) {
   document.querySelector('.chip.lav').textContent = 'For maintainers · project ' + project;
   $('which').textContent = 'Use any account of yours: the proof is about you, not about an agent.';
   $('pick-label').textContent = 'Your account';
-  $('footnote').textContent = 'The result shows on the project’s public stats as "Maintainer ID ✓", valid for 30 days.';
+  $('footnote').textContent = 'The result shows on the project’s public stats as "Maintainer ID ✓", valid for 30 days. The account you prove with is the one that signs your decisions.';
 }
 const say = (text, cls = '') => { $('status').style.color = cls === 'bad' ? 'var(--bad)' : cls === 'ok' ? 'var(--ok)' : ''; $('status').textContent = text; };
 

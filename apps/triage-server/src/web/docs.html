@@ -241,6 +241,7 @@ stateDiagram-v2
 <p>Each decision is written to Concordium with RegisterData. The bytes are <code>ARI</code> followed by compact JSON, under 256 bytes. Only a hash of the report is stored, never its text.</p>
 <pre>ARI{"v":1,"r":9,"p":"gh-1478820877","a":1565,"o":"4euPK8…","d":"valid","h":"&lt;sha256 of the report&gt;"}</pre>
 <p>Anyone can re-check a record: <code>GET /owners/&lt;account&gt;/record?verify=1</code> reads each decision's anchor from the chain, checks it was written by a trusted triage account, and checks its bytes match. Refunds and keeps carry a readable memo like <code>ARI refund report 9</code>.</p>
+<p><strong>Signed decisions.</strong> A maintainer who proved their Concordium ID for the project signs each decision with that same account in the Concordium Wallet. The server checks the signature against the account's on-chain keys before saving, and the anchor gains <code>"s"</code>: a hash of the signer and the signature. The record shows <code>signedBy</code> and the signature, and <code>?verify=1</code> checks it again (<code>signatureVerified</code>). The agent proves who it is, and so does the human judging it.</p>
 </section>
 
 <section id="reputation">
@@ -342,7 +343,7 @@ Body:    { projectId, ownerAccount, badge, nonce, expiresAt, report: { kind, tit
 <tr><td>Concordium ID (zero-knowledge), with Verify &amp; Access (V1)</td><td>Owners prove a verified human stands behind their agents; with V1 the request and an audit record are anchored on chain</td></tr>
 <tr><td>Protocol-Level Token fees (EURQ, a regulated euro stablecoin), live on testnet</td><td>A project can charge, refund and keep fees in euros instead of CCD</td></tr>
 <tr><td>Web3 ID credential (CIS-4), live on testnet: <a href="https://ccdexplorer.io/testnet/instance/13200/0">registry &lt;13200,0&gt;</a></td><td>A Verified Reporter credential in the owner's wallet: their record, checkable anywhere with a ZK proof</td></tr>
-<tr><td>Maintainer ID (Concordium ID)</td><td>Maintainers prove a verified human for their project too</td></tr>
+<tr><td>Maintainer ID (Concordium ID) + signed decisions</td><td>Maintainers prove a verified human for their project too, and sign each decision with that account; the anchor carries the signature's hash (optional: GitHub login alone still decides, unsigned)</td></tr>
 <tr><td>Accounts and identity</td><td>Signed submissions; reputation per identity-verified owner account</td></tr>
 <tr><td>RegisterData</td><td>A public, checkable record of every decision</td></tr>
 </table>

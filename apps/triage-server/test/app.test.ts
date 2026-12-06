@@ -11,6 +11,7 @@ import type { BadgeVerdict } from '../src/registry.ts';
 import { signedMessage, type Report, type Submission } from '../../../packages/shared/submission.ts';
 import { evmSign } from '../../reporter-agent/src/submit-report.ts';
 import { judgeDemo } from '../src/judges.ts';
+import { anchorBytes } from '../src/payouts.ts';
 
 const PAY_TO = '3triageAccount';
 const KEEP = '3publicGoodAccount';
@@ -1053,6 +1054,34 @@ test('maintainer ID: a project maintainer proves a verified human; it shows on p
   assert.equal((await post('/projects/demo/identity', { challenge: c2, account: maria, presentation: `proof-of:${maria}:${c2}` })).status, 200);
   const stats = await (await fetch(`${base}/projects/demo/stats`)).json();
   assert.equal(stats.maintainerId.verified, true);
+});
+
+test('signed decisions: only the project\'s ID-proven maintainer account can sign; the anchor carries the signature hash', async () => {
+  const post = (path: string, body: object) => fetch(base + path, { method: 'POST', headers: admin, body: JSON.stringify(body) });
+  const id = await paidReport();
+  const row = (await (await fetch(`${base}/projects/demo/reports`, { headers: admin })).json()).reports.find((r: any) => r.id === id);
+  const msg = row.decisionMessages.valid;
+  assert.match(msg, new RegExp(`report: ${id}\\n`));
+  const maria = '3mariaAccount';
+  assert.equal((await post(`/reports/${id}/decision`, { decision: 'valid', signature: { by: maria, msg } })).status, 400, 'no maintainer ID yet');
+  const { challenge } = await (await post('/projects/demo/identity/challenge', {})).json();
+  assert.equal((await post('/projects/demo/identity', { challenge, account: maria, presentation: `proof-of:${maria}:${challenge}` })).status, 200);
+  assert.equal((await post(`/reports/${id}/decision`, { decision: 'valid', signature: { by: DEV, msg } })).status, 401, 'another account');
+  assert.equal((await post(`/reports/${id}/decision`, { decision: 'junk', signature: { by: maria, msg } })).status, 401, 'signed "valid", sent "junk"');
+  assert.equal(db.report(id)!.status, 'IN_QUEUE', 'refused signatures change nothing');
+  const ok = await post(`/reports/${id}/decision`, { decision: 'valid', signature: { by: maria, msg } });
+  assert.equal(ok.status, 200);
+  assert.match(sent.find((s) => s.kind === 'anchor')!.data!, /"s":"[A-Za-z0-9_-]{43}"\}$/);
+  const d = (await (await fetch(`${base}/owners/${DEV}/record?verify=1`)).json()).decisions.find((x: any) => x.reportId === id);
+  assert.equal(d.signedBy, maria);
+  assert.deepEqual(d.signature, { by: maria, msg });
+  assert.equal(d.verified, true);
+  assert.equal(d.signatureVerified, true);
+});
+
+test('signed decisions: the longest real anchor (GitHub project, duplicate, big ids) still fits 256 bytes', () => {
+  const bytes = anchorBytes({ id: 9_999_999, project_id: 'gh-14788208770', agent_id: 99_999, owner_account: '4pC3jtiShoEMVWZUTheN4xcNdbUHpoKZCPN9jAjib9ciaBjins', decision: 'duplicate', content_hash: 'f'.repeat(64), decision_signer: '4pC3jtiShoEMVWZUTheN4xcNdbUHpoKZCPN9jAjib9ciaBjins', decision_sig: '{"0":{"0":"' + 'a'.repeat(128) + '"}}' });
+  assert.ok(bytes.length <= 256, `${bytes.length} bytes`);
 });
 
 test('badge re-check: an open report whose badge was revoked since is flagged for the maintainer', async () => {

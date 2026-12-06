@@ -1,5 +1,6 @@
 // Carries out a decision: move the money (refund or keep), then anchor the decision on-chain.
 // Safe to run again at any time: each step saves its transaction hash before sending, and is skipped once done.
+import { createHash } from 'node:crypto';
 import type { Chain, PreparedTx } from './chain.ts';
 import type { Db, ReportRow } from './db.ts';
 
@@ -15,11 +16,22 @@ export interface AnchorRecord {
   o: string;   // owner account
   d: string;   // decision
   h: string;   // sha256 of the report content (never the content itself)
+  s?: string;  // signed decisions only: base64url sha256 of "<maintainer account>\n<signature JSON>"
 }
 
+type AnchorRow = Pick<ReportRow, 'id' | 'project_id' | 'agent_id' | 'owner_account' | 'decision' | 'content_hash'> & Partial<Pick<ReportRow, 'decision_signer' | 'decision_sig'>>;
+
+// What a maintainer signs with their Concordium Wallet to make a decision their own, not just the operator's.
+export const decisionMessage = (r: Pick<ReportRow, 'id' | 'project_id' | 'content_hash'>, decision: string) =>
+  `Accountable Report Inbox decision\nreport: ${r.id}\nproject: ${r.project_id}\ncontent: ${r.content_hash}\ndecision: ${decision}`;
+
+export const signatureHash = (signer: string, sig: string) => createHash('sha256').update(`${signer}\n${sig}`).digest('base64url');
+
 // The bytes written on-chain with RegisterData. Compact JSON so it is readable on CCDExplorer. Max 256 bytes.
-export function anchorBytes(r: Pick<ReportRow, 'id' | 'project_id' | 'agent_id' | 'owner_account' | 'decision' | 'content_hash'>): Uint8Array {
+// Unsigned decisions give the same bytes as before signing existed, so old anchors still verify.
+export function anchorBytes(r: AnchorRow): Uint8Array {
   const rec: AnchorRecord = { v: 1, r: r.id, p: r.project_id, a: r.agent_id, o: r.owner_account, d: r.decision!, h: r.content_hash };
+  if (r.decision_signer && r.decision_sig) rec.s = signatureHash(r.decision_signer, r.decision_sig);
   const bytes = Buffer.from('ARI' + JSON.stringify(rec), 'utf8');
   if (bytes.length > 256) throw new Error(`anchor is ${bytes.length} bytes, max 256`);
   return bytes;
@@ -29,9 +41,9 @@ export function anchorBytes(r: Pick<ReportRow, 'id' | 'project_id' | 'agent_id' 
 // exactly what our database says. Anyone can write "ARI{...}" with RegisterData, so the sender check is what matters.
 export async function verifyAnchor(
   chain: Chain,
-  r: Pick<ReportRow, 'id' | 'project_id' | 'agent_id' | 'owner_account' | 'decision' | 'content_hash' | 'anchor_tx'>,
+  r: AnchorRow & Pick<ReportRow, 'anchor_tx'>,
   trustedSenders: readonly string[],
-): Promise<{ verified: boolean | null; issue: string | null }> {
+): Promise<{ verified: boolean | null; issue: string | null; signatureVerified?: boolean }> {
   if (!r.anchor_tx) return { verified: null, issue: 'not anchored yet' };
   const read = () => chain.readAnchor(r.anchor_tx!);
   let onChain;
@@ -42,7 +54,10 @@ export async function verifyAnchor(
   if (!onChain) return { verified: false, issue: 'anchor transaction not found on-chain as finalized RegisterData' };
   if (!trustedSenders.includes(onChain.sender)) return { verified: false, issue: `anchor sent by ${onChain.sender}, not a trusted triage account` };
   if (!onChain.data.equals(Buffer.from(anchorBytes(r)))) return { verified: false, issue: 'on-chain record differs from this decision' };
-  return { verified: true, issue: null };
+  if (!r.decision_signer || !r.decision_sig) return { verified: true, issue: null };
+  // The anchor holds the signature's hash; this checks the signature itself against the maintainer's on-chain keys.
+  const signatureVerified = await chain.verifySignature(r.decision_signer, decisionMessage(r, r.decision!), JSON.parse(r.decision_sig));
+  return { verified: true, issue: signatureVerified ? null : "the maintainer's signature could not be confirmed (node busy or keys changed); try again", signatureVerified };
 }
 
 async function waitFinal(chain: Chain, hash: string, waitMs: number): Promise<'finalized' | 'failed' | 'pending' | 'unknown'> {

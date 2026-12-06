@@ -321,12 +321,30 @@ function renderQueue() {
 }
 
 // ---- review --------------------------------------------------------------------------------------------------
+// Signs with the Concordium Browser Wallet, loaded only when a maintainer signs a decision.
+async function walletSign(account, message) {
+  if (!window.concordiumHelpers) await new Promise((ok, no) => document.head.append(Object.assign(document.createElement('script'),
+    { src: 'https://unpkg.com/@concordium/browser-wallet-api-helpers@3.3.0/lib/concordiumHelpers.min.js', onload: ok, onerror: () => no(new Error('could not load the Concordium Wallet helper')) })));
+  const wallet = await concordiumHelpers.detectConcordiumProvider();
+  if (!(await wallet.requestAccounts()).includes(account)) throw new Error(`connect your maintainer ID account ${account.slice(0, 8)}… in the wallet`);
+  return wallet.signMessage(account, message);
+}
+const signsDecisions = () => S.stats?.maintainerId?.verified && !S.noSign;
+
 async function decide(r, decision) {
   S.confirmJunk = null;
+  const body = decision ? { decision } : undefined;
+  if (decision && signsDecisions() && r.decisionMessages) {
+    toast('Sign the decision in your Concordium Wallet');
+    try { body.signature = await walletSign(S.stats.maintainerId.account, r.decisionMessages[decision]); } catch (e) {
+      S.decisionState[r.id] = { failed: `Not sent: ${e?.message || 'no Concordium Wallet found, or signing was cancelled'}. Try again, or untick "Sign with my wallet" to decide unsigned.` };
+      return render();
+    }
+  }
   S.decisionState[r.id] = 'sending';
   render();
   try {
-    const res = await api(`/reports/${r.id}/decision`, { method: 'POST', body: decision ? JSON.stringify({ decision }) : undefined });
+    const res = await api(`/reports/${r.id}/decision`, { method: 'POST', body: body ? JSON.stringify(body) : undefined });
     S.decisionState[r.id] = res.complete ? 'done' : 'incomplete';
     if (res.complete) toast(`Report #${r.id} decided and anchored`);
   } catch (e) {
@@ -382,6 +400,11 @@ function renderReview(id) {
             h('button', { class: 'pill pill-dark pill-choice', type: 'button', onclick: () => decide(r, 'valid') }, h('span', null, 'Mark valid'), h('small', null, `Refund ${fee} · owner +1 valid`)),
             h('button', { class: 'pill pill-junk pill-choice', type: 'button', onclick: () => { S.confirmJunk = r.id; render(); } }, h('span', null, 'Mark as junk'), h('small', null, `${fee} to public good · +1 junk`)),
             h('button', { class: 'pill pill-line pill-choice', type: 'button', onclick: () => decide(r, 'duplicate') }, h('span', null, 'Duplicate'), h('small', null, `Refund ${fee} · no points`))),
+          ds?.failed ? h('p', { role: 'alert', style: 'margin:0;font-size:13px;color:var(--bad)' }, ds.failed) : null,
+          S.stats?.maintainerId?.verified ? h('label', { style: 'display:flex;gap:8px;align-items:center;font-size:13px' },
+            h('input', { type: 'checkbox', checked: !S.noSign, onchange: (e) => { S.noSign = !e.target.checked; render(); } }),
+            `Sign with my wallet (maintainer ID account ${S.stats.maintainerId.account.slice(0, 8)}…): the signature's hash goes into the on-chain anchor`)
+            : h('p', { class: 'muted', style: 'margin:0;font-size:13px' }, h('a', { href: '#settings' }, 'Prove your maintainer ID'), ' to sign decisions with your Concordium Wallet.'),
           h('p', { class: 'muted', style: 'margin:0;font-size:13px' }, 'Every decision is anchored on Concordium and shown on the owner\'s public record.' +
             (isPr(r.ref) ? ' Valid means "not slop", not "merged": merging stays your call on GitHub.' : ''))) : null,
 
@@ -402,7 +425,8 @@ function renderReview(id) {
         r.status === 'ANCHORED' ? h('section', { class: 'slab', style: 'padding:32px', 'aria-label': 'Decision anchored' },
           h('div', { style: 'display:flex;gap:16px;align-items:start' }, h('span', { class: 'dot', style: 'width:44px;height:44px;border-radius:13px;background:#A6F07C;color:#141413' }, icon('check')),
             h('div', { style: 'flex:1' }, h('h2', { class: 'serif', style: 'margin:0;font-size:38px;line-height:1' }, 'Decision anchored'),
-              h('p', { style: 'margin:8px 0 0;font-size:15px;color:#C9C9C2' }, `Report #${r.id} · ${cap(r.decision)} · ${r.fee_micro ? (r.decision === 'junk' ? fee + ' to public good' : fee + ' refunded') : 'no fee'}`))),
+              h('p', { style: 'margin:8px 0 0;font-size:15px;color:#C9C9C2' }, `Report #${r.id} · ${cap(r.decision)} · ${r.fee_micro ? (r.decision === 'junk' ? fee + ' to public good' : fee + ' refunded') : 'no fee'}` +
+                (r.decision_signer ? ` · signed by maintainer ${r.decision_signer.slice(0, 8)}…` : '')))),
           h('div', { style: 'display:flex;gap:8px;flex-wrap:wrap;margin-top:24px' }, [['Payment', r.links.payment], [r.decision === 'junk' ? 'Keep' : 'Refund', r.links.payout], ['Anchor', r.links.anchor]]
             .filter(([, u]) => u).map(([l, u]) => h('a', { class: 'pill pill-ghost pill-sm', href: u, target: '_blank', rel: 'noopener' }, h('span', { class: 'ext' }, l)))),
           h('div', { style: 'display:flex;gap:8px;flex-wrap:wrap;margin-top:24px' },
@@ -607,7 +631,9 @@ function renderOwner(account) {
               h('div', null, d.decision ? h('span', { class: 'chip ' + decisionCls[d.decision] }, cap(d.decision)) : h('span', { class: 'chip warn' }, 'Open'), h('div', { class: 'muted', style: 'font-size:12px;margin-top:6px' }, d.status === 'ANCHORED' ? 'Anchored' : 'In progress')),
               h('div', null, ext(d.decision === 'junk' ? 'Fee kept' : 'Refunded', d.payout) || h('span', { class: 'muted' }, '—')),
               h('div', null, ext('View anchor', d.anchor) || h('span', { class: 'muted', style: 'font-size:13px' }, 'Waiting for anchor'),
-                d.verified ? h('div', { style: 'margin-top:6px' }, h('span', { class: 'chip ok' }, '✓ Verified on chain')) : d.anchor && d.verifyIssue ? h('div', { class: 'muted', style: 'font-size:12px;margin-top:6px' }, d.verifyIssue) : null))),
+                d.verified ? h('div', { style: 'margin-top:6px;display:flex;gap:6px;flex-wrap:wrap' }, h('span', { class: 'chip ok' }, '✓ Verified on chain'),
+                  d.signatureVerified ? h('span', { class: 'chip lav', title: `Signed by the maintainer's ID account ${d.signedBy}` }, '✓ Signed by maintainer') : null,
+                  d.signedBy && d.signatureVerified === false ? h('span', { class: 'muted', style: 'font-size:12px' }, d.verifyIssue) : null) : d.anchor && d.verifyIssue ? h('div', { class: 'muted', style: 'font-size:12px;margin-top:6px' }, d.verifyIssue) : null))),
             !rec.decisions.length ? h('div', { class: 'muted', style: 'padding:24px;border-top:1px solid var(--line2);font-size:14px' }, 'No decisions yet.') : null)),
           h('div', { class: 'muted', style: 'padding:14px 24px;border-top:1px solid var(--line2);font-size:13px' }, 'Each decision is anchored on Concordium using RegisterData and re-checked here against the chain.')),
         h('section', { class: 'slab', style: 'padding:28px' }, h('h2', { class: 'serif', style: 'margin:0;font-size:30px;line-height:1.05' }, 'Accountability without disclosure'),
@@ -677,8 +703,8 @@ function renderSettings() {
   page.append(gate);
   const m = S.stats?.maintainerId;
   mid.append(m?.verified
-    ? h('p', { class: 'body', style: 'margin:0;font-size:14px' }, '✓ A maintainer proved a verified human: ' + m.proves + '. Valid until ' + new Date(m.validUntil).toLocaleDateString() + '.')
-    : h('p', { class: 'muted', style: 'margin:0;font-size:14px;line-height:1.55' }, 'Agents prove who stands behind them; you can too. Prove with your Concordium Wallet that a verified human maintains this project (zero-knowledge, nothing else revealed). It shows as "Maintainer ID ✓" on your public stats.'),
+    ? h('p', { class: 'body', style: 'margin:0;font-size:14px' }, '✓ A maintainer proved a verified human: ' + m.proves + '. Valid until ' + new Date(m.validUntil).toLocaleDateString() + `. Decisions are signed with this account (${m.account.slice(0, 8)}…) in your wallet; you can untick signing on any decision.`)
+    : h('p', { class: 'muted', style: 'margin:0;font-size:14px;line-height:1.55' }, 'Optional. Agents prove who stands behind them; you can too. Prove with your Concordium Wallet that a verified human maintains this project (zero-knowledge, nothing else revealed). It shows as "Maintainer ID ✓" on your public stats, and you can then sign each decision with that account, so your verdicts are provably yours. Without it, deciding works the same, just unsigned.'),
     h('div', null, h('a', { class: 'pill pill-line', href: '/verify-owner?project=' + encodeURIComponent(S.project) }, m?.verified ? 'Renew the proof' : 'Prove with my wallet')));
   const fill = (s) => {
     const inputs = {};

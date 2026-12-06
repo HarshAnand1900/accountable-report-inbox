@@ -32,6 +32,8 @@ export interface ReportRow {
   ref: string | null;
   created_at: number;
   decided_at: number | null;
+  decision_signer: string | null; // the maintainer account that signed the decision (null: unsigned)
+  decision_sig: string | null;    // its Concordium signMessage signature, as JSON
 }
 
 export interface OwnerRecord {
@@ -87,7 +89,9 @@ export function openDb(path: string) {
   addColumn('owner_identity', 'request_tx', 'TEXT'); // Verify & Access (V1): anchored request
   addColumn('owner_identity', 'audit_tx', 'TEXT');   // Verify & Access (V1): anchored audit record
   addColumn('owner_identity', 'person', 'TEXT'); // keyed hash of the ID document (issuer, type, number): one per person
-  addColumn('projects', 'require_id', 'INTEGER NOT NULL DEFAULT 0'); // 1: only owners with a person-linked ID proof may submit
+  addColumn('reports', 'decision_signer', 'TEXT'); // maintainer account that signed the decision
+  addColumn('reports', 'decision_sig', 'TEXT');    // its signature (JSON)
+  addColumn('projects', 'require_id','INTEGER NOT NULL DEFAULT 0'); // 1: only owners with a person-linked ID proof may submit
   addColumn('owner_identity', 'claim', "TEXT NOT NULL DEFAULT 'age'"); // what the ID proof showed: 'age' | 'doc'               // JSON {New, Trusted, Proven} in CCD; null = default policy
 
   // A record follows the person: every account proven with the same ID document shares one record (and one ban).
@@ -146,7 +150,7 @@ export function openDb(path: string) {
     ownerReports: db.prepare('SELECT * FROM reports WHERE owner_account = ? ORDER BY created_at'),
     expired: db.prepare("SELECT id FROM reports WHERE status = 'IN_QUEUE' AND created_at < ?"),
     unfinished: db.prepare("SELECT id FROM reports WHERE status IN ('DECIDED', 'PAID_OUT')"),
-    decide: db.prepare("UPDATE reports SET status = 'DECIDED', decision = ?, payout_to = ?, decided_at = ? WHERE id = ? AND status = 'IN_QUEUE'"),
+    decide: db.prepare("UPDATE reports SET status = 'DECIDED', decision = ?, payout_to = ?, decided_at = ?, decision_signer = ?, decision_sig = ? WHERE id = ? AND status = 'IN_QUEUE'"),
     setPayoutTx: db.prepare('UPDATE reports SET payout_tx = ? WHERE id = ?'),
     setStatus: db.prepare('UPDATE reports SET status = ? WHERE id = ?'),
     setAnchorTx: db.prepare('UPDATE reports SET anchor_tx = ? WHERE id = ?'),
@@ -242,9 +246,9 @@ export function openDb(path: string) {
     unfinishedReportIds: () => (s.unfinished.all() as { id: number }[]).map((r) => r.id),
 
     // Save the maintainer's decision and update the owner's record, once. Returns false if it was already decided.
-    decide(id: number, decision: Decision, payoutTo: string | null, ownerAccount: string, at = Date.now()): boolean {
+    decide(id: number, decision: Decision, payoutTo: string | null, ownerAccount: string, at = Date.now(), signed?: { signer: string; sig: string }): boolean {
       return tx(() => {
-        const changed = s.decide.run(decision, payoutTo, at, id).changes > 0;
+        const changed = s.decide.run(decision, payoutTo, at, signed?.signer ?? null, signed?.sig ?? null, id).changes > 0;
         if (changed && decision !== 'expired') {
           s.bumpOwner.run(ownerAccount, decision === 'valid' ? 1 : 0, decision === 'junk' ? 1 : 0, decision === 'duplicate' ? 1 : 0);
         }

@@ -56,8 +56,8 @@ example after a dropped connection) instead of paying again. A transaction count
 |---|---|
 | `GET /health` | `{ "status": "ok" }` |
 | `GET /projects/:id/stats` | `{ project, open, valid, junk, duplicate, expired, junkRate, fees, currency, maintainerId, requireId }`; `junkRate` is `null` before any decision, and leaves out junk given to owners blocked on the trusted record (`junkFromBlocked` counts those; `junk` stays the raw count). `requireId`: owners need a linked ID proof (`/verify-owner?claim=person`) before submitting |
-| `GET /owners/:account/record` | The owner's counts (trusted projects only), `tier`, `earnedTier`, `idNeeded`, `nextFeeCcd`, `identity`, `credential`, `trustedProjects`, and every decision with `counts`, `anchor` and `payout` links. Never report text |
-| `GET /owners/:account/record?verify=1` | The same, plus each decision's `verified` (checked against its on-chain record) and `onChain` counts that trust the chain only. Slower |
+| `GET /owners/:account/record` | The owner's counts (trusted projects only), `tier`, `earnedTier`, `idNeeded`, `nextFeeCcd`, `identity`, `credential`, `trustedProjects`, and every decision with `counts`, `anchor` and `payout` links, and `signedBy` + `signature` when a maintainer signed it. Never report text |
+| `GET /owners/:account/record?verify=1` | The same, plus each decision's `verified` (checked against its on-chain record; `null` with a "did not answer" `verifyIssue` when the testnet node is busy, never a false mismatch), `signatureVerified` for signed decisions (checked against the signer's on-chain keys), and `onChain` counts that trust the chain only. Slower |
 | `GET /directory` | Every owner and project with their public stats (the Explore page). Cached 30 s |
 | `GET /credentials/info` | Whether Verified Reporter credentials are switched on |
 | `GET /status.json` | `{ runs: [{ at, durationMs, passed, failed, checks: [{ name, ok }] }] }`, newest first (up to 60): the read-only live checks the server runs every 6 hours (`src/status-check.ts`, [DEPLOY.md](DEPLOY.md)). `404` until the first run |
@@ -67,7 +67,7 @@ example after a dropped connection) instead of paying again. A transaction count
 | Route | Does |
 |---|---|
 | `GET /projects/:id/reports` | The queue: open reports first, then by the owner's tier (Proven first), then oldest. Each row has the report, `ownerRecord`, `ownerTier`, `ownerIdentity`, `badgeNow` (re-checked while open) and explorer `links` |
-| `POST /reports/:id/decision` | Body `{ "decision": "valid" \| "junk" \| "duplicate" }`. Sends the refund or junk transfer, then the on-chain record. Slow (up to about a minute) |
+| `POST /reports/:id/decision` | Body `{ "decision": "valid" \| "junk" \| "duplicate", "signature"?: … }`. Sends the refund or junk transfer, then the on-chain record. Slow (up to about a minute). Optional `signature`: the Concordium Wallet's `signMessage` over the queue row's `decisionMessages[decision]`, by the account that proved the project's maintainer ID (`400` without a current maintainer ID, `401` if it isn't that account's). Its hash goes into the anchor as `"s"` |
 | `GET /projects/:id/settings` | `{ currency, euroToken, inboxAgent, fees, defaults, limits, junkFeesGoTo, requireId, idProofs }` |
 | `PUT /projects/:id/settings` | `{ "fees": { New, Trusted, Proven } }`, `{ "fees": null }` (back to defaults) or `{ "currency": "CCD" \| "EUR" }` (resets fees), or `{ "requireId": true \| false }` (only owners with a linked ID proof may submit). Broken rules give `400` with the reason |
 | `POST /admin/expire` | Refunds reports with no decision after 30 days. Server `ADMIN_TOKEN` only (the hourly job does the same) |

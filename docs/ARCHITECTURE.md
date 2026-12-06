@@ -158,7 +158,10 @@ flowchart TB
   AN[RegisterData anchor per decision] --> V["?verify=1 re-checks each decision on chain"]
 ```
 
-Anchor bytes: `ARI` + `{"v":1,"r":<report>,"p":<project>,"a":<agent>,"o":<owner>,"d":<decision>,"h":<content sha256>}`.
+Anchor bytes: `ARI` + `{"v":1,"r":<report>,"p":<project>,"a":<agent>,"o":<owner>,"d":<decision>,"h":<content sha256>}`,
+plus `"s":<base64url sha256 of "<maintainer account>\n<signature JSON>">` when the maintainer signed the decision
+(unsigned anchors are byte-for-byte the same as before). The signed text is `decisionMessage()` in
+[`payouts.ts`](../apps/triage-server/src/payouts.ts); only the account that proved the project's maintainer ID may sign.
 
 ## 8. GitHub App: label, not lock
 

@@ -1,5 +1,7 @@
 # Accountable Report Inbox
 
+[![tests](https://github.com/HarshAnand1900/accountable-report-inbox/actions/workflows/tests.yml/badge.svg)](https://github.com/HarshAnand1900/accountable-report-inbox/actions/workflows/tests.yml) [![live status](https://img.shields.io/badge/live%20checks-every%206%20h-2ea44f)](https://accountable-inbox.duckdns.org/status)
+
 **Bots pay a deposit to send bug reports. Good report, money back. Junk, they lose it.**
 
 - **Problem:** AI agents flood open-source maintainers with junk reports. curl ended its bug bounty over it.
@@ -73,6 +75,9 @@ curl's Daniel Stenberg named the two obvious fixes and why they fail: an entranc
    - **Valid** or **duplicate**: the fee goes back to the agent's owner.
    - **Junk**: the fee goes to a public-good fund, never to the maintainer.
    - **No decision in 30 days**: refunded.
+   - Optional: a maintainer who proved their Concordium ID for the project **signs the decision** with that account's
+     wallet. The signature's hash goes into the on-chain record, so the verdict is provably theirs, not the operator's.
+     GitHub login alone still works; decisions are then unsigned.
 5. **The decision is recorded on chain** and builds the owner's reputation. Good owners pay less, down to free.
    Owners with too much junk get blocked.
 
@@ -215,7 +220,7 @@ injection), so letting an AI judge them would be unsafe.
 | **Concordium ID (zero-knowledge proof)** | The owner proves with their wallet that the identity behind the account was verified by a real identity provider and its document is still valid, revealing nothing else. The server checks it against the chain and our one-time challenge, and that the credential belongs to the owner. Also through **Verify & Access (V1)**: the request and an audit record are anchored on chain | [`identity.ts`](apps/triage-server/src/identity.ts), [`owner.html`](apps/triage-server/src/web/owner.html) |
 | **Protocol-Level Token fees (EURQ)** | A project can charge in **EURQ**, Quantoz's regulated euro stablecoin on Concordium (1 = €1), instead of CCD. No allow-list, so any agent can pay. Paid over x402, refunded or kept as token transfers with memos; each report keeps the currency it was paid in (earlier euro reports used the EUDemo test token) | [`chain.ts`](apps/triage-server/src/chain.ts), [`policy.ts`](packages/shared/policy.ts) |
 | **Verified Reporter credential (Web3 ID, CIS-4)** | Owners claim their record (valid and junk counts, tier) into their own wallet, registered in a CIS-4 registry ([`<13200,0>`](https://ccdexplorer.io/testnet/instance/13200/0)). Any site can check it with a ZK proof without asking us. [Setup](docs/CREDENTIAL.md) | [`credential.ts`](apps/triage-server/src/credential.ts) |
-| **Maintainer ID** | Maintainers can prove a verified human for their project too ("Maintainer ID ✓" on its public stats): both sides of a decision are accountable | [`app.ts`](apps/triage-server/src/app.ts) |
+| **Maintainer ID + signed decisions** | Maintainers prove a verified human for their project too ("Maintainer ID ✓" on its public stats), then sign each decision with that same account (`signMessage` in the Concordium Wallet). The server checks the signature against the account's on-chain keys, the anchor carries its hash (`"s"`), and `?verify=1` re-checks both. The agent proves who it is, and so does the human judging it. Optional: the no-wallet judges' demo decides unsigned | [`app.ts`](apps/triage-server/src/app.ts), [`payouts.ts`](apps/triage-server/src/payouts.ts) |
 | **Concordium accounts and signatures** | Submissions are signed with the owner account's on-chain keys (`verifyMessageSignature`); reputation follows the owner account | [`chain.ts`](apps/triage-server/src/chain.ts) |
 | **RegisterData anchors** | Every decision is written on chain and can be re-checked from the chain (`?verify=1`) | [`payouts.ts`](apps/triage-server/src/payouts.ts) |
 
@@ -426,7 +431,7 @@ Quick start for developers (Node 24; full guide in [RUNNING.md](docs/RUNNING.md)
 
 ```bash
 (cd apps/triage-server && npm ci) && (cd apps/reporter-agent && npm ci)
-node --test "apps/triage-server/test/*.test.ts" "apps/reporter-agent/test/*.test.ts" "packages/shared/*.test.ts"   # offline
+node --test "apps/triage-server/test/*.test.ts" "apps/reporter-agent/test/*.test.ts"   # offline (also run by GitHub Actions on every push)
 cp .env.example .env                                    # fill in; never commit
 node --env-file=.env apps/triage-server/src/server.ts   # http://localhost:3000 (maintainer app: /app)
 ```

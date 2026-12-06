@@ -9,7 +9,7 @@ import { AGENT_KEY, EVM_AGENT_KEY, LIMITS, reportHash, reportProblem, signedMess
 import type { Chain } from './chain.ts';
 import type { Db, Decision, ReportRow } from './db.ts';
 import type { CheckBadge, OwnerOfKey } from './registry.ts';
-import { finishReport, verifyAnchor } from './payouts.ts';
+import { anchorBytes, decisionMessage, finishReport, verifyAnchor } from './payouts.ts';
 import { MIN_AGE, PERSON_ATTRIBUTES, type Claim, type IdentityProofs } from './identity.ts';
 import { CREDENTIAL_TYPE, credentialDocs, type CredentialIssuer, type ReporterAttributes } from './credential.ts';
 
@@ -370,7 +370,8 @@ export function createApp(deps: Deps) {
       // It never changes the refund: the owner paid while the badge was valid.
       const b = r.status === 'IN_QUEUE' ? await checkBadge(r.badge).catch(() => null) : undefined;
       const badgeNow = b === undefined ? undefined : b === null ? { checked: false } : { checked: true, valid: b.valid && b.ownerAccount === r.owner_account, issues: b.issues };
-      return { ...r, ownerRecord: record, ownerTier: tier, ownerIdentity: identityOf(r.owner_account), ownerCredential: credentialOf(r.owner_account), badgeNow, links: { payment: txLink(r.payment_tx), payout: txLink(r.payout_tx), anchor: txLink(r.anchor_tx) } };
+      const decisionMessages = r.status === 'IN_QUEUE' ? Object.fromEntries((['valid', 'junk', 'duplicate'] as const).map((d) => [d, decisionMessage(r, d)])) : undefined;
+      return { ...r, decisionMessages, ownerRecord: record, ownerTier: tier, ownerIdentity: identityOf(r.owner_account), ownerCredential: credentialOf(r.owner_account), badgeNow, links: { payment: txLink(r.payment_tx), payout: txLink(r.payout_tx), anchor: txLink(r.anchor_tx) } };
     }));
     rows.sort((x, y) => Number(x.status !== 'IN_QUEUE') - Number(y.status !== 'IN_QUEUE') || TIER_ORDER[x.ownerTier] - TIER_ORDER[y.ownerTier] || x.created_at - y.created_at);
     res.json({ reports: rows });
@@ -387,7 +388,16 @@ export function createApp(deps: Deps) {
       if (!['valid', 'junk', 'duplicate'].includes(decision)) return void fail(res, 400, "decision must be 'valid', 'junk' or 'duplicate'");
       const keepTo = db.project(r.project_id)?.keep_account ?? config.keepAccount;
       if (decision === 'junk' && r.fee_micro > 0 && !keepTo) return void fail(res, 500, 'No public-good account configured (KEEP_ACCOUNT)');
-      db.decide(r.id, decision, decision === "junk" ? keepTo : r.payer, r.owner_account, now());
+      // Optional: the maintainer signs the decision with the account that proved their Concordium ID for this project.
+      let signed: { signer: string; sig: string } | undefined;
+      if (req.body?.signature !== undefined) {
+        const m = maintainerIdOf(r.project_id);
+        if (!m.verified) return void fail(res, 400, 'Prove your maintainer ID for this project first; decisions are signed with that account');
+        if (!(await chain.verifySignature(m.account, decisionMessage(r, decision), req.body.signature))) return void fail(res, 401, `The signature is not from the maintainer's ID account ${m.account}`);
+        signed = { signer: m.account, sig: JSON.stringify(req.body.signature) };
+        try { anchorBytes({ ...r, decision, decision_signer: signed.signer, decision_sig: signed.sig }); } catch { return void fail(res, 400, 'This decision is too long to anchor with a signature; decide it unsigned'); }
+      }
+      db.decide(r.id, decision, decision === "junk" ? keepTo : r.payer, r.owner_account, now(), signed);
     } else if (decision && decision !== r.decision) {
       return void fail(res, 409, `Report already decided as ${r.decision}`);
     }
@@ -449,7 +459,7 @@ export function createApp(deps: Deps) {
   function maintainerIdOf(projectId: string) {
     const id = db.projectIdentity(projectId);
     if (!id || now() - id.verified_at > ID_PROOF_VALID_MS) return { verified: false };
-    return { verified: true, proves: `${id.claim === 'doc' ? 'a valid identity document' : `age ${MIN_AGE}+`}, verified by Concordium identity provider ${id.issuer}`, verifiedAt: id.verified_at, validUntil: id.verified_at + ID_PROOF_VALID_MS };
+    return { verified: true, account: id.account, proves:`${id.claim === 'doc' ? 'a valid identity document' : `age ${MIN_AGE}+`}, verified by Concordium identity provider ${id.issuer}`, verifiedAt: id.verified_at, validUntil: id.verified_at + ID_PROOF_VALID_MS };
   }
   app.post('/projects/:id/identity/challenge', async (req, res) => {
     const id = String(req.params.id);
@@ -653,7 +663,7 @@ export function createApp(deps: Deps) {
     const hit = anchorChecks.get(key);
     if (hit) return hit;
     const v = await verifyAnchor(chain, r, trustedAnchorers);
-    if (v.verified === true) anchorChecks.set(key, v); // a failure may only mean "not finalized yet": check again
+    if (v.verified === true && v.signatureVerified !== false) anchorChecks.set(key, v); // a failure may only mean "not finalized yet": check again
     return v;
   }
 
@@ -664,13 +674,15 @@ export function createApp(deps: Deps) {
     const decisions: Record<string, unknown>[] = rows.map((r) => ({
       reportId: r.id, project: r.project_id, counts: trusted.includes(r.project_id), agentId: r.agent_id, kind: r.kind,
       status: r.status, decision: r.decision, contentHash: r.content_hash, anchor: txLink(r.anchor_tx), payout: txLink(r.payout_tx),
+      // A signed decision: anyone can check the signature against the signer's on-chain keys, and its hash is in the anchor.
+      signedBy: r.decision_signer, signature: r.decision_sig ? JSON.parse(r.decision_sig) : null,
     }));
     if (req.query.verify !== '1') return void res.json({ ownerAccount: account, identity: identityOf(account), credential: credentialOf(account), ...record, tier, earnedTier, idNeeded, nextFeeCcd: fee, trustedProjects: trusted, decisions });
 
     const onChain = { valid: 0, junk: 0, duplicate: 0, expired: 0, unverified: 0 };
     for (const [i, r] of rows.entries()) {
-      const { verified, issue } = await checkAnchor(r);
-      Object.assign(decisions[i], { verified, verifyIssue: issue });
+      const { verified, issue, signatureVerified } = await checkAnchor(r);
+      Object.assign(decisions[i], { verified, verifyIssue: issue, signatureVerified });
       if (!trusted.includes(r.project_id)) continue;
       if (verified) onChain[r.decision as keyof typeof onChain]++;
       else if (verified === false) onChain.unverified++;

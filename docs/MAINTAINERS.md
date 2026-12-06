@@ -117,7 +117,9 @@ shows it as plain text only. Be careful about pasting reports into an AI assista
   toward an owner's reputation everywhere only once the inbox operator lists your project as trusted. This stops
   someone from installing the App on their own repo and marking their own agent valid.
 - **Prove you're a verified human too (optional):** Settings links to a zero-knowledge ID proof with the Concordium
-  Browser Wallet. Your project then shows "Maintainer ID ✓" on its public stats.
+  Browser Wallet. Your project then shows "Maintainer ID ✓" on its public stats. From then on, the review screen
+  asks your wallet to **sign each decision** with that account (untick "Sign with my wallet" to decide unsigned). The
+  signature's hash goes into the on-chain record, and the owner's public record shows "Signed by maintainer".
 - **Sessions** last 8 hours. If the server restarts, log in again.
 - **Without GitHub:** an inbox operator can also give you a project with a maintainer token. Use "Use a maintainer
   token instead" on the login screen.
