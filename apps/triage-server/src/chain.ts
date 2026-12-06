@@ -126,7 +126,11 @@ export function concordiumChain(opts: { host: string; port: number; sender?: str
     prepareAnchor: (data) => prepare(() => Transaction.registerData({ data: new DataBlob(Buffer.from(data)) })),
 
     async readAnchor(txHash) {
-      const status = await client.getBlockItemStatus(TransactionHash.fromHexString(txHash)).catch(() => undefined);
+      // Only "never seen it" means no anchor; a busy node must not look like a mismatch.
+      const status = await client.getBlockItemStatus(TransactionHash.fromHexString(txHash)).catch((e) => {
+        if ((e as { code?: string })?.code === 'NOT_FOUND') return undefined;
+        throw e;
+      });
       const summary: any = status?.status === 'finalized' ? status.outcome?.summary : null;
       if (summary?.transactionType !== 'registerData' || typeof summary.dataRegistered?.data !== 'string') return null;
       return { sender: String(summary.sender), data: Buffer.from(summary.dataRegistered.data, 'hex') };

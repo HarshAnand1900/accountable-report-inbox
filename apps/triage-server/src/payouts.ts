@@ -33,7 +33,12 @@ export async function verifyAnchor(
   trustedSenders: readonly string[],
 ): Promise<{ verified: boolean | null; issue: string | null }> {
   if (!r.anchor_tx) return { verified: null, issue: 'not anchored yet' };
-  const onChain = await chain.readAnchor(r.anchor_tx).catch(() => null);
+  const read = () => chain.readAnchor(r.anchor_tx!);
+  let onChain;
+  try { onChain = await read(); } catch {
+    await new Promise((ok) => setTimeout(ok, 2000)); // testnet nodes give brief 502s: one retry
+    try { onChain = await read(); } catch { return { verified: null, issue: 'the testnet node did not answer (not a mismatch); try again in a minute' }; }
+  }
   if (!onChain) return { verified: false, issue: 'anchor transaction not found on-chain as finalized RegisterData' };
   if (!trustedSenders.includes(onChain.sender)) return { verified: false, issue: `anchor sent by ${onChain.sender}, not a trusted triage account` };
   if (!onChain.data.equals(Buffer.from(anchorBytes(r)))) return { verified: false, issue: 'on-chain record differs from this decision' };

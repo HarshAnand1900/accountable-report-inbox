@@ -607,7 +607,7 @@ function renderOwner(account) {
               h('div', null, d.decision ? h('span', { class: 'chip ' + decisionCls[d.decision] }, cap(d.decision)) : h('span', { class: 'chip warn' }, 'Open'), h('div', { class: 'muted', style: 'font-size:12px;margin-top:6px' }, d.status === 'ANCHORED' ? 'Anchored' : 'In progress')),
               h('div', null, ext(d.decision === 'junk' ? 'Fee kept' : 'Refunded', d.payout) || h('span', { class: 'muted' }, '—')),
               h('div', null, ext('View anchor', d.anchor) || h('span', { class: 'muted', style: 'font-size:13px' }, 'Waiting for anchor'),
-                d.verified ? h('div', { style: 'margin-top:6px' }, h('span', { class: 'chip ok' }, '✓ Verified on chain')) : d.verified === false ? h('div', { class: 'muted', style: 'font-size:12px;margin-top:6px' }, d.verifyIssue) : null))),
+                d.verified ? h('div', { style: 'margin-top:6px' }, h('span', { class: 'chip ok' }, '✓ Verified on chain')) : d.anchor && d.verifyIssue ? h('div', { class: 'muted', style: 'font-size:12px;margin-top:6px' }, d.verifyIssue) : null))),
             !rec.decisions.length ? h('div', { class: 'muted', style: 'padding:24px;border-top:1px solid var(--line2);font-size:14px' }, 'No decisions yet.') : null)),
           h('div', { class: 'muted', style: 'padding:14px 24px;border-top:1px solid var(--line2);font-size:13px' }, 'Each decision is anchored on Concordium using RegisterData and re-checked here against the chain.')),
         h('section', { class: 'slab', style: 'padding:28px' }, h('h2', { class: 'serif', style: 'margin:0;font-size:30px;line-height:1.05' }, 'Accountability without disclosure'),

@@ -50,11 +50,14 @@ const fakeChain: Chain = {
   },
   txState: async (hash) => (rejectedTx.has(hash) ? 'failed' : hash === 'f'.repeat(64) ? credTx : sent.some((s) => s.hash === hash) ? 'finalized' : 'unknown'),
   readAnchor: async (hash) => {
+    const down = nodeDown.get(hash) ?? 0;
+    if (down > 0) { nodeDown.set(hash, down - 1); throw Object.assign(new Error('502'), { code: 'UNAVAILABLE' }); }
     const a = sent.find((s) => s.hash === hash && s.kind === 'anchor');
     return a ? { sender: anchorSender, data: Buffer.from(a.data!, 'utf8') } : null;
   },
 };
 let anchorSender = PAY_TO; // who the fake chain says sent each anchor
+const nodeDown = new Map<string, number>(); // anchor hash → how many reads fail with a node error
 let events: string[] = []; // what adapters (e.g. GitHub) were told
 
 let db: Db;
@@ -843,6 +846,15 @@ test('?verify=1 confirms each decision from its on-chain anchor', async () => {
   assert.deepEqual(r.onChain, { valid: 1, junk: 0, duplicate: 0, expired: 0, unverified: 0 });
   assert.equal(r.decisions[0].verified, true);
   assert.deepEqual(r.trustedAnchorers, [PAY_TO]);
+});
+
+for (const fails of [1, 2]) test(`?verify=1: a busy node (${fails} failed reads) is retried once, then reported as unknown, never as a mismatch`, async () => {
+  const id = await paidReport(); await decide(id, 'valid');
+  nodeDown.set(sent.filter((s) => s.kind === 'anchor').at(-1)!.hash, fails);
+  const d = (await (await fetch(`${base}/owners/${DEV}/record?verify=1`)).json()).decisions.find((x: any) => x.reportId === id);
+  if (fails === 1) return assert.equal(d.verified, true, 'one failed read is retried');
+  assert.equal(d.verified, null);
+  assert.match(d.verifyIssue, /did not answer \(not a mismatch\)/);
 });
 
 test('?verify=1 rejects anchors from an untrusted sender, and records the chain disagrees with', async () => {
