@@ -27,6 +27,7 @@ this page shows you the real paid runs instead, and lets you re-check each one o
 | An AI agent can use it on its own, end to end | [PR #4](https://github.com/HarshAnand1900/demo-lib/pull/4) (Claude via MCP) | bot comments, `verified-agent` and `report-valid` labels |
 | It still works today, not only on demo day | [/status](https://accountable-inbox.duckdns.org/status) | the latest run of these checks (every 6 hours), all green, with recent runs |
 | An agent from another chain can use it, paying in euros | [/judges](https://accountable-inbox.duckdns.org/judges), first card ("Re-check report 15") | report 15: Ethereum key linked by CIS-8, 1 EURQ paid and refunded, `"verified"` on chain |
+| Attacks are refused before any deposit or gas | [/judges](https://accountable-inbox.duckdns.org/judges), step 5, "Fire 16 attacks" | 16 of 16 refused (oversized and broken bodies, expired or day-long submissions, a mismatched Ethereum agent key, fake projects and `__proto__`, deciding or changing fees without login, a fake GitHub webhook, a cross-site demo run, made-up tickets, fake payments, ID proofs and credentials for someone else), each with its status code and reason. Deposits taken: 0 |
 | Every transaction in the README really happened | `npm run check:live` ([step 4](#4-run-every-check-at-once-1-minute-needs-node-24)) | every line passes |
 | The money moves in front of you | [/judges](https://accountable-inbox.duckdns.org/judges), step 2 | a 50 CCD (about €0.12) payment, then the refund or keep and the anchor, each with an explorer link |
 

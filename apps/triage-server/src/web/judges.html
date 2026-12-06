@@ -67,7 +67,7 @@ td{padding:10px 8px 10px 0;border-top:1px solid var(--line2);vertical-align:top;
 <a class="chip neu" href="#both">2 · Run the full flow</a>
 <a class="chip neu" href="#s3">3 · Outside agent</a>
 <a class="chip neu" href="#s4">4 · Claude on GitHub</a>
-<a class="chip neu" href="#s5">5 · Attacks and what they cost</a>
+<a class="chip neu" href="#s5">5 · Fire 16 attacks</a>
 <a class="chip neu" href="#s6">6 · Concordium pieces</a>
 <a class="chip ok" href="/status">Checked every 6 hours: live status ↗</a>
 </nav>
@@ -187,6 +187,10 @@ td{padding:10px 8px 10px 0;border-top:1px solid var(--line2);vertical-align:top;
 <tr><td>Start over on a project with <i>Require ID</i> on</td><td>Ban follows the identity document, <span class="mono">403</span></td><td>Needs a new real identity</td></tr>
 <tr><td>Spam an honest inbox so agents think it's a bait inbox</td><td>Junk from blocked owners left out of the public junk rate</td><td>Their deposits</td></tr>
 </table></div>
+<div style="display: flex; gap: 12px; align-items: center; flex-wrap: wrap"><button id="fire" class="pill pill-dark" type="button">Fire 16 attacks at the live inbox</button><span class="muted" style="font-size: 13px">From your browser, no wallet. Each one should be refused before any deposit, so it costs nothing.</span></div>
+<div id="sum5"></div>
+<div id="out5" aria-live="polite"></div>
+<p class="muted" style="margin: 0; font-size: 13px; line-height: 1.6">Attacks that need a signed account (someone else's badge, a replayed report, a blocked owner, a reused payment, races) can't be fired from a browser without keys. Each is covered by a test in <a class="ext" href="https://github.com/HarshAnand1900/accountable-report-inbox/blob/main/apps/triage-server/test/app.test.ts">app.test.ts</a>, run on every push.</p>
 <p class="muted" style="margin: 0; font-size: 13px; line-height: 1.6">Live result: Claude got 3 junk reports in, paid 300 CCD (about €0.70), and was blocked; 9 other attempts cost nothing. <a class="ext" href="https://github.com/HarshAnand1900/accountable-report-inbox/blob/main/docs/benchmarks/RED-TEAM.md">The full red-team write-up</a>. On testnet a deposit is tiny; production deposits would be €2–5 in EURQ, which already works on testnet.</p>
 </section>
 
@@ -456,6 +460,54 @@ $('re15').addEventListener('click', async () => {
     r15?.verified ? `Agent #${r15.agentId}'s decision: the anchor's bytes match, and our inbox account sent it. The owner's ID proof is ${rec.identity?.verified ? 'current' : 'not current'}.` : (r15?.verifyIssue ?? 'The testnet node may be busy; try again in a minute.'),
     [['owner record', `/owners/${EU_OWNER}/record?verify=1`]], $('out15'));
   b.disabled = false;
+});
+
+// ---- Step 5: fire attacks at the live inbox. Each is refused before any deposit or gas. ----
+// shortcut: the /judges/run probe relies on that route refusing non-JSON (415) before starting a paid run; tested in app.test.ts.
+// Built at click time, so timestamps and nonces are fresh.
+const attacks = () => {
+  const H = { 'content-type': 'application/json' };
+  const sub = (o = {}) => JSON.stringify({ ...pretender(), ...o });
+  const req = (path, body, { method = 'POST', headers = H } = {}) => () => fetch(path, { method, headers, body });
+  const garbage = { 0: { 0: '00'.repeat(64) } };
+  const evmKey = btoa(JSON.stringify({ scheme: 'ethereum-personal-sign', namespace: 'eip155:84532', publicKey: '04' + 'ab'.repeat(64), signature: '0x' + '11'.repeat(65) }));
+  return [
+    ['Send a 300 kB report to choke the server', 'Body size limit', 413, req('/projects/demo/reports', sub({ report: { kind: 'bug', title: 't', description: 'x'.repeat(300_000) } }))],
+    ['Send a body that is not JSON', 'Body parser', 400, req('/projects/demo/reports', '{oops')],
+    ['Send an object where the nonce should be', 'Field check', 400, req('/projects/demo/reports', sub({ nonce: { $ne: 1 } }))],
+    ['Reuse an old, expired submission', 'Expiry check', 401, req('/projects/demo/reports', sub({ expiresAt: Date.now() - 60_000 }))],
+    ['Make a submission valid for a whole day', 'Expiry window (15 min max)', 400, req('/projects/demo/reports', sub({ expiresAt: Date.now() + 86_400_000 }))],
+    ['Sign as an agent from another chain with a key that does not match', 'CIS-8 agent key check', 401, () => fetch('/projects/demo/reports', { method: 'POST', headers: { ...H, 'X-Agent-Signature': evmKey }, body: sub() })],
+    ['Submit to a project that does not exist', 'Project lookup', 404, req('/projects/no-such-project/reports', sub({ projectId: 'no-such-project' }))],
+    ['Use __proto__ as a project id', 'Project lookup (no prototype tricks)', 404, req('/projects/__proto__/reports', sub({ projectId: '__proto__' }))],
+    ['Mark someone\'s report as junk without logging in', 'Maintainer login', 401, req('/reports/22/decision', JSON.stringify({ decision: 'junk', signature: garbage }))],
+    ['Lower the project\'s fees without logging in', 'Maintainer login', 401, req('/projects/demo/settings', JSON.stringify({ fees: { New: 50, Trusted: 50, Proven: 0 } }), { method: 'PUT' })],
+    ['Send a fake GitHub event to label a PR "verified"', 'Webhook signature', 401, () => fetch('/github/webhook', { method: 'POST', headers: { ...H, 'X-GitHub-Event': 'pull_request' }, body: JSON.stringify({ action: 'opened' }) })],
+    ['Start the paid judges\' demo from another website', 'JSON-only route (no cross-site runs)', 415, req('/judges/run', '{}', { headers: { 'content-type': 'text/plain' } })],
+    ['Decide a judges\' demo report with a made-up ticket', 'Secret one-time ticket', 404, req('/judges/decide', JSON.stringify({ ticket: 'made-up', decision: 'junk' }))],
+    ['Claim a payment without a real transaction', 'Payment confirm check', 400, req('/projects/demo/reports/confirm', sub({ transaction: 'not-a-hash' }))],
+    ['Start an ID proof for Dev\'s account without Dev\'s signature', 'Account signature', 401, req(`/owners/${DEV}/identity/v1/request`, JSON.stringify({ ts: Date.now(), signature: garbage }))],
+    ['Claim a Verified Reporter credential for Dev', 'One-time claim challenge', 400, req(`/owners/${DEV}/credential`, JSON.stringify({ message: 'made-up', holderId: 'ab'.repeat(32), signature: {} }))],
+  ];
+};
+$('fire').addEventListener('click', async () => {
+  const b = $('fire'); b.disabled = true; $('out5').textContent = ''; $('sum5').textContent = '';
+  const start = performance.now();
+  let refused = 0;
+  const list = attacks();
+  for (const [name, layer, want, send] of list) {
+    const w = spinner($('out5'), name + '…');
+    const res = await send().catch(() => null);
+    const status = res?.status ?? 0;
+    const why = res ? await errorOf(res) : 'no answer';
+    w.remove();
+    // A refusal by the per-IP limit is a refusal too (it comes first when someone fires many times in a row).
+    const ok = status === want || status === 429;
+    if (ok) refused++;
+    row(ok, `${name}: ${status}`, `${status === 429 ? 'Rate limit hit first, also a refusal' : 'Refused at: ' + layer}. Cost: 0. The inbox said: "${why}"`, [], $('out5'));
+  }
+  summary($('sum5'), refused === list.length, `${refused} of ${list.length} attacks refused in ${secs(performance.now() - start)}. Deposits taken: 0. Gas spent: 0.`);
+  setTimeout(() => { b.disabled = false; b.textContent = 'Fire them again'; }, 20_000); // spare the per-IP limit
 });
 
 // Report 22: the maintainer's signature, re-checked against the signer's on-chain keys, and the anchor's bytes.
