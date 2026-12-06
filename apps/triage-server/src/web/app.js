@@ -127,6 +127,7 @@ async function load() {
     const [q, stats] = await Promise.all([api(`/projects/${encodeURIComponent(S.project)}/reports`), api(`/projects/${encodeURIComponent(S.project)}/stats`)]);
     S.reports = q.reports;
     S.stats = stats;
+    S.loadedAt = Date.now();
   } catch (e) {
     if (e.status === 401) S.authError = S.me ? 'Your login has ended (the server restarted). Log in again.' : S.token ? 'That token does not open this project.' : '';
     if (e.status === 401 && !S.me) S.token = '';
@@ -268,7 +269,7 @@ function renderQueue() {
           S.refreshing = true; render();
           const before = S.reports.filter((r) => r.status === 'IN_QUEUE').length;
           await load();
-          S.refreshing = false; S.loadedAt = Date.now(); render();
+          S.refreshing = false; render();
           const now = S.reports.filter((r) => r.status === 'IN_QUEUE').length;
           toast(now > before ? `${now - before} new report${now - before > 1 ? 's' : ''}` : 'Up to date');
         } }, S.refreshing ? 'Refreshing…' : 'Refresh'),
