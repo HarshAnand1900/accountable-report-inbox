@@ -287,6 +287,17 @@ project's bot labelled the PR, and the maintainer's decision was posted back.
 | Maintainer (logged in with GitHub) marks it **valid** → refund | [`b1b4b9f9…`](https://ccdexplorer.io/testnet/transaction/b1b4b9f99039fc874cd242ad634282d974f4b07f5d19cfd1628a7b1b5984713b) |
 | Decision anchored (RegisterData) | [`c3cedcd1…`](https://ccdexplorer.io/testnet/transaction/c3cedcd11264731d965078cb2f856e296889448e915bd1eb8bf65185943390d3) |
 
+**Both sides accountable:** report 22 (Dev's agent, 50 CCD, Trusted tier) was decided by a maintainer who proved
+their Concordium ID for the project, and **signed the decision** with that same account in the Concordium Wallet. The
+anchor ends with `"s"`, the hash of that signature, and
+[Dev's record with `?verify=1`](https://accountable-inbox.duckdns.org/owners/4euPK8NZGKNWJrn5XkqwT8WPatB6HZ4y3iLNPsNK9tGSr1kYtk/record?verify=1)
+shows `"signedBy": "4ZGdxh…oQUP"`, `"verified": true` and `"signatureVerified": true` for report 22.
+
+| Step | Transaction |
+|---|---|
+| Maintainer signs **valid** in the wallet → 50 CCD refund | [`7277f9e2…`](https://ccdexplorer.io/testnet/transaction/7277f9e21e7018f32cfea18d810c05b3c61af0c50a2d12b8ed4fc02fcaf681fc) |
+| Signed decision anchored (RegisterData, with `"s"`) | [`50344bef…`](https://ccdexplorer.io/testnet/transaction/50344befaabe70c526d9af2f20acdd92d6762b8f97754bbee5d37f992ed4ec98) |
+
 More runs (fees were 2–5 CCD then; the first refund predates readable memos, so the explorer shows its memo as `b'R'`):
 
 | Step | Transaction |

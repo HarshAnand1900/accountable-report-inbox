@@ -262,7 +262,17 @@ function renderQueue() {
   return h('div', { style: 'display:flex;flex-direction:column;gap:24px' },
     h('div', { style: 'display:flex;justify-content:space-between;align-items:end;gap:20px;flex-wrap:wrap' },
       h('div', null, h('h1', { class: 'serif h1' }, 'Report queue'), h('p', { class: 'muted sub' }, 'A quieter inbox. A more accountable agent.')),
-      h('div', { style: 'display:flex;gap:8px;flex-wrap:wrap' }, h('a', { class: 'pill pill-line', href: '#activity' }, 'Activity log'),
+      h('div', { style: 'display:flex;gap:8px;flex-wrap:wrap;align-items:center' },
+        S.loadedAt ? h('span', { class: 'muted', style: 'font-size:12px' }, 'Updated ' + new Date(S.loadedAt).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })) : null,
+        h('button', { class: 'pill pill-line', type: 'button', disabled: S.refreshing || null, onclick: async () => {
+          S.refreshing = true; render();
+          const before = S.reports.filter((r) => r.status === 'IN_QUEUE').length;
+          await load();
+          S.refreshing = false; S.loadedAt = Date.now(); render();
+          const now = S.reports.filter((r) => r.status === 'IN_QUEUE').length;
+          toast(now > before ? `${now - before} new report${now - before > 1 ? 's' : ''}` : 'Up to date');
+        } }, S.refreshing ? 'Refreshing…' : 'Refresh'),
+        h('a', { class: 'pill pill-line', href: '#activity' }, 'Activity log'),
         open.length ? h('a', { class: 'pill pill-dark', href: '#report/' + open[0].id }, 'Review next ', h('span', { 'aria-hidden': 'true' }, '→')) : null)),
     h('section', { class: 'band', 'aria-label': 'Project stats' }, contour(),
       h('div', { style: 'padding:24px;display:grid;grid-template-columns:repeat(auto-fit,minmax(150px,1fr));gap:16px' },
