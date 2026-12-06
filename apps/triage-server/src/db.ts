@@ -89,6 +89,7 @@ export function openDb(path: string) {
   addColumn('owner_identity', 'request_tx', 'TEXT'); // Verify & Access (V1): anchored request
   addColumn('owner_identity', 'audit_tx', 'TEXT');   // Verify & Access (V1): anchored audit record
   addColumn('owner_identity', 'person', 'TEXT'); // keyed hash of the ID document (issuer, type, number): one per person
+  addColumn('projects', 'require_signed', 'INTEGER NOT NULL DEFAULT 0'); // 1: decisions must be signed by the maintainer ID account
   addColumn('reports', 'decision_signer', 'TEXT'); // maintainer account that signed the decision
   addColumn('reports', 'decision_sig', 'TEXT');    // its signature (JSON)
   addColumn('projects', 'require_id','INTEGER NOT NULL DEFAULT 0'); // 1: only owners with a person-linked ID proof may submit
@@ -115,6 +116,7 @@ export function openDb(path: string) {
       request_tx = excluded.request_tx, audit_tx = excluded.audit_tx, person = COALESCE(person, excluded.person)`),
     samePerson: db.prepare(`SELECT account FROM owner_identity WHERE person = (SELECT person FROM owner_identity WHERE account = ?)`),
     setProjectRequireId: db.prepare('UPDATE projects SET require_id = ? WHERE id = ?'),
+    setProjectRequireSigned: db.prepare('UPDATE projects SET require_signed = ? WHERE id = ?'),
     getMeta: db.prepare('SELECT v FROM meta WHERE k = ?'),
     setMeta: db.prepare('INSERT OR IGNORE INTO meta (k, v) VALUES (?, ?)'),
     identity: db.prepare('SELECT issuer, verified_at, claim, request_tx, audit_tx, person FROM owner_identity WHERE account = ?'),
@@ -201,6 +203,7 @@ export function openDb(path: string) {
     // Every account proven with the same ID document as this one (the account itself when none).
     samePerson,
     setProjectRequireId: (id: string, on: boolean) => void s.setProjectRequireId.run(on ? 1 : 0, id),
+    setProjectRequireSigned: (id: string, on: boolean) => void s.setProjectRequireSigned.run(on ? 1 : 0, id),
     // The secret that keys document hashes, made once per database: without it, a leaked hash can't be matched to a document.
     personKey: () => {
       s.setMeta.run('person_key', randomBytes(32).toString('hex'));
@@ -210,7 +213,7 @@ export function openDb(path: string) {
     // Switching currency resets the fees to that currency's defaults (100 CCD is not 100 EUR).
     setProjectCurrency: (id: string, currency: 'CCD' | 'EUR') => s.setProjectCurrency.run(currency, id),
     project: (id: string) =>
-      s.project.get(id) as { id: string; name: string; keep_account: string | null; admin_token_sha256: string | null; github_repo: string | null; fees: string | null; currency: 'CCD' | 'EUR'; require_id: number } | undefined,
+      s.project.get(id) as { id: string; name: string; keep_account: string | null; admin_token_sha256: string | null; github_repo: string | null; fees: string | null; currency: 'CCD' | 'EUR'; require_id: number; require_signed: number } | undefined,
     // Reputation counts only decisions from `projects` (omitted = all). The inbox passes its trusted projects plus the
     // one being submitted to, so a self-run project can't farm a reputation that counts anywhere else.
     recentDecisions: (account: string, limit: number, projects?: string[]) =>

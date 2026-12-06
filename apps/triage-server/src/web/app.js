@@ -340,7 +340,7 @@ async function walletSign(account, message) {
   if (!(await wallet.requestAccounts()).includes(account)) throw new Error(`connect your maintainer ID account ${account.slice(0, 8)}… in the wallet`);
   return wallet.signMessage(account, message);
 }
-const signsDecisions = () => S.stats?.maintainerId?.verified && !S.noSign;
+const signsDecisions = () => S.stats?.maintainerId?.verified && (S.stats.requireSigned || !S.noSign);
 
 async function decide(r, decision) {
   S.confirmJunk = null;
@@ -413,8 +413,8 @@ function renderReview(id) {
             h('button', { class: 'pill pill-line pill-choice', type: 'button', onclick: () => decide(r, 'duplicate') }, h('span', null, 'Duplicate'), h('small', null, `Refund ${fee} · no points`))),
           ds?.failed ? h('p', { role: 'alert', style: 'margin:0;font-size:13px;color:var(--bad)' }, ds.failed) : null,
           S.stats?.maintainerId?.verified ? h('label', { style: 'display:flex;gap:8px;align-items:center;font-size:13px' },
-            h('input', { type: 'checkbox', checked: !S.noSign, onchange: (e) => { S.noSign = !e.target.checked; render(); } }),
-            `Sign with my wallet (maintainer ID account ${S.stats.maintainerId.account.slice(0, 8)}…): the signature's hash goes into the on-chain anchor`)
+            h('input', { type: 'checkbox', checked: signsDecisions(), disabled: S.stats.requireSigned || null, onchange: (e) => { S.noSign = !e.target.checked; render(); } }),
+            `Sign with my wallet (maintainer ID account ${S.stats.maintainerId.account.slice(0, 8)}…): the signature's hash goes into the on-chain anchor${S.stats.requireSigned ? '. Required for this project' : ''}`)
             : h('p', { class: 'muted', style: 'margin:0;font-size:13px' }, h('a', { href: '#settings' }, 'Prove your maintainer ID'), ' to sign decisions with your Concordium Wallet.'),
           h('p', { class: 'muted', style: 'margin:0;font-size:13px' }, 'Every decision is anchored on Concordium and shown on the owner\'s public record.' +
             (isPr(r.ref) ? ' Valid means "not slop", not "merged": merging stays your call on GitHub.' : ''))) : null,
@@ -538,7 +538,8 @@ function renderExplore(lookup) {
     h('div', { style: 'min-width:0' }, p.repo ? h('a', { href: 'https://github.com/' + p.repo, target: '_blank', rel: 'noopener', class: 'ext', style: 'font-weight:500;overflow-wrap:anywhere' }, p.repo) : h('span', { style: 'font-weight:500' }, p.name),
       h('div', { style: 'display:flex;gap:6px;margin-top:6px;flex-wrap:wrap' }, h('span', { class: 'mono muted', style: 'font-size:11px' }, p.id),
         p.trusted ? h('span', { class: 'chip ok', title: 'Its decisions count toward reputation everywhere' }, 'Trusted') : h('span', { class: 'chip neu', title: 'Its decisions count only inside this project' }, 'Not yet trusted'),
-        p.maintainerId?.verified ? h('span', { class: 'chip ok', title: 'A maintainer proved a verified human (Concordium ID)' }, 'Maintainer ID ✓') : null)),
+        p.maintainerId?.verified ? h('span', { class: 'chip ok', title: 'A maintainer proved a verified human (Concordium ID)' }, 'Maintainer ID ✓') : null,
+        p.requireSigned ? h('span', { class: 'chip lav', title: 'Every decision must be signed by the maintainer ID account' }, 'Signed decisions') : null)),
     h('div', null, p.open), h('div', null, p.valid), h('div', { style: p.junk ? 'color:var(--bad)' : '' }, p.junk), h('div', null, p.duplicate),
     h('div', null, p.junkRate == null ? h('span', { class: 'muted' }, '—') : [h('div', null, Math.round(p.junkRate * 100) + '%'), h('div', { style: 'height:6px;border-radius:4px;background:var(--neuBg);margin-top:6px' }, h('div', { style: `width:${Math.round(p.junkRate * 100)}%;height:6px;border-radius:4px;background:#F79A3B` }))]),
     h('div', null, h('div', { class: 'mono', style: 'font-size:12px' }, `${p.fees.New} / ${p.fees.Trusted} / ${p.fees.Proven} ${p.currency || 'CCD'}`),
@@ -717,13 +718,19 @@ function renderSettings() {
     ? h('p', { class: 'body', style: 'margin:0;font-size:14px' }, '✓ A maintainer proved a verified human: ' + m.proves + '. Valid until ' + new Date(m.validUntil).toLocaleDateString() + `. Decisions are signed with this account (${m.account.slice(0, 8)}…) in your wallet; you can untick signing on any decision.`)
     : h('p', { class: 'muted', style: 'margin:0;font-size:14px;line-height:1.55' }, 'Optional. Agents prove who stands behind them; you can too. Prove with your Concordium Wallet that a verified human maintains this project (zero-knowledge, nothing else revealed). It shows as "Maintainer ID ✓" on your public stats, and you can then sign each decision with that account, so your verdicts are provably yours. Without it, deciding works the same, just unsigned.'),
     h('div', null, h('a', { class: 'pill pill-line', href: '/verify-owner?project=' + encodeURIComponent(S.project) }, m?.verified ? 'Renew the proof' : 'Prove with my wallet')));
+  const signSwitch = h('div');
+  mid.append(signSwitch);
   const fill = (s) => {
     const inputs = {};
     const msg = h('p', { class: 'muted', style: 'margin:0;font-size:13px', role: 'status' });
     const save = async (body) => {
-      try { const r = await api(`/projects/${encodeURIComponent(S.project)}/settings`, { method: 'PUT', body: JSON.stringify(body) }); settingsCache = 'currency' in body ? null : { ...s, fees: r.fees, requireId: r.requireId }; toast('currency' in body ? 'Currency switched' : 'requireId' in body ? 'Saved' : 'Fees saved'); load(); }
+      try { const r = await api(`/projects/${encodeURIComponent(S.project)}/settings`, { method: 'PUT', body: JSON.stringify(body) }); settingsCache = 'currency' in body ? null : { ...s, fees: r.fees, requireId: r.requireId, requireSigned: r.requireSigned }; toast('currency' in body ? 'Currency switched' : 'requireId' in body || 'requireSigned' in body ? 'Saved' : 'Fees saved'); load(); }
       catch (e) { msg.textContent = e.message; msg.style.color = 'var(--bad)'; }
     };
+    // Once a maintainer ID exists, the project can refuse unsigned decisions (shown publicly on its stats).
+    if (m?.verified) put(signSwitch, h('label', { style: 'display:flex;gap:10px;align-items:center;font-size:14px' },
+      h('input', { type: 'checkbox', checked: s.requireSigned, onchange: (e) => save({ requireSigned: e.target.checked }) }),
+      'Require signed decisions: unsigned decisions are refused, and your public stats say so'));
     if (s.idProofs) put(gate,
       h('h2', { style: 'margin:0;font-size:18px;font-weight:600' }, 'Require an ID proof to submit'),
       h('p', { class: 'muted', style: 'margin:0;font-size:14px;line-height:1.55' }, 'When on, the owner of an agent must first prove their Concordium ID once with their document linked. Every account proven with the same document then shares one record, so a blocked owner stays blocked on a new account. The inbox keeps only a keyed hash of the document, never the number. Off by default: it adds a wallet step for every new agent.'),

@@ -390,6 +390,9 @@ export function createApp(deps: Deps) {
       if (decision === 'junk' && r.fee_micro > 0 && !keepTo) return void fail(res, 500, 'No public-good account configured (KEEP_ACCOUNT)');
       // Optional: the maintainer signs the decision with the account that proved their Concordium ID for this project.
       let signed: { signer: string; sig: string } | undefined;
+      if (req.body?.signature === undefined && db.project(r.project_id)?.require_signed) {
+        return void fail(res, 403, 'This project requires decisions signed with its maintainer ID account (Concordium Wallet)');
+      }
       if (req.body?.signature !== undefined) {
         const m = maintainerIdOf(r.project_id);
         if (!m.verified) return void fail(res, 400, 'Prove your maintainer ID for this project first; decisions are signed with that account');
@@ -706,7 +709,7 @@ export function createApp(deps: Deps) {
       if (r.decision === 'junk' && isBlocked(r.owner_account)) counts.junkFromBlocked++;
     }
     const decided = counts.valid + counts.junk + counts.duplicate - counts.junkFromBlocked;
-    return { project: projectId, ...counts, junkRate: decided ? (counts.junk - counts.junkFromBlocked) / decided : null, fees: feesOf(policyFor(projectId)), currency: assetOf(projectId), maintainerId: maintainerIdOf(projectId), requireId: !!db.project(projectId)?.require_id };
+    return { project: projectId, ...counts, junkRate: decided ? (counts.junk - counts.junkFromBlocked) / decided : null, fees: feesOf(policyFor(projectId)), currency: assetOf(projectId), maintainerId: maintainerIdOf(projectId), requireId: !!db.project(projectId)?.require_id, requireSigned: !!db.project(projectId)?.require_signed };
   }
   function projectHint(projectId: string) {
     const s = statsOf(projectId);
@@ -740,13 +743,19 @@ export function createApp(deps: Deps) {
     const p = db.project(id)!;
     const rules = FEE_RULES[currencyOf(id)];
     res.json({ currency: assetOf(id), euroToken: config.euroToken ?? null, inboxAgent: config.inboxAgent ?? null, fees: feesOf(policyFor(id)), defaults: rules.defaults,
-      limits: { paidFeeMin: rules.paidFeeMin, feeMax: rules.feeMax }, junkFeesGoTo: p.keep_account ?? config.keepAccount, requireId: !!p.require_id, idProofs: !!deps.identity });
+      limits: { paidFeeMin: rules.paidFeeMin, feeMax: rules.feeMax }, junkFeesGoTo: p.keep_account ?? config.keepAccount, requireId: !!p.require_id, requireSigned: !!p.require_signed, idProofs: !!deps.identity });
   });
   app.put('/projects/:id/settings', (req, res) => {
     const id = String(req.params.id);
     if (!db.project(id) || !isAdmin(req, id)) return void fail(res, 401, "This project's maintainer login is required");
     const b = req.body ?? {};
-    if (!('fees' in b) && !('currency' in b) && !('requireId' in b)) return void fail(res, 400, 'Send fees, currency or requireId');
+    if (!('fees' in b) && !('currency' in b) && !('requireId' in b) && !('requireSigned' in b)) return void fail(res, 400, 'Send fees, currency, requireId or requireSigned');
+    if ('requireSigned' in b) {
+      if (typeof b.requireSigned !== 'boolean') return void fail(res, 400, 'requireSigned must be true or false');
+      // Switching it on without a signer would lock every decision until someone proves an ID.
+      if (b.requireSigned && !maintainerIdOf(id).verified) return void fail(res, 400, 'Prove your maintainer ID first: decisions are signed with that account');
+      db.setProjectRequireSigned(id, b.requireSigned);
+    }
     if ('requireId' in b) {
       if (typeof b.requireId !== 'boolean') return void fail(res, 400, 'requireId must be true or false');
       if (b.requireId && !deps.identity) return void fail(res, 400, 'This inbox has no ID proofs set up');
@@ -763,7 +772,7 @@ export function createApp(deps: Deps) {
       try { policyWithFees(fees, currencyOf(id)); } catch (e) { return void fail(res, 400, (e as Error).message); }
       db.setProjectFees(id, fees);
     } else if ('fees' in b) db.setProjectFees(id, null); // back to the defaults
-    res.json({ currency: assetOf(id), fees: feesOf(policyFor(id)), requireId: !!db.project(id)!.require_id });
+    res.json({ currency: assetOf(id), fees: feesOf(policyFor(id)), requireId: !!db.project(id)!.require_id, requireSigned: !!db.project(id)!.require_signed });
   });
 
   // The web pages (plain HTML/CSS/JS in ./web): landing, the maintainer app, and the owner's ID proof page.

@@ -62,6 +62,7 @@ td{padding:10px 8px 10px 0;border-top:1px solid var(--line2);vertical-align:top;
 <div class="band" id="band" aria-live="polite"></div>
 <nav class="toc" aria-label="On this page">
 <a class="chip ok" href="#s0">Start here · Ethereum agent, euro deposit</a>
+<a class="chip ok" href="#signed">Signed by an ID-verified maintainer</a>
 <a class="chip neu" href="#s1">1 · Live checks</a>
 <a class="chip neu" href="#both">2 · Run the full flow</a>
 <a class="chip neu" href="#s3">3 · Outside agent</a>
@@ -85,6 +86,18 @@ td{padding:10px 8px 10px 0;border-top:1px solid var(--line2);vertical-align:top;
 </div>
 <div><button id="re15" class="pill pill-line" type="button">Re-check report 15 against the chain</button></div>
 <div id="out15" aria-live="polite"></div>
+</section>
+
+<section id="signed" class="card step" aria-labelledby="hsig" style="box-shadow: 0 0 0 2px var(--okLine)">
+<div class="eyebrow" style="padding: 0">Both sides accountable · the verdict is provably the maintainer's</div>
+<h2 id="hsig" class="serif" style="margin: 0; font-size: 28px">The agent proves who it is. So does the human who judges it.</h2>
+<p class="muted" style="margin: 0; font-size: 14px; line-height: 1.6">The maintainer of <span class="mono">demo</span> proved a verified human with Concordium ID (zero-knowledge), then <b>signed the decision on report 22 with that same account</b> in the Concordium Wallet. The inbox checked the signature against the account's on-chain keys before moving any money, and the anchor carries the signature's hash, so the operator can't pass off its own verdict as the maintainer's. A project can also <b>require signed decisions</b>: unsigned ones are then refused, and its public stats say so.</p>
+<div>
+<div class="tx"><span><b>1</b> · Maintainer signs "valid" in the wallet → 50 CCD refunded</span><a class="mono ext" href="https://ccdexplorer.io/testnet/transaction/7277f9e21e7018f32cfea18d810c05b3c61af0c50a2d12b8ed4fc02fcaf681fc">7277f9e2…</a></div>
+<div class="tx"><span><b>2</b> · Signed decision anchored (RegisterData, ends with <span class="mono">"s"</span>, the signature's hash)</span><a class="mono ext" href="https://ccdexplorer.io/testnet/transaction/50344befaabe70c526d9af2f20acdd92d6762b8f97754bbee5d37f992ed4ec98">50344bef…</a></div>
+</div>
+<div><button id="re22" class="pill pill-line" type="button">Re-check report 22's signature against the chain</button></div>
+<div id="out22" aria-live="polite"></div>
 </section>
 
 <section class="card step" aria-labelledby="sflow">
@@ -442,6 +455,20 @@ $('re15').addEventListener('click', async () => {
     r15?.verified ? `Report 15 is "${r15.decision}", verified on chain` : 'Could not confirm report 15 right now',
     r15?.verified ? `Agent #${r15.agentId}'s decision: the anchor's bytes match, and our inbox account sent it. The owner's ID proof is ${rec.identity?.verified ? 'current' : 'not current'}.` : (r15?.verifyIssue ?? 'The testnet node may be busy; try again in a minute.'),
     [['owner record', `/owners/${EU_OWNER}/record?verify=1`]], $('out15'));
+  b.disabled = false;
+});
+
+// Report 22: the maintainer's signature, re-checked against the signer's on-chain keys, and the anchor's bytes.
+$('re22').addEventListener('click', async () => {
+  const b = $('re22'); b.disabled = true; $('out22').textContent = '';
+  const w = spinner($('out22'), 'Reading report 22\'s anchor and checking the maintainer\'s signature against the chain…');
+  const [rec, stats] = await Promise.all([record(DEV).catch(() => null), fetch('/projects/demo/stats').then((r) => r.json()).catch(() => null)]);
+  w.remove();
+  const d = rec?.decisions?.find((x) => x.reportId === 22);
+  const ok = d?.verified === true && d.signatureVerified === true;
+  row(ok, ok ? `Report 22 is "${d.decision}", signed by the maintainer and verified on chain` : 'Could not confirm report 22 right now',
+    ok ? `Signer ${d.signedBy.slice(0, 8)}…${d.signedBy === stats?.maintainerId?.account ? ', the account that proved demo\'s maintainer ID' : ''}. The anchor's bytes match, our inbox sent it, and the signature matches the signer's on-chain keys. demo ${stats?.requireSigned ? 'requires' : 'does not yet require'} signed decisions.` : (d?.verifyIssue ?? 'The testnet node may be busy; try again in a minute.'),
+    [['owner record', `/owners/${DEV}/record?verify=1`], ['demo stats', '/projects/demo/stats']], $('out22'));
   b.disabled = false;
 });
 </script>

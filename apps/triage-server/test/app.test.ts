@@ -1079,6 +1079,24 @@ test('signed decisions: only the project\'s ID-proven maintainer account can sig
   assert.equal(d.signatureVerified, true);
 });
 
+test('require signed decisions: needs a maintainer ID to switch on; then unsigned decisions are refused, signed ones go through', async () => {
+  const post = (path: string, body: object) => fetch(base + path, { method: 'POST', headers: admin, body: JSON.stringify(body) });
+  const put = (body: object) => fetch(`${base}/projects/demo/settings`, { method: 'PUT', headers: admin, body: JSON.stringify(body) });
+  assert.equal((await put({ requireSigned: true })).status, 400, 'no maintainer ID yet');
+  const maria = '3mariaAccount';
+  const { challenge } = await (await post('/projects/demo/identity/challenge', {})).json();
+  await post('/projects/demo/identity', { challenge, account: maria, presentation: `proof-of:${maria}:${challenge}` });
+  assert.equal((await put({ requireSigned: 'yes' })).status, 400);
+  assert.equal((await put({ requireSigned: true })).status, 200);
+  assert.equal((await (await fetch(`${base}/projects/demo/stats`)).json()).requireSigned, true, 'public');
+  const id = await paidReport();
+  assert.equal((await decide(id, 'valid')).status, 403);
+  assert.equal(db.report(id)!.status, 'IN_QUEUE', 'nothing saved or paid');
+  const msg = (await (await fetch(`${base}/projects/demo/reports`, { headers: admin })).json()).reports.find((r: any) => r.id === id).decisionMessages.valid;
+  assert.equal((await post(`/reports/${id}/decision`, { decision: 'valid', signature: { by: maria, msg } })).status, 200);
+  assert.equal(db.report(id)!.decision_signer, maria);
+});
+
 test('signed decisions: the longest real anchor (GitHub project, duplicate, big ids) still fits 256 bytes', () => {
   const bytes = anchorBytes({ id: 9_999_999, project_id: 'gh-14788208770', agent_id: 99_999, owner_account: '4pC3jtiShoEMVWZUTheN4xcNdbUHpoKZCPN9jAjib9ciaBjins', decision: 'duplicate', content_hash: 'f'.repeat(64), decision_signer: '4pC3jtiShoEMVWZUTheN4xcNdbUHpoKZCPN9jAjib9ciaBjins', decision_sig: '{"0":{"0":"' + 'a'.repeat(128) + '"}}' });
   assert.ok(bytes.length <= 256, `${bytes.length} bytes`);
