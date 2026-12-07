@@ -1272,7 +1272,7 @@ test('escrow: the fee goes into the contract, only the maintainer\'s on-chain de
       },
       readDecision: async (h) => decisions.get(h) ?? null,
       decideSchema: async () => 'c2NoZW1h',
-      settled: async () => settledOnChain,
+      deposit: async () => ({ owner: '4euPK8NZGKNWJrn5XkqwT8WPatB6HZ4y3iLNPsNK9tGSr1kYtk', settled: settledOnChain }),
       fund: async () => CONTRACT_FUND,
     },
   };
@@ -1308,6 +1308,8 @@ test('escrow: the fee goes into the contract, only the maintainer\'s on-chain de
   assert.equal(r.payout_to, CONTRACT_FUND, 'junk is recorded as going where the contract sent it, its own fund');
   assert.equal(sent.filter((s) => s.kind === 'transfer').length, 0, 'the inbox account sent no money: the contract did');
   assert.equal(sent.filter((s) => s.kind === 'anchor').length, 1, 'still anchored for the reputation record');
+  const rec = await (await fetch(`${url}/owners/${OWNER}/record?verify=1`)).json();
+  assert.equal(rec.decisions.find((x: any) => x.reportId === id).escrowRefundsPayer, true, 'the contract refunds the account that paid');
 
   // No decision for 30 days: the refund goes through the contract's refund_expired, not from the inbox account.
   settleReply = { ...settleReply, transaction: 'b'.repeat(64) };
@@ -1356,7 +1358,7 @@ test('escrow: a maintainer with a proven ID turns it on once; the inbox register
       },
       readDecision: async () => null,
       decideSchema: async () => 'c2NoZW1h',
-      settled: async () => settledOnChain,
+      deposit: async () => ({ owner: '4euPK8NZGKNWJrn5XkqwT8WPatB6HZ4y3iLNPsNK9tGSr1kYtk', settled: settledOnChain }),
       fund: async () => CONTRACT_FUND,
     },
   };

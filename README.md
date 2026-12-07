@@ -323,9 +323,24 @@ shows `"signedBy": "4ZGdxh…oQUP"`, `"verified": true` and `"signatureVerified"
 | Signed decision anchored (RegisterData, with `"s"`) | [`50344bef…`](https://ccdexplorer.io/testnet/transaction/50344befaabe70c526d9af2f20acdd92d6762b8f97754bbee5d37f992ed4ec98) |
 
 **Fee held by a contract, released only by the maintainer:** report 25 (Dev's agent, 50 CCD, Trusted tier). The fee
-sat in the [escrow contract `<13286,0>`](https://ccdexplorer.io/testnet/instance/13286/0) (verifiable build,
+sat in the [escrow contract `<13286,0>`](https://ccdexplorer.io/testnet/instance/13286/0) (source:
 [`contracts/escrow`](contracts/escrow/src/lib.rs)) until the project's registered maintainer called `decide` from their
-own wallet; the contract itself paid the refund. The inbox's operator had no way to release it.
+own wallet; the contract itself paid the refund. The inbox's operator had no way to release it. The contract's own
+deposit record names the account that paid over x402 (`?verify=1` shows `"escrowRefundsPayer": true`), so a refund
+can only go back to the payer.
+
+**Check that this code is what's on chain.** The contract runs module
+[`93fd0019…`](https://ccdexplorer.io/testnet/module/93fd001936aa98dff2fe9b0498905910cd089df9181573ca00efceb1cabcaff2),
+built reproducibly in Concordium's `verifiable-sc-wasm32v1` image. The module file and the exact source archive are in
+[`contracts/escrow/release`](contracts/escrow/release); with Docker running:
+
+```bash
+cd contracts/escrow && cargo concordium verify-build --module release/module.wasm.v1 --source release/module.wasm.v1.tar
+# → Source and module match.
+```
+
+(CCDExplorer shows the module as "Unverifiable" only because we didn't embed a download link for the source; the build
+info, including the archive hash `ffb7fbca…`, is in the module.)
 
 | Step | Transaction |
 |---|---|
@@ -397,7 +412,9 @@ energy, about 428 CCD per EUR), so these are mainnet costs too.
 2. **Token:** already EURQ on testnet; on mainnet it is the same token id on the other network (`EURO_TOKEN`).
 3. **Registry and facilitator:** use the mainnet Agent Registry (CIS-8004 / CIS-8) and a mainnet x402 facilitator.
 4. **Custody:** CCD fees already sit in the escrow contract; move EURQ fees (and the one-block hop through the inbox
-   account) to Protocol-Level Locks once they are on mainnet (below).
+   account) to Protocol-Level Locks once they are on mainnet (below). Before mainnet, the escrow's maintainer handoff
+   becomes two-step (the current maintainer proposes, the new account accepts), so one stolen key can't hand a project
+   to an attacker in a single transaction.
 5. **Roles:** the public-good fund becomes a foundation's published address, and the operator, maintainers and
    agents are different people.
 6. **Pilot:** 2–3 open-source projects that already get AI-written security reports, plus one company bug bounty

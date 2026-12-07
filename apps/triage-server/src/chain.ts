@@ -60,7 +60,7 @@ export interface EscrowChain {
   readDecision(txHash: string, waitMs?: number): Promise<{ sender: string; report: number; decision: EscrowDecision } | null>;
   maintainer(project: string): Promise<string | null>; // the account the contract lets decide this project's reports
   decideSchema(): Promise<string>; // base64 parameter schema of `decide`, for the wallet
-  settled(report: number): Promise<EscrowDecision | null | undefined>; // null: open; undefined: never deposited
+  deposit(report: number): Promise<{ owner: string; settled: EscrowDecision | null } | undefined>; // undefined: never deposited
   fund(): Promise<string>; // where the contract sends junk fees
 }
 export type EscrowDecision = 'valid' | 'junk' | 'duplicate' | 'expired';
@@ -75,10 +75,11 @@ export const escrowParams = {
   maintainer: (project: string) => str(project),
   setMaintainer: (project: string, account: string) => Buffer.concat([str(project), Buffer.from(AccountAddress.fromBase58(account).decodedAddress)]),
   // Option<Deposit>: tag, then project (u32 length + bytes), owner 32, amount u64, at u64, settled Option<Decision>.
-  readDeposit(b: Buffer): EscrowDecision | null | undefined {
+  readDeposit(b: Buffer): { owner: string; settled: EscrowDecision | null } | undefined {
     if (b[0] !== 1) return undefined;
-    const off = 5 + b.readUInt32LE(1) + 32 + 8 + 8;
-    return b[off] === 1 ? DECISIONS[b[off + 1]] : null;
+    const at = 5 + b.readUInt32LE(1);
+    const off = at + 32 + 8 + 8;
+    return { owner: AccountAddress.toBase58(AccountAddress.fromBuffer(b.subarray(at, at + 32))), settled: b[off] === 1 ? DECISIONS[b[off + 1]] : null };
   },
   // DecideParams = report u64 + decision enum tag (u8).
   readDecide(hex: string): { report: number; decision: EscrowDecision } | null {
@@ -242,8 +243,8 @@ function escrowChain(client: ConcordiumGRPCNodeClient, at: { index: number; subi
       return b[0] === 1 ? AccountAddress.toBase58(AccountAddress.fromBuffer(b.subarray(1, 33))) : null; // Option tag, then 32 bytes
     },
 
-    // How the contract settled a report: null = deposited and still open, undefined = no deposit for it.
-    async settled(report) {
+    // The contract's record of a report's fee: who it refunds, and how it was settled (null: still open).
+    async deposit(report) {
       const r: any = await client.invokeContract({ contract, method: ReceiveName.fromString('ari_escrow.view_deposit'), parameter: Parameter.fromBuffer(escrowParams.refund(report)) });
       if (r.tag !== 'success' || !r.returnValue) throw new Error('escrow view_deposit failed');
       return escrowParams.readDeposit(Buffer.from(ReturnValue.toBuffer(r.returnValue)));

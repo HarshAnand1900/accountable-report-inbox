@@ -742,6 +742,18 @@ export function createApp(deps: Deps) {
     return v;
   }
 
+  // True when the contract's deposit for this report names the account that paid over x402 (the inbox already requires
+  // that payer to be the signing owner). Null when the node didn't answer. A deposit's owner never changes: kept once true.
+  const depositChecks = new Set<number>();
+  async function escrowRefundsPayer(r: ReportRow): Promise<boolean | null> {
+    if (depositChecks.has(r.id)) return true;
+    const d = await chain.escrow!.deposit(r.id).catch(() => null);
+    if (d === null) return null;
+    const ok = !!d && d.owner === r.payer && r.payer === r.owner_account;
+    if (ok) depositChecks.add(r.id);
+    return ok;
+  }
+
   app.get('/owners/:account/record', async (req, res) => {
     const account = String(req.params.account);
     const { record, tier, earnedTier, idNeeded, fee } = feeFor(account); // counts and tier: trusted projects only
@@ -760,6 +772,8 @@ export function createApp(deps: Deps) {
     for (const [i, r] of rows.entries()) {
       const { verified, issue, signatureVerified } = await checkAnchor(r);
       Object.assign(decisions[i], { verified, verifyIssue: issue, signatureVerified });
+      // Escrow: the inbox wrote the deposit, so show from the contract itself that it refunds the account that paid.
+      if (r.escrow_tx && chain.escrow) decisions[i].escrowRefundsPayer = await escrowRefundsPayer(r);
       if (!trusted.includes(r.project_id)) continue;
       if (verified) onChain[r.decision as keyof typeof onChain]++;
       else if (verified === false) onChain.unverified++;
