@@ -1314,3 +1314,48 @@ test('escrow: the fee goes into the contract, only the maintainer\'s on-chain de
   assert.equal(db.report(id2)!.payout_tx, refund!.hash);
   assert.equal(sent.filter((s) => s.kind === 'transfer').length, 0);
 });
+
+test('escrow: a maintainer with a proven ID turns it on once; the inbox registers that account; agents see it in the 402', async () => {
+  const MAINT = '4ZGdxhTby491hHF6GPNbyUtyQLd1R6U5cr1Mp3iiDKNJneoQUP'; // a real address: set_maintainer encodes it as 32 bytes
+  const registered = new Map<string, string>();
+  const calls: { entry: string; param: string }[] = [];
+  const escrowChain: Chain = {
+    ...fakeChain,
+    txState: async (h) => (h.startsWith('e7') ? 'finalized' : fakeChain.txState(h)),
+    escrow: {
+      address: { index: 9001, subindex: 0 },
+      maintainer: async (p) => registered.get(p) ?? null,
+      prepare: async (entry, param) => {
+        const hash = 'e7' + (calls.length + 1).toString(16).padStart(62, '0');
+        return { hash, submit: async () => { calls.push({ entry, param: Buffer.from(param).toString('hex') }); registered.set('demo', MAINT); } };
+      },
+      readDecision: async () => null,
+      decideSchema: async () => 'c2NoZW1h',
+    },
+  };
+  const made = createApp({ ...lastDeps, chain: escrowChain });
+  const srv = made.app.listen(0);
+  servers.push(srv);
+  await new Promise((r) => srv.once('listening', r));
+  const url = `http://127.0.0.1:${(srv.address() as AddressInfo).port}`;
+  const turnOn = (headers: object) => fetch(`${url}/projects/demo/escrow`, { method: 'POST', headers: headers as any }).then(async (r) => ({ status: r.status, body: await r.json() }));
+  const fee402 = async () => {
+    const s = submission();
+    return (await (await fetch(`${url}/projects/demo/reports`, { method: 'POST', headers: { 'Content-Type': 'application/json', 'X-Report-Signature': sign(s) }, body: JSON.stringify(s) })).json()).escrow;
+  };
+
+  assert.equal((await turnOn({})).status, 401, 'maintainer login required');
+  db.setProjectIdentity('demo', MAINT, null, 0, 'doc', clock - 40 * 24 * 60 * 60_000);
+  assert.equal((await turnOn(admin)).status, 400, 'an expired maintainer ID is not enough');
+  assert.equal(await fee402(), false, 'before: the 402 says the fee is not escrowed');
+  db.setProjectIdentity('demo', MAINT, null, 0, 'doc', clock);
+  const on = await turnOn(admin);
+  assert.equal(on.status, 200, JSON.stringify(on.body));
+  assert.equal(on.body.escrow.maintainer, MAINT);
+  assert.deepEqual(calls, [{ entry: 'set_maintainer', param: escrowParams.setMaintainer('demo', MAINT).toString('hex') }]);
+  assert.equal((await turnOn(admin)).status, 409, 'once only: the contract has no unregister');
+  assert.equal(calls.length, 1, 'no second transaction');
+  assert.equal(await fee402(), true, 'after: agents are told before paying that the fee goes into escrow');
+  const settings = await (await fetch(`${url}/projects/demo/settings`, { headers: admin })).json();
+  assert.equal(settings.escrow.maintainer, MAINT);
+});

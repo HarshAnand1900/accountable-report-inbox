@@ -62,6 +62,11 @@ allow-list), but on testnet fewer agents hold EURQ than CCD, so CCD still reache
 **Where junk fees go** is shown in Settings but can't be changed. That's on purpose: no maintainer can send junk fees to
 themselves.
 
+**Hold fees in escrow (optional).** Off by default: the inbox holds each fee and you decide with one click. Turn it on
+in Settings (after proving your maintainer ID) and CCD fees wait in a smart contract that only your maintainer ID
+account can release: each Valid / Junk / Duplicate becomes a transaction in your Concordium Wallet (a little gas). Not
+even the inbox's operator can move them. It is permanent, and agents see in the 402 whether their fee goes into escrow.
+
 ## 4. Review reports
 
 The **Queue** shows open reports first, with the most trusted agent owners on top, so the reports most likely to be

@@ -186,7 +186,7 @@ the maintainer still merges on GitHub, and valid means "not slop", not "merged".
 **Is a report public?** No. Only the project's maintainers read it. The chain holds a fingerprint (hash) of it and the
 verdict, never the text. Public records show counts and verdicts only.
 
-**Who holds the fee while a report waits?** For CCD fees on a project with a registered maintainer: our **escrow
+**Who holds the fee while a report waits?** Each project picks. **Off** (default): the inbox account holds it and pays it out on a one-click decision, so a maintainer needs no wallet. **On** (Settings → "Turn on escrow", after proving a maintainer ID; permanent): for CCD fees, our **escrow
 smart contract** ([`contracts/escrow`](contracts/escrow/src/lib.rs)), not us. x402 pays the inbox, and the inbox moves
 the fee into the contract right away (one block). After that:
 - only the project's maintainer account can release it, with its own `decide` transaction from the Concordium Wallet;

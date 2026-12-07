@@ -60,7 +60,7 @@ export async function verifyAnchor(
   return { verified: true, issue: signatureVerified ? null : "the maintainer's signature could not be confirmed (node busy or keys changed); try again", signatureVerified };
 }
 
-async function waitFinal(chain: Chain, hash: string, waitMs: number): Promise<'finalized' | 'failed' | 'pending' | 'unknown'> {
+export async function waitFinal(chain: Chain, hash: string, waitMs: number): Promise<'finalized' | 'failed' | 'pending' | 'unknown'> {
   const deadline = Date.now() + waitMs;
   for (;;) {
     const state = await chain.txState(hash);

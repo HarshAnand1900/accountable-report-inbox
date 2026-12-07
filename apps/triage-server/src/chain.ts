@@ -54,7 +54,7 @@ export interface Chain {
 // The `ari_escrow` contract (contracts/escrow): holds CCD fees; only the project's maintainer releases them.
 export interface EscrowChain {
   address: { index: number; subindex: number };
-  prepare(entry: 'deposit' | 'refund_expired', param: Uint8Array, microCcd?: number): Promise<PreparedTx>;
+  prepare(entry: 'deposit' | 'refund_expired' | 'set_maintainer', param: Uint8Array, microCcd?: number): Promise<PreparedTx>;
   // A finalized, successful `decide` call on this contract: who sent it, for which report, which decision. Null if it
   // isn't one (or didn't finalize within waitMs).
   readDecision(txHash: string, waitMs?: number): Promise<{ sender: string; report: number; decision: EscrowDecision } | null>;
@@ -71,6 +71,7 @@ export const escrowParams = {
   deposit: (report: number, project: string, owner: string) => Buffer.concat([u64(report), str(project), Buffer.from(AccountAddress.fromBase58(owner).decodedAddress)]),
   refund: (report: number) => u64(report),
   maintainer: (project: string) => str(project),
+  setMaintainer: (project: string, account: string) => Buffer.concat([str(project), Buffer.from(AccountAddress.fromBase58(account).decodedAddress)]),
   // DecideParams = report u64 + decision enum tag (u8).
   readDecide(hex: string): { report: number; decision: EscrowDecision } | null {
     const b = Buffer.from(hex, 'hex');

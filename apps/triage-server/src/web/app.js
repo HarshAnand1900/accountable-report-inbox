@@ -740,7 +740,8 @@ function renderSettings() {
     : h('p', { class: 'muted', style: 'margin:0;font-size:14px;line-height:1.55' }, 'Optional. Agents prove who stands behind them; you can too. Prove with your Concordium Wallet that a verified human maintains this project (zero-knowledge, nothing else revealed). It shows as "Maintainer ID ✓" on your public stats, and you can then sign each decision with that account, so your verdicts are provably yours. Without it, deciding works the same, just unsigned.'),
     h('div', null, h('a', { class: 'pill pill-line', href: '/verify-owner?project=' + encodeURIComponent(S.project) }, m?.verified ? 'Renew the proof' : 'Prove with my wallet')));
   const signSwitch = h('div');
-  mid.append(signSwitch);
+  const escrowBox = h('div', { style: 'display:flex;flex-direction:column;gap:8px;border-top:1px solid var(--line);padding-top:14px' });
+  mid.append(signSwitch, escrowBox);
   const fill = (s) => {
     const inputs = {};
     const msg = h('p', { class: 'muted', style: 'margin:0;font-size:13px', role: 'status' });
@@ -752,6 +753,24 @@ function renderSettings() {
     if (m?.verified) put(signSwitch, h('label', { style: 'display:flex;gap:10px;align-items:center;font-size:14px' },
       h('input', { type: 'checkbox', checked: s.requireSigned, onchange: (e) => save({ requireSigned: e.target.checked }) }),
       'Require signed decisions: unsigned decisions are refused, and your public stats say so'));
+    // Escrow: one way. The inbox registers the maintainer ID account in the contract; from then on only that account
+    // can release this project's CCD fees (each decision is a wallet transaction).
+    if (!s.escrow) escrowBox.remove();
+    else if (s.escrow.maintainer) put(escrowBox, h('strong', { style: 'font-size:15px' }, '✓ Fees are held in the escrow contract'),
+      h('p', { class: 'muted', style: 'margin:0;font-size:14px;line-height:1.55' }, `CCD fees wait in contract <${s.escrow.contract.index},${s.escrow.contract.subindex}>. Only ${s.escrow.maintainer.slice(0, 8)}… can release them: each decision is a transaction from that account in your wallet (a little gas). Not even the inbox’s operator can move them. This is permanent; only that account can hand the role on.`));
+    else {
+      const note = h('p', { class: 'muted', style: 'margin:0;font-size:13px', role: 'status' });
+      const go = async (e) => {
+        if (!confirm(`Hold this project’s CCD fees in the escrow contract? Only your maintainer ID account (${m.account.slice(0, 8)}…) will be able to release them, and every decision becomes a wallet transaction. This can’t be turned off.`)) return;
+        e.target.disabled = true; note.style.color = ''; note.textContent = 'Registering you in the contract on chain (about 20 seconds)…';
+        try { await api(`/projects/${encodeURIComponent(S.project)}/escrow`, { method: 'POST' }); settingsCache = null; toast('Escrow is on'); load(); }
+        catch (err) { e.target.disabled = false; note.textContent = err.message; note.style.color = 'var(--bad)'; }
+      };
+      put(escrowBox, h('strong', { style: 'font-size:15px' }, 'Hold fees in escrow (optional)'),
+        h('p', { class: 'muted', style: 'margin:0;font-size:14px;line-height:1.55' }, 'Off: the inbox holds each fee and refunds it when you decide (one click). On: fees wait in a smart contract and only your maintainer ID account can release them, with a wallet transaction per decision. Agents see which before they pay. CCD fees only; permanent once on.'),
+        m?.verified ? h('div', null, h('button', { class: 'pill pill-dark', type: 'button', onclick: go }, 'Turn on escrow')) : h('p', { class: 'muted', style: 'margin:0;font-size:13px' }, 'Prove your maintainer ID above first: that account becomes the only one that can release fees.'),
+        note);
+    }
     if (s.idProofs) put(gate,
       h('h2', { style: 'margin:0;font-size:18px;font-weight:600' }, 'Require an ID proof to submit'),
       h('p', { class: 'muted', style: 'margin:0;font-size:14px;line-height:1.55' }, 'When on, the owner of an agent must first prove their Concordium ID once with their document linked. Every account proven with the same document then shares one record, so a blocked owner stays blocked on a new account. The inbox keeps only a keyed hash of the document, never the number. Off by default: it adds a wallet step for every new agent.'),

@@ -6,10 +6,10 @@ import { fileURLToPath } from 'node:url';
 import { effectivePolicy, FEE_RULES, policyWithFees, tierFor, type Currency, type FeeSettings, type Tier } from '../../../packages/shared/policy.ts';
 import { verifyEvmSignature } from './evm.ts';
 import { AGENT_KEY, EVM_AGENT_KEY, LIMITS, reportHash, reportProblem, signedMessage, verifyAgentSignature, type Submission } from '../../../packages/shared/submission.ts';
-import type { Chain } from './chain.ts';
+import { escrowParams, type Chain } from './chain.ts';
 import type { Db, Decision, ReportRow } from './db.ts';
 import type { CheckBadge, OwnerOfKey } from './registry.ts';
-import { anchorBytes, decisionMessage, depositReport, finishReport, verifyAnchor } from './payouts.ts';
+import { anchorBytes, decisionMessage, depositReport, finishReport, verifyAnchor, waitFinal } from './payouts.ts';
 import { MIN_AGE, PERSON_ATTRIBUTES, type Claim, type IdentityProofs } from './identity.ts';
 import { CREDENTIAL_TYPE, credentialDocs, type CredentialIssuer, type ReporterAttributes } from './credential.ts';
 
@@ -357,6 +357,7 @@ export function createApp(deps: Deps) {
         resource: { url: req.originalUrl, description: `Refundable review fee (${a.fee} ${a.asset})` },
         owner: ownerHint(req, a.sub.ownerAccount),
         project: projectHint(a.sub.projectId), // so an agent can refuse an inbox that marks most reports junk, before paying
+        escrow: a.escrow, // true: the fee goes into the escrow contract and only the project's maintainer can release it
         accepts: [requirements],
       });
     }
@@ -805,13 +806,14 @@ export function createApp(deps: Deps) {
 
   // Fee settings for a project's maintainer. The fund that receives junk fees is shown but can't be changed here, so
   // a maintainer can never route junk fees to themselves.
-  app.get('/projects/:id/settings', (req, res) => {
+  app.get('/projects/:id/settings', async (req, res) => {
     const id = String(req.params.id);
     if (!db.project(id) || !isAdmin(req, id)) return void fail(res, 401, "This project's maintainer login is required");
     const p = db.project(id)!;
     const rules = FEE_RULES[currencyOf(id)];
     res.json({ currency: assetOf(id), euroToken: config.euroToken ?? null, inboxAgent: config.inboxAgent ?? null, fees: feesOf(policyFor(id)), defaults: rules.defaults,
-      limits: { paidFeeMin: rules.paidFeeMin, feeMax: rules.feeMax }, junkFeesGoTo: p.keep_account ?? config.keepAccount, requireId: !!p.require_id, requireSigned: !!p.require_signed, idProofs: !!deps.identity });
+      limits: { paidFeeMin: rules.paidFeeMin, feeMax: rules.feeMax }, junkFeesGoTo: p.keep_account ?? config.keepAccount, requireId: !!p.require_id, requireSigned: !!p.require_signed, idProofs: !!deps.identity,
+      escrow: chain.escrow ? { contract: chain.escrow.address, maintainer: await escrowMaintainer(id) } : null });
   });
   app.put('/projects/:id/settings', (req, res) => {
     const id = String(req.params.id);
@@ -841,6 +843,33 @@ export function createApp(deps: Deps) {
       db.setProjectFees(id, fees);
     } else if ('fees' in b) db.setProjectFees(id, null); // back to the defaults
     res.json({ currency: assetOf(id), fees: feesOf(policyFor(id)), requireId: !!db.project(id)!.require_id, requireSigned: !!db.project(id)!.require_signed });
+  });
+
+  // Turn on escrow for a project: the inbox (the contract's operator, the only account allowed to register a project's
+  // first maintainer) registers the account that proved the project's maintainer ID. One way: the contract has no
+  // "unregister", and from then on only that account can release the project's CCD fees or hand the role on.
+  const registering = new Set<string>();
+  app.post('/projects/:id/escrow', async (req, res) => {
+    const id = String(req.params.id);
+    if (!db.project(id) || !isAdmin(req, id)) return void fail(res, 401, "This project's maintainer login is required");
+    if (!chain.escrow) return void fail(res, 404, 'This inbox has no escrow contract');
+    const m = maintainerIdOf(id);
+    if (!m.verified) return void fail(res, 400, 'Prove your maintainer ID first: its account becomes the only one that can release fees');
+    if (registering.has(id)) return void fail(res, 409, 'Escrow is already being turned on for this project');
+    registering.add(id);
+    try {
+      const current = await chain.escrow.maintainer(id).catch(() => undefined);
+      if (current === undefined) return void fail(res, 503, 'The chain did not answer; try again in a minute');
+      if (current) return void fail(res, 409, `Escrow is already on for this project (maintainer ${current})`);
+      const tx = await chain.escrow.prepare('set_maintainer', escrowParams.setMaintainer(id, m.account!));
+      const hash = (await tx.submit()) || tx.hash;
+      const state = await waitFinal(chain, hash, config.payoutWaitMs ?? 60_000);
+      maintainers.delete(id);
+      if (state !== 'finalized') return void fail(res, 502, `The registration did not finalize (${state}); check ${txLink(hash)} before trying again`);
+      res.json({ escrow: { contract: chain.escrow.address, maintainer: m.account }, transaction: txLink(hash) });
+    } finally {
+      registering.delete(id);
+    }
   });
 
   // The web pages (plain HTML/CSS/JS in ./web): landing, the maintainer app, and the owner's ID proof page.

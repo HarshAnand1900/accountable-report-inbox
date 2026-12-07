@@ -236,6 +236,8 @@ which becomes the contract's operator):
 ```bash
 node --env-file=.env apps/triage-server/src/deploy-escrow.ts deploy ~/module.wasm.v1
 # put the printed ESCROW_CONTRACT=<index,0> in .env, then register each project's maintainer account (once per project):
+# Maintainers normally turn escrow on themselves (Settings → Turn on escrow, POST /projects/:id/escrow).
+# For a token-only project you can also register by hand:
 node --env-file=.env apps/triage-server/src/deploy-escrow.ts maintainer demo <maintainer account>
 sudo systemctl restart report-inbox
 ```

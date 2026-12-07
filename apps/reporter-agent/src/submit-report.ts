@@ -133,7 +133,7 @@ async function send(report: Report, o: SubmitOptions, step: { paying: boolean })
         : `the fee would go to ${option.payTo}, which does not own the expected inbox agent #${o.inboxAgent}`);
     log(`inbox ${option.payTo} is badged agent #${inboxAgent}`);
   }
-  log(`tier ${firstBody.tier}: paying ${feeCcd} ${asset} to ${option.payTo} (gas paid by sponsor ${option.extra?.feePayer})`);
+  log(`tier ${firstBody.tier}: paying ${feeCcd} ${asset} to ${option.payTo} (gas paid by sponsor ${option.extra?.feePayer})${firstBody.escrow ? "; held in the escrow contract until the maintainer decides" : ""}`);
 
   // 4. Build and sign the payment (sent to the chain by the facilitator, not by us), then resend with it attached.
   const scheme = new ExactConcordiumScheme({ accountAddress: account, signer });
