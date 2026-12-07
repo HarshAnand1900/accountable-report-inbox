@@ -132,6 +132,26 @@ flowchart LR
   TA -- junk: keep --> PG[Public-good account<br/>fixed, not the maintainer's]
 ```
 
+Fees are paid in CCD or EURQ (a euro stablecoin, a Protocol-Level Token); each report is refunded in what it paid.
+
+**With escrow on** (optional per project, CCD fees only), the fee waits in the `ari_escrow` smart contract
+([`contracts/escrow`](../contracts/escrow/src/lib.rs), testnet `<13286,0>`) and only the maintainer's own wallet can
+release it:
+
+```mermaid
+flowchart LR
+  AG[Agent owner] -- fee over x402 --> TA[Inbox triage account]
+  TA -- deposit, one block later --> EC[ari_escrow contract]
+  MW[Maintainer's wallet] -- decide --> EC
+  EC -- valid / duplicate: refund --> AG
+  EC -- junk --> PG[Fund fixed at contract creation]
+  AN[Anyone, after 30 days] -- refund_expired --> EC
+```
+
+The contract has no withdraw: the inbox can deposit, never take out, decide, or take a project over. Honest limit:
+x402 pays an account, not a contract, so the fee sits in the inbox account for the one block before the deposit. The
+production fix is Protocol-Level Locks (the fee locked in the payer's own account).
+
 ## 6. Report lifecycle
 
 ```mermaid

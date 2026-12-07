@@ -78,8 +78,9 @@ export function createApp(deps: Deps) {
   const app = express();
   app.set('trust proxy', 'loopback'); // behind Caddy or a tunnel on this machine, req.ip is the real client address
   app.disable('x-powered-by');
-  app.use((_req, res, next) => {
+  app.use((req, res, next) => {
     res.set({ 'X-Content-Type-Options': 'nosniff', 'X-Frame-Options': 'DENY', 'Referrer-Policy': 'same-origin' });
+    if (req.secure) res.set('Strict-Transport-Security', 'max-age=15552000'); // only over HTTPS (Caddy in front)
     next();
   });
   deps.mountRaw?.(app);
@@ -127,14 +128,15 @@ export function createApp(deps: Deps) {
     }
     return run;
   }
-  // Who the escrow contract lets decide a project's reports (null: not registered, or no escrow). Cached 60 s; a node
-  // error counts as null, so the fee simply takes the normal path.
+  // Who the escrow contract lets decide a project's reports (null: not registered, or no escrow). Answers are cached
+  // 60 s; a node error is not cached and rejects, so a blip can't quietly send an escrow project's fees down the normal path.
   const maintainers = new Map<string, { at: number; account: Promise<string | null> }>();
   function escrowMaintainer(projectId: string): Promise<string | null> {
     if (!chain.escrow) return Promise.resolve(null);
     const hit = maintainers.get(projectId);
     if (hit && now() - hit.at < 60_000) return hit.account;
-    const account = chain.escrow.maintainer(projectId).catch(() => null);
+    const account = chain.escrow.maintainer(projectId);
+    account.catch(() => maintainers.delete(projectId));
     maintainers.set(projectId, { at: now(), account });
     return account;
   }
@@ -293,7 +295,9 @@ export function createApp(deps: Deps) {
 
     const asset = assetOf(sub.projectId);
     // CCD fees of projects whose maintainer is registered in the escrow contract go into it (EURQ: the contract holds CCD only).
-    const escrow = fee > 0 && asset === 'CCD' && (await escrowMaintainer(sub.projectId)) !== null;
+    let escrow = false;
+    try { escrow = fee > 0 && asset === 'CCD' && (await escrowMaintainer(sub.projectId)) !== null; }
+    catch { return stop(res, 503, 'The chain did not answer (escrow check); nothing was charged, try again in a minute'); }
     return { sub, agentId: badge.agentId, fee, asset, tier, idNeeded, signedVia: agentHeader ? 'cis8-agent-key' : 'account', escrow };
   }
 
@@ -415,7 +419,7 @@ export function createApp(deps: Deps) {
       const b = r.status === 'IN_QUEUE' ? await checkBadge(r.badge).catch(() => null) : undefined;
       const badgeNow = b === undefined ? undefined : b === null ? { checked: false } : { checked: true, valid: b.valid && b.ownerAccount === r.owner_account, issues: b.issues };
       const decisionMessages = r.status === 'IN_QUEUE' ? Object.fromEntries((['valid', 'junk', 'duplicate'] as const).map((d) => [d, decisionMessage(r, d)])) : undefined;
-      const escrow = r.escrow ? { deposit: txLink(r.escrow_tx), maintainer: await escrowMaintainer(r.project_id) } : undefined;
+      const escrow = r.escrow ? { deposit: txLink(r.escrow_tx), maintainer: await escrowMaintainer(r.project_id).catch(() => null) } : undefined;
       return { ...r, decisionMessages, escrow, ownerRecord: record, ownerTier: tier, ownerIdentity: identityOf(r.owner_account), ownerCredential: credentialOf(r.owner_account), badgeNow, links: { payment: txLink(r.payment_tx), payout: txLink(r.payout_tx), anchor: txLink(r.anchor_tx) } };
     }));
     rows.sort((x, y) => Number(x.status !== 'IN_QUEUE') - Number(y.status !== 'IN_QUEUE') || TIER_ORDER[x.ownerTier] - TIER_ORDER[y.ownerTier] || x.created_at - y.created_at);
@@ -447,7 +451,8 @@ export function createApp(deps: Deps) {
         if (d.report !== r.id || d.decision !== decision) return void fail(res, 400, `That transaction decided report ${d.report} as ${d.decision}, not report ${r.id} as ${decision}`);
         // The contract already paid (and checked the sender is the project's maintainer): saving its hash as the payout
         // makes the payout step only confirm it. The sender is recorded as the one who decided.
-        if (db.decide(r.id, decision, decision === 'junk' ? keepTo : r.payer, r.owner_account, now(), { signer: d.sender, sig: null })) db.setPayoutTx(r.id, escrowTx);
+        const to = decision === 'junk' ? await chain.escrow.fund() : r.payer; // where the contract actually sent it
+        if (db.decide(r.id, decision, to, r.owner_account, now(), { signer: d.sender, sig: null })) db.setPayoutTx(r.id, escrowTx);
       } else {
         // Optional: the maintainer signs the decision with the account that proved their Concordium ID for this project.
         let signed: { signer: string; sig: string } | undefined;
@@ -813,7 +818,7 @@ export function createApp(deps: Deps) {
     const rules = FEE_RULES[currencyOf(id)];
     res.json({ currency: assetOf(id), euroToken: config.euroToken ?? null, inboxAgent: config.inboxAgent ?? null, fees: feesOf(policyFor(id)), defaults: rules.defaults,
       limits: { paidFeeMin: rules.paidFeeMin, feeMax: rules.feeMax }, junkFeesGoTo: p.keep_account ?? config.keepAccount, requireId: !!p.require_id, requireSigned: !!p.require_signed, idProofs: !!deps.identity,
-      escrow: chain.escrow ? { contract: chain.escrow.address, maintainer: await escrowMaintainer(id) } : null });
+      escrow: chain.escrow ? { contract: chain.escrow.address, maintainer: await escrowMaintainer(id).catch(() => null) } : null });
   });
   app.put('/projects/:id/settings', (req, res) => {
     const id = String(req.params.id);

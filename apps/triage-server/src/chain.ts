@@ -60,6 +60,8 @@ export interface EscrowChain {
   readDecision(txHash: string, waitMs?: number): Promise<{ sender: string; report: number; decision: EscrowDecision } | null>;
   maintainer(project: string): Promise<string | null>; // the account the contract lets decide this project's reports
   decideSchema(): Promise<string>; // base64 parameter schema of `decide`, for the wallet
+  settled(report: number): Promise<EscrowDecision | null | undefined>; // null: open; undefined: never deposited
+  fund(): Promise<string>; // where the contract sends junk fees
 }
 export type EscrowDecision = 'valid' | 'junk' | 'duplicate' | 'expired';
 const DECISIONS: EscrowDecision[] = ['valid', 'junk', 'duplicate', 'expired']; // the contract's enum order
@@ -72,6 +74,12 @@ export const escrowParams = {
   refund: (report: number) => u64(report),
   maintainer: (project: string) => str(project),
   setMaintainer: (project: string, account: string) => Buffer.concat([str(project), Buffer.from(AccountAddress.fromBase58(account).decodedAddress)]),
+  // Option<Deposit>: tag, then project (u32 length + bytes), owner 32, amount u64, at u64, settled Option<Decision>.
+  readDeposit(b: Buffer): EscrowDecision | null | undefined {
+    if (b[0] !== 1) return undefined;
+    const off = 5 + b.readUInt32LE(1) + 32 + 8 + 8;
+    return b[off] === 1 ? DECISIONS[b[off + 1]] : null;
+  },
   // DecideParams = report u64 + decision enum tag (u8).
   readDecide(hex: string): { report: number; decision: EscrowDecision } | null {
     const b = Buffer.from(hex, 'hex');
@@ -206,6 +214,7 @@ export function concordiumChain(opts: { host: string; port: number; sender?: str
 function escrowChain(client: ConcordiumGRPCNodeClient, at: { index: number; subindex: number }, prepare: (build: () => any) => Promise<PreparedTx>): EscrowChain {
   const contract = ContractAddress.create(at.index, at.subindex);
   let schema: Promise<string> | null = null;
+  let fund: Promise<string> | null = null;
   return {
     address: at,
     prepare: (entry, param, microCcd = 0) =>
@@ -232,6 +241,21 @@ function escrowChain(client: ConcordiumGRPCNodeClient, at: { index: number; subi
       const b = Buffer.from(ReturnValue.toBuffer(r.returnValue));
       return b[0] === 1 ? AccountAddress.toBase58(AccountAddress.fromBuffer(b.subarray(1, 33))) : null; // Option tag, then 32 bytes
     },
+
+    // How the contract settled a report: null = deposited and still open, undefined = no deposit for it.
+    async settled(report) {
+      const r: any = await client.invokeContract({ contract, method: ReceiveName.fromString('ari_escrow.view_deposit'), parameter: Parameter.fromBuffer(escrowParams.refund(report)) });
+      if (r.tag !== 'success' || !r.returnValue) throw new Error('escrow view_deposit failed');
+      return escrowParams.readDeposit(Buffer.from(ReturnValue.toBuffer(r.returnValue)));
+    },
+
+    // The junk fund, fixed when the contract was created (ContractInfo = operator 32 bytes, fund 32 bytes, refund_after).
+    fund: () =>
+      (fund ??= (async () => {
+        const r: any = await client.invokeContract({ contract, method: ReceiveName.fromString('ari_escrow.view') });
+        if (r.tag !== 'success' || !r.returnValue) throw new Error('escrow view failed');
+        return AccountAddress.toBase58(AccountAddress.fromBuffer(Buffer.from(ReturnValue.toBuffer(r.returnValue)).subarray(32, 64)));
+      })().catch((e) => { fund = null; throw e; })),
 
     decideSchema: () =>
       (schema ??= (async () => {

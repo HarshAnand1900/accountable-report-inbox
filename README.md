@@ -325,7 +325,8 @@ own wallet; the contract itself paid the refund. The inbox's operator had no way
 | Maintainer's wallet calls `decide` (valid) → **the contract** refunds 50 CCD | [`cb67951d…`](https://ccdexplorer.io/testnet/transaction/cb67951d27ad0def67a17084e6a374be194ca41ebcdd9e34576d4c152becd9f8) |
 | Decision anchored (RegisterData) | [`266a9026…`](https://ccdexplorer.io/testnet/transaction/266a9026e8ee38b4977fb2cc8bc33e17245d58a169990e27acee8d90d2fa59aa) |
 
-More runs (fees were 2–5 CCD then; the first refund predates readable memos, so the explorer shows its memo as `b'R'`):
+More runs (fees were 2–5 CCD then; the first refund predates readable memos, so the explorer shows its memo as `b'R'`;
+reports 10 and 12 paid in EUDemo, the test euro token we used before switching to EURQ):
 
 | Step | Transaction |
 |---|---|

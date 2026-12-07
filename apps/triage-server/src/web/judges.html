@@ -100,6 +100,20 @@ td{padding:10px 8px 10px 0;border-top:1px solid var(--line2);vertical-align:top;
 <div id="out22" aria-live="polite"></div>
 </section>
 
+<section id="escrow" class="card step" aria-labelledby="hesc" style="box-shadow: 0 0 0 2px var(--okLine)">
+<div class="eyebrow" style="padding: 0">Fee held by a contract · nobody but the maintainer can release it</div>
+<h2 id="hesc" class="serif" style="margin: 0; font-size: 28px">The inbox can't touch the fee. Only the maintainer's wallet can.</h2>
+<p class="muted" style="margin: 0; font-size: 14px; line-height: 1.6">A project can turn on <b>escrow</b>: each CCD fee then waits in our Rust smart contract <a class="mono ext" href="https://ccdexplorer.io/testnet/instance/13286/0">&lt;13286,0&gt;</a> (verifiable build, no withdraw). Only the project's registered maintainer account can release it, with its own <span class="mono">decide</span> transaction: valid or duplicate refunds the owner, junk pays a fund fixed when the contract was created. If nobody decides, <b>anyone</b> can trigger the refund after 30 days. Escrow is optional per project (off: one-click decisions, no wallet), and the 402 tells agents which before they pay. Honest limit: x402 pays the inbox account, which moves the fee into the contract one block later.</p>
+<div>
+<div class="tx"><span><b>1</b> · Agent pays 50 CCD over x402 (report 25)</span><a class="mono ext" href="https://ccdexplorer.io/testnet/transaction/f669dec0cd97efb7e310e716afd734b1ea5208485b978eaa36af9c05fc2d3acd">f669dec0…</a></div>
+<div class="tx"><span><b>2</b> · Inbox deposits it into the escrow contract</span><a class="mono ext" href="https://ccdexplorer.io/testnet/transaction/8aafc1f50ff06553c1701347bcadb04ab1e568a4775af2e17889539555b1a585">8aafc1f5…</a></div>
+<div class="tx"><span><b>3</b> · Maintainer's wallet calls <span class="mono">decide</span> (valid) → <b>the contract</b> refunds 50 CCD</span><a class="mono ext" href="https://ccdexplorer.io/testnet/transaction/cb67951d27ad0def67a17084e6a374be194ca41ebcdd9e34576d4c152becd9f8">cb67951d…</a></div>
+<div class="tx"><span><b>4</b> · Decision anchored (RegisterData)</span><a class="mono ext" href="https://ccdexplorer.io/testnet/transaction/266a9026e8ee38b4977fb2cc8bc33e17245d58a169990e27acee8d90d2fa59aa">266a9026…</a></div>
+</div>
+<div><button id="re25" class="pill pill-line" type="button">Re-check report 25 against the chain</button></div>
+<div id="out25" aria-live="polite"></div>
+</section>
+
 <section class="card step" aria-labelledby="sflow">
 <div class="eyebrow" style="padding: 0">The flow</div>
 <h2 id="sflow" class="serif" style="margin: 0; font-size: 28px">One report, eight steps, all on testnet</h2>
@@ -521,6 +535,18 @@ $('re22').addEventListener('click', async () => {
   row(ok, ok ? `Report 22 is "${d.decision}", signed by the maintainer and verified on chain` : 'Could not confirm report 22 right now',
     ok ? `Signer ${d.signedBy.slice(0, 8)}…${d.signedBy === stats?.maintainerId?.account ? ', the account that proved demo\'s maintainer ID' : ''}. The anchor's bytes match, our inbox sent it, and the signature matches the signer's on-chain keys. demo ${stats?.requireSigned ? 'requires' : 'does not yet require'} signed decisions.` : (d?.verifyIssue ?? 'The testnet node may be busy; try again in a minute.'),
     [['owner record', `/owners/${DEV}/record?verify=1`], ['demo stats', '/projects/demo/stats']], $('out22'));
+  b.disabled = false;
+});
+$('re25').addEventListener('click', async () => {
+  const b = $('re25'); b.disabled = true; $('out25').textContent = '';
+  const w = spinner($('out25'), 'Reading report 25 and its anchor from the chain…');
+  const [rec, esc] = await Promise.all([record(DEV).catch(() => null), fetch('/escrow').then((r) => r.json()).catch(() => null)]);
+  w.remove();
+  const d = rec?.decisions?.find((x) => x.reportId === 25);
+  const ok = d?.verified === true && !!d.escrowDeposit && esc?.enabled === true;
+  row(ok, ok ? `Report 25 is "${d.decision}", released by the escrow contract and verified on chain` : 'Could not confirm report 25 right now',
+    ok ? `Decided by ${d.signedBy.slice(0, 8)}…, the account the contract lets decide demo. The anchor’s bytes match, and the inbox is using escrow contract <${esc.contract.index},${esc.contract.subindex}>.` : (d?.verifyIssue ?? 'The testnet node may be busy; try again in a minute.'),
+    [['owner record', `/owners/${DEV}/record?verify=1`], ['contract', 'https://ccdexplorer.io/testnet/instance/13286/0'], ['decide tx', 'https://ccdexplorer.io/testnet/transaction/cb67951d27ad0def67a17084e6a374be194ca41ebcdd9e34576d4c152becd9f8']], $('out25'));
   b.disabled = false;
 });
 </script>

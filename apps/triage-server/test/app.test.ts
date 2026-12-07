@@ -1248,6 +1248,9 @@ test('an agent that hangs up mid-settle keeps its lock: a retry cannot pay twice
   assert.equal(db.openReports(DEV, 'demo'), 1, 'the hung-up request still stored its report, once');
 });
 
+let settledOnChain: 'expired' | null = null;
+let escrowDown = false;
+const CONTRACT_FUND = '4contractFund';
 test('escrow: the fee goes into the contract, only the maintainer\'s on-chain decide releases it, expiry refunds through it', async () => {
   const MAINT = '4maintainerAccount';
   const OWNER = '4euPK8NZGKNWJrn5XkqwT8WPatB6HZ4y3iLNPsNK9tGSr1kYtk'; // a real address: the deposit encodes it as 32 bytes
@@ -1262,13 +1265,15 @@ test('escrow: the fee goes into the contract, only the maintainer\'s on-chain de
     txState: async (h) => (calls.some((c) => c.hash === h) || decisions.has(h) ? 'finalized' : fakeChain.txState(h)),
     escrow: {
       address: { index: 9000, subindex: 0 },
-      maintainer: async (p) => (p === 'demo' ? MAINT : null),
+      maintainer: async (p) => { if (escrowDown) throw new Error('node down'); return p === 'demo' ? MAINT : null; },
       prepare: async (entry, param, micro = 0) => {
         const hash = 'e5' + (calls.length + 1).toString(16).padStart(62, '0');
         return { hash, submit: async () => void calls.push({ entry, param: Buffer.from(param).toString('hex'), micro, hash }) };
       },
       readDecision: async (h) => decisions.get(h) ?? null,
       decideSchema: async () => 'c2NoZW1h',
+      settled: async () => settledOnChain,
+      fund: async () => CONTRACT_FUND,
     },
   };
   const made = createApp({ ...lastDeps, chain: escrowChain });
@@ -1300,6 +1305,7 @@ test('escrow: the fee goes into the contract, only the maintainer\'s on-chain de
   assert.equal(done.body.report.description, undefined, 'handed in without a login: no report text in the answer');
   const r = db.report(id)!;
   assert.deepEqual([r.decision, r.payout_tx, r.decision_signer], ['junk', 'd'.repeat(64), MAINT], 'the maintainer\'s transaction is the payout');
+  assert.equal(r.payout_to, CONTRACT_FUND, 'junk is recorded as going where the contract sent it, its own fund');
   assert.equal(sent.filter((s) => s.kind === 'transfer').length, 0, 'the inbox account sent no money: the contract did');
   assert.equal(sent.filter((s) => s.kind === 'anchor').length, 1, 'still anchored for the reputation record');
 
@@ -1313,6 +1319,25 @@ test('escrow: the fee goes into the contract, only the maintainer\'s on-chain de
   assert.equal(refund?.param, escrowParams.refund(id2).toString('hex'));
   assert.equal(db.report(id2)!.payout_tx, refund!.hash);
   assert.equal(sent.filter((s) => s.kind === 'transfer').length, 0);
+
+  // Someone (the owner) already called refund_expired on the contract: the inbox records it and sends nothing.
+  settleReply = { ...settleReply, transaction: 'c'.repeat(64) };
+  const id3 = await pay(mine());
+  await new Promise((r) => setTimeout(r, 50));
+  settledOnChain = 'expired';
+  clock += 31 * 24 * 60 * 60_000;
+  const before = calls.length;
+  await made.expireOld();
+  settledOnChain = null;
+  assert.equal(calls.length, before, 'no refund_expired of ours: it would only fail');
+  assert.equal(db.report(id3)!.status, 'ANCHORED');
+
+  // The node can't say whether the project uses escrow: refuse before any fee, never fall back to the inbox account.
+  escrowDown = true;
+  const s4 = mine();
+  const down = await fetch(`${url}/projects/demo/reports`, { method: 'POST', headers: { 'Content-Type': 'application/json', 'X-Report-Signature': sign(s4), 'PAYMENT-SIGNATURE': payment }, body: JSON.stringify(s4) });
+  escrowDown = false;
+  assert.equal(down.status, 503);
 });
 
 test('escrow: a maintainer with a proven ID turns it on once; the inbox registers that account; agents see it in the 402', async () => {
@@ -1331,6 +1356,8 @@ test('escrow: a maintainer with a proven ID turns it on once; the inbox register
       },
       readDecision: async () => null,
       decideSchema: async () => 'c2NoZW1h',
+      settled: async () => settledOnChain,
+      fund: async () => CONTRACT_FUND,
     },
   };
   const made = createApp({ ...lastDeps, chain: escrowChain });

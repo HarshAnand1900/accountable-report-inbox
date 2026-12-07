@@ -112,7 +112,10 @@ export async function finishReport(db: Db, chain: Chain, id: number, waitMs = 60
       const prepare = r.escrow && chain.escrow
         ? () => chain.escrow!.prepare('refund_expired', escrowParams.refund(r.id))
         : () => chain.prepareTransfer(r.payout_to!, r.fee_micro, memo, r.currency);
-      const done = await step(chain, r.payout_tx, now() - decidedAt, prepare, (h) => db.setPayoutTx(id, h), waitMs, retryFailed);
+      // Anyone may call refund_expired on the contract (the owner too, an hour before the inbox's own 30 days). If someone
+      // already did, the fee is back with the owner: sending ours would only fail, so this step is done.
+      const refundedOnChain = r.escrow && chain.escrow && r.decision === 'expired' && !!(await chain.escrow.settled(r.id));
+      const done = refundedOnChain || (await step(chain, r.payout_tx, now() - decidedAt, prepare, (h) => db.setPayoutTx(id, h), waitMs, retryFailed));
       if (!done) return db.report(id)!;
     }
     db.setStatus(id, 'PAID_OUT');
