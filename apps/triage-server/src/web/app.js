@@ -377,7 +377,7 @@ async function decide(r, decision) {
     S.decisionState[r.id] = res.complete ? 'done' : 'incomplete';
     if (res.complete) toast(`Report #${r.id} decided and anchored`);
   } catch (e) {
-    S.decisionState[r.id] = e.status === 409 ? 'conflict' : e.status === 401 ? { failed: 'Your login has ended. Log in again, then retry. The decision is saved if it got through.' } : { failed: e.message };
+    S.decisionState[r.id] = e.status === 409 && /already decided/i.test(e.message || '') ? 'conflict' : e.status === 401 ? { failed: 'Your login has ended. Log in again, then retry. The decision is saved if it got through.' } : { failed: e.message };
   }
   await load();
 }

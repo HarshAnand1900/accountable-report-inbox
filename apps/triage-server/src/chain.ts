@@ -78,6 +78,17 @@ export const escrowParams = {
   },
 };
 
+// The decide call in a finalized update. A decide that pays out logs Interrupted / Transferred / Resumed first and
+// its own Updated event last, so search the events instead of reading the first one.
+export function decideIn(summary: any, at: { index: bigint | number; subindex: bigint | number }) {
+  if (summary?.transactionType !== 'update') return null;
+  const ev = (summary.events ?? []).find((e: any) => e?.tag === 'Updated' && BigInt(e.address?.index) === BigInt(at.index) &&
+    BigInt(e.address?.subindex) === BigInt(at.subindex) && String(e.receiveName?.value ?? e.receiveName) === 'ari_escrow.decide');
+  if (!ev) return null;
+  const call = escrowParams.readDecide(typeof ev.message === 'string' ? ev.message : Parameter.toHexString(ev.message));
+  return call && { sender: String(summary.sender), ...call };
+}
+
 // Memos are read as CBOR by wallets and CCDExplorer. A CBOR text string = header (type 3 + length) + UTF-8 bytes.
 export function cborText(s: string): Buffer {
   const b = Buffer.from(s, 'utf8');
@@ -208,14 +219,7 @@ function escrowChain(client: ConcordiumGRPCNodeClient, at: { index: number; subi
       const deadline = Date.now() + waitMs;
       for (;;) {
         const status = await client.getBlockItemStatus(TransactionHash.fromHexString(txHash)).catch(() => undefined);
-        if (status?.status === 'finalized') {
-          const summary: any = status.outcome?.summary;
-          const ev = summary?.transactionType === 'update' ? summary.events?.[0] : null;
-          if (ev?.tag !== 'Updated' || BigInt(ev.address?.index) !== BigInt(at.index) || BigInt(ev.address?.subindex) !== BigInt(at.subindex)) return null;
-          if (String(ev.receiveName?.value ?? ev.receiveName) !== 'ari_escrow.decide') return null;
-          const call = escrowParams.readDecide(typeof ev.message === 'string' ? ev.message : Parameter.toHexString(ev.message));
-          return call && { sender: String(summary.sender), ...call };
-        }
+        if (status?.status === 'finalized') return decideIn(status.outcome?.summary, at);
         if (Date.now() >= deadline) return null;
         await new Promise((r) => setTimeout(r, 2000));
       }

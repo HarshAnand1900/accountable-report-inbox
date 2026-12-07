@@ -133,3 +133,15 @@ test('status check: reads top-level TAP results, ignores subtests', async () => 
   const tap = 'TAP version 13\n# Subtest: the inbox is up\nok 1 - the inbox is up\n  ---\n  ...\n    ok 1 - inner subtest\nnot ok 2 - every README tx is finalized\n# pass 1\n';
   assert.deepEqual(parseTap(tap), [{ name: 'the inbox is up', ok: true }, { name: 'every README tx is finalized', ok: false }]);
 });
+
+test('escrow: finds the decide call even when the payout events come first', async () => {
+  const { decideIn } = await import('../src/chain.ts');
+  const at = { index: 13286n, subindex: 0n };
+  const updated = (index: bigint, name: string) => ({ tag: 'Updated', address: { index, subindex: 0n }, receiveName: name, message: '1900000000000000' + '00' });
+  // The order a paying decide really logs: the contract is interrupted for the transfer, then its Updated event.
+  const summary = { transactionType: 'update', sender: '4ZGdxh', events: [{ tag: 'Interrupted' }, { tag: 'Transferred' }, { tag: 'Resumed' }, updated(13286n, 'ari_escrow.decide')] };
+  assert.deepEqual(decideIn(summary, at), { sender: '4ZGdxh', report: 25, decision: 'valid' });
+  assert.equal(decideIn({ ...summary, events: [updated(999n, 'ari_escrow.decide')] }, at), null); // another contract
+  assert.equal(decideIn({ ...summary, events: [updated(13286n, 'ari_escrow.deposit')] }, at), null); // another entrypoint
+  assert.equal(decideIn({ ...summary, transactionType: 'failed' }, at), null);
+});
