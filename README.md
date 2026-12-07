@@ -311,6 +311,20 @@ shows `"signedBy": "4ZGdxh…oQUP"`, `"verified": true` and `"signatureVerified"
 | Maintainer signs **valid** in the wallet → 50 CCD refund | [`7277f9e2…`](https://ccdexplorer.io/testnet/transaction/7277f9e21e7018f32cfea18d810c05b3c61af0c50a2d12b8ed4fc02fcaf681fc) |
 | Signed decision anchored (RegisterData, with `"s"`) | [`50344bef…`](https://ccdexplorer.io/testnet/transaction/50344befaabe70c526d9af2f20acdd92d6762b8f97754bbee5d37f992ed4ec98) |
 
+**Fee held by a contract, released only by the maintainer:** report 25 (Dev's agent, 50 CCD, Trusted tier). The fee
+sat in the [escrow contract `<13286,0>`](https://ccdexplorer.io/testnet/instance/13286/0) (verifiable build,
+[`contracts/escrow`](contracts/escrow/src/lib.rs)) until the project's registered maintainer called `decide` from their
+own wallet; the contract itself paid the refund. The inbox's operator had no way to release it.
+
+| Step | Transaction |
+|---|---|
+| Escrow contract created (fund fixed, no withdraw) | [`02779b1f…`](https://ccdexplorer.io/testnet/transaction/02779b1ff93fc4ce7674fd12ad7c08bde65cc29b24d1c4dcbcbfea4a6ef7ffcc) |
+| Demo's maintainer registered in the contract | [`a633ac46…`](https://ccdexplorer.io/testnet/transaction/a633ac4604edc2b17c03ad89a5a48fb99144e82b0fb2e0416f9ed88de6100d6a) |
+| Agent pays 50 CCD over x402 (sponsored) | [`f669dec0…`](https://ccdexplorer.io/testnet/transaction/f669dec0cd97efb7e310e716afd734b1ea5208485b978eaa36af9c05fc2d3acd) |
+| Inbox deposits the fee into the escrow | [`8aafc1f5…`](https://ccdexplorer.io/testnet/transaction/8aafc1f50ff06553c1701347bcadb04ab1e568a4775af2e17889539555b1a585) |
+| Maintainer's wallet calls `decide` (valid) → **the contract** refunds 50 CCD | [`cb67951d…`](https://ccdexplorer.io/testnet/transaction/cb67951d27ad0def67a17084e6a374be194ca41ebcdd9e34576d4c152becd9f8) |
+| Decision anchored (RegisterData) | [`266a9026…`](https://ccdexplorer.io/testnet/transaction/266a9026e8ee38b4977fb2cc8bc33e17245d58a169990e27acee8d90d2fa59aa) |
+
 More runs (fees were 2–5 CCD then; the first refund predates readable memos, so the explorer shows its memo as `b'R'`):
 
 | Step | Transaction |
