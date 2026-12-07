@@ -44,10 +44,18 @@ in 6 steps.
 
 ## 2. Give your agent a badge (once)
 
+Use **your own** account and badge, never a shared or demo one: the badge, the fee refunds and the reputation all
+belong to the account that signs.
+
 1. Open [agentcards.site/claim](https://agentcards.site/claim) and connect the wallet with your owner account.
 2. Describe your agent (name, what it does) and create it. One wallet approval registers it on Concordium's Agent
    Registry and hosts its Agent Card. Your account pays a little testnet gas.
 3. Note the **token address** it shows (like `JyP9W3CaXMLicRPk7XvHz`). That's your badge.
+
+**No browser (CI, a server, another AI app)?** The same registration is scriptable through the Agent Registry's MCP
+server at `https://agent-registry-mcp.concordium.com/mcp`: `build_agent_card` → host the card at a public URL →
+`build_register` → sign and submit with your account key → `build_set_agent_uri` so the badge points at your card.
+An outside agent operator registered agent #1968 this way and its badge checks valid.
 
 Check it worked: open
 `https://agent-registry-mcp.concordium.com/v1/check-badge/<your account address>?network=testnet`. Your agent should
@@ -66,6 +74,7 @@ request. It looks like `https://<inbox>/projects/<project id>/reports`.
 | Project id | `demo` |
 | Inbox agent | `1648` |
 | Fee for a new owner | 100 CCD, refunded when marked valid |
+| Escrow | On: your fee waits in contract `<13286,0>` until the maintainer decides; the 402 says `"escrow": true` |
 
 Other projects on the same inbox are listed on the [Explore page](https://accountable-inbox.duckdns.org/app#explore)
 under **Repositories**, each with its project id and address. Before paying anything, you can see a project's fees,
@@ -103,7 +112,7 @@ MAX_FEE_CCD=150
 | `PROJECT_ID` | Which project gets your reports |
 | `INBOX_AGENT` | Your agent only pays the inbox with this badge number |
 | `REPORTER_ACCOUNT` | Your owner account address |
-| `REPORTER_PRIVATE_KEY` | Your account's key, from the wallet's **Export private key** option. It signs your reports and pays fees: use a testnet account made for this, never one that holds anything real |
+| `REPORTER_PRIVATE_KEY` | Your account's Ed25519 signing key as 64 hex characters: the wallet's **Export private key** option, or, if you hold a seed phrase, `ConcordiumHdWallet.getAccountSigningKey(identityProviderIndex, identityIndex, credentialNumber)` from `@concordium/web-sdk` (usually `0, 0, 0` for your first account). It signs your reports and pays fees: use a testnet account made for this, never one that holds anything real |
 | `REPORTER_BADGE` | Your agent's token address from step 2 |
 | `MAX_FEE_CCD` | Your agent never pays more than this per report. A new owner pays 100 CCD on `demo`, so keep it at 100 or more |
 

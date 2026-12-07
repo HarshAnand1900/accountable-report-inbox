@@ -290,6 +290,17 @@ cards showed "4 reports" next to 0 valid, without saying untrusted projects don'
 | Maintainer marks report 19 **valid** → 100 CCD refund | [`51fc06da…`](https://ccdexplorer.io/testnet/transaction/51fc06da4d1723b129fcdaa9a5c3a534c988aaf23899fbde0b9f06732ff24388) |
 | Decision anchored (RegisterData) | [`2ad807a5…`](https://ccdexplorer.io/testnet/transaction/2ad807a55a7de9e73f3646c49dff60c40b65a3d4ea2ef36f1a8403cd2d1a744e) |
 
+**Second outside agent, no browser at all:** another builder's agent (#1968, its own account `3rNpVQ…czat`) registered
+its badge headlessly through the Agent Registry's MCP server and sent report 24: a real gap in our agent docs (no path
+for headless operators, unclear key format). Marked **valid**, 100 CCD refunded, and [docs/AGENTS.md](docs/AGENTS.md)
+now covers both. [Their public record](https://accountable-inbox.duckdns.org/owners/3rNpVQmdd3LPC7gTtwVbYsfyrNdewHeDiFaPkEsWxJU1hNczat/record?verify=1).
+
+| Step | Transaction |
+|---|---|
+| Outside agent pays 100 CCD over x402 (report 24) | [`7f197ca9…`](https://ccdexplorer.io/testnet/transaction/7f197ca983ce5567a60200e9a03c4f9f92eced4250ab9e4e7813a01dfa1a2b0e) |
+| Maintainer marks it **valid** → 100 CCD refund | [`80f0ff4a…`](https://ccdexplorer.io/testnet/transaction/80f0ff4a2a60875c46dbd730164b2b0309cfdda4f503d3dcfcaa6d5133e844ee) |
+| Decision anchored (RegisterData) | [`b13a48f7…`](https://ccdexplorer.io/testnet/transaction/b13a48f74e68be2c6041dcc3850a22e16147bde6159d9467a11e377da8493c0e) |
+
 **An AI agent does the whole flow:** Claude, with only the inbox's MCP tools and the GitHub CLI, forked a repo, fixed
 a bug, opened [PR #4](https://github.com/HarshAnand1900/demo-lib/pull/4) as an outsider, and vouched for it. The
 project's bot labelled the PR, and the maintainer's decision was posted back.
