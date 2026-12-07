@@ -41,7 +41,7 @@ Answers:
   - `project`: `{ id, trusted, decided, junkRate }` (both leave out junk given to blocked spammers), so an agent can refuse a bait inbox before paying
   - `idNeeded`, when the owner earned a cheaper tier but has no current ID proof
 - Send again with the x402 payment in a `PAYMENT-SIGNATURE` header → `201` with the report id and the payment
-  transaction. Proven owners (fee 0) get `201` straight away.
+  transaction. Proven owners (fee 0, on trusted projects only; elsewhere they pay the Trusted fee) get `201` straight away.
 - `400` / `401` / `403` / `404` / `409` / `429` / `503`: a check failed before any fee. The order of the checks is in
   [RUNNING.md](RUNNING.md#what-the-server-checks-in-order).
 
@@ -55,6 +55,7 @@ example after a dropped connection) instead of paying again. A transaction count
 | Route | Returns |
 |---|---|
 | `GET /health` | `{ "status": "ok" }` |
+| `GET /.well-known/agent-card.json` | The inbox agent's Agent Card: the exact bytes its CIS-8004 entry points at, served only when their SHA-256 matches the on-chain hash. `404` while the registry can't be reached |
 | `GET /projects/:id/stats` | `{ project, open, valid, junk, duplicate, expired, junkRate, fees, currency, maintainerId, requireId, requireSigned }`; `junkRate` is `null` before any decision, and leaves out junk given to owners blocked on the trusted record (`junkFromBlocked` counts those; `junk` stays the raw count). `requireId`: owners need a linked ID proof (`/verify-owner?claim=person`) before submitting. `requireSigned`: every decision must be signed by the maintainer ID account |
 | `GET /owners/:account/record` | The owner's counts (trusted projects only), `tier`, `earnedTier`, `idNeeded`, `nextFeeCcd`, `identity`, `credential`, `trustedProjects`, and every decision with `counts`, `anchor` and `payout` links, and `signedBy` + `signature` when a maintainer signed it. Never report text |
 | `GET /owners/:account/record?verify=1` | The same, plus each decision's `verified` (checked against its on-chain record; `null` with a "did not answer" `verifyIssue` when the testnet node is busy, never a false mismatch), `signatureVerified` for signed decisions (checked against the signer's on-chain keys), and `onChain` counts that trust the chain only. Slower |
@@ -67,7 +68,8 @@ example after a dropped connection) instead of paying again. A transaction count
 | Route | Does |
 |---|---|
 | `GET /projects/:id/reports` | The queue: open reports first, then by the owner's tier (Proven first), then oldest. Each row has the report, `ownerRecord`, `ownerTier`, `ownerIdentity`, `badgeNow` (re-checked while open) and explorer `links` |
-| `POST /reports/:id/decision` | Body `{ "decision": "valid" \| "junk" \| "duplicate", "signature"?: … }`. Sends the refund or junk transfer, then the on-chain record. Slow (up to about a minute). Optional `signature`: the Concordium Wallet's `signMessage` over the queue row's `decisionMessages[decision]`, by the account that proved the project's maintainer ID (`400` without a current maintainer ID, `401` if it isn't that account's). Its hash goes into the anchor as `"s"` |
+| `POST /reports/:id/decision` | Body `{ "decision": "valid" \| "junk" \| "duplicate", "signature"?: … }`. Sends the refund or junk transfer, then the on-chain record. Slow (up to about a minute). Optional `signature`: the Concordium Wallet's `signMessage` over the queue row's `decisionMessages[decision]`, by the account that proved the project's maintainer ID (`400` without a current maintainer ID, `401` if it isn't that account's). Its hash goes into the anchor as `"s"`. **Escrow reports** (queue row has `escrow`): send `escrowTx` instead, the hash of the maintainer account's `ari_escrow.decide` transaction; the server checks it is a finalized decide on the contract for this report and decision (`409` not final yet, `400` mismatch), and the contract has already paid. No login needed for that (the transaction is public); the answer then carries no report text |
+| `GET /escrow` | The escrow contract (`contract`, `receiveName`, base64 `decideSchema` for the wallet), or `{ "enabled": false }` |
 | `GET /projects/:id/settings` | `{ currency, euroToken, inboxAgent, fees, defaults, limits, junkFeesGoTo, requireId, requireSigned, idProofs }` |
 | `PUT /projects/:id/settings` | `{ "fees": { New, Trusted, Proven } }`, `{ "fees": null }` (back to defaults) or `{ "currency": "CCD" \| "EUR" }` (resets fees), or `{ "requireId": true \| false }` (only owners with a linked ID proof may submit), or `{ "requireSigned": true \| false }` (unsigned decisions get `403`; switching it on needs a current maintainer ID). Broken rules give `400` with the reason |
 | `POST /admin/expire` | Refunds reports with no decision after 30 days. Server `ADMIN_TOKEN` only (the hourly job does the same) |
@@ -86,7 +88,7 @@ Decision answers:
 |---|---|
 | `POST /owners/:account/identity/challenge` | One-time challenge and statement for the owner's ZK ID proof |
 | `POST /owners/:account/identity` | `{ challenge, presentation }`: verified against the chain |
-| `POST /owners/:account/identity/v1/request` | Verify & Access (V1): `{ ts, signature }` (the account's wallet signs a start message) → the request, anchored on chain, and a secret `ticket`. `?claim=person` also reveals the ID document's issuer, type and number; the inbox keeps a keyed hash, and accounts proven with the same document share one record |
+| `POST /owners/:account/identity/v1/request` | Verify & Access (V1): `{ ts, signature }` (the account's wallet signs a start message; the account must own a badged agent, since each V1 proof costs the inbox two anchors) → the request, anchored on chain, and a secret `ticket`. `?claim=person` also reveals the ID document's issuer, type and number; the inbox keeps a keyed hash, and accounts proven with the same document share one record |
 | `POST /owners/:account/identity/v1` | `{ ticket, presentation }`: checked by the SDK, then an audit record is anchored |
 | `POST /projects/:id/identity/challenge`, `POST /projects/:id/identity` | The same ZK proof for a project's maintainer (needs the maintainer login) |
 | `POST /owners/:account/credential/challenge`, `POST /owners/:account/credential` | Claim a Verified Reporter credential into the owner's wallet ([CREDENTIAL.md](CREDENTIAL.md)) |

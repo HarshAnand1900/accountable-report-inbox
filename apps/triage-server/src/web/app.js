@@ -333,19 +333,37 @@ function renderQueue() {
 
 // ---- review --------------------------------------------------------------------------------------------------
 // Signs with the Concordium Browser Wallet, loaded only when a maintainer signs a decision.
-async function walletSign(account, message) {
+async function wallet(account) {
   if (!window.concordiumHelpers) await new Promise((ok, no) => document.head.append(Object.assign(document.createElement('script'),
     { src: 'https://unpkg.com/@concordium/browser-wallet-api-helpers@3.3.0/lib/concordiumHelpers.min.js', onload: ok, onerror: () => no(new Error('could not load the Concordium Wallet helper')) })));
   const wallet = await concordiumHelpers.detectConcordiumProvider();
-  if (!(await wallet.requestAccounts()).includes(account)) throw new Error(`connect your maintainer ID account ${account.slice(0, 8)}… in the wallet`);
-  return wallet.signMessage(account, message);
+  if (!(await wallet.requestAccounts()).includes(account)) throw new Error(`connect your maintainer account ${account.slice(0, 8)}… in the wallet`);
+  return wallet;
+}
+const walletSign = async (account, message) => (await wallet(account)).signMessage(account, message);
+// Escrow reports: the decision is the maintainer's own transaction on the escrow contract, which pays the refund or the
+// fund itself. The wallet shows the report number and decision before the maintainer approves.
+async function walletDecideEscrow(r, decision) {
+  const info = (S.escrowInfo ??= await api('/escrow'));
+  const account = r.escrow.maintainer;
+  return (await wallet(account)).sendTransaction(account, 2 /* contract update */,
+    { amount: { microCcdAmount: 0n }, address: { index: BigInt(info.contract.index), subindex: BigInt(info.contract.subindex) }, receiveName: info.receiveName, maxContractExecutionEnergy: 30000n },
+    { report: r.id, decision: { [cap(decision)]: [] } }, { type: 'parameter', value: info.decideSchema });
 }
 const signsDecisions = () => S.stats?.maintainerId?.verified && (S.stats.requireSigned || !S.noSign);
 
 async function decide(r, decision) {
   S.confirmJunk = null;
   const body = decision ? { decision } : undefined;
-  if (decision && signsDecisions() && r.decisionMessages) {
+  if (decision && r.escrow) {
+    const stop = (msg) => { S.decisionState[r.id] = { failed: msg }; render(); };
+    if (!r.escrow.deposit) return stop('The fee is still moving into the escrow contract. Try again in a minute.');
+    if (!r.escrow.maintainer) return stop('No maintainer account is registered for this project in the escrow contract yet.');
+    toast('Approve the decision transaction in your Concordium Wallet');
+    try { body.escrowTx = await walletDecideEscrow(r, decision); } catch (e) {
+      return stop(`Not sent: ${e?.message || 'no Concordium Wallet found, or the transaction was cancelled'}. Nothing moved; try again.`);
+    }
+  } else if (decision && signsDecisions() && r.decisionMessages) {
     toast('Sign the decision in your Concordium Wallet');
     try { body.signature = await walletSign(S.stats.maintainerId.account, r.decisionMessages[decision]); } catch (e) {
       S.decisionState[r.id] = { failed: `Not sent: ${e?.message || 'no Concordium Wallet found, or signing was cancelled'}. Try again, or untick "Sign with my wallet" to decide unsigned.` };
@@ -373,6 +391,7 @@ function renderReview(id) {
   const words = r.description.trim().split(/\s+/).length;
   const steps = [
     ['Submitted and paid', r.payment_tx ? `Fee ${fee} over x402` : 'Free (Proven tier)', r.links.payment, true],
+    ...(r.escrow ? [['Fee held by the escrow contract', r.escrow.deposit ? 'Only the maintainer’s decision releases it' : 'Moving in…', r.escrow.deposit, !!r.escrow.deposit]] : []),
     ['Decision', r.decision ? cap(r.decision) + ' · saved' : 'Waiting for you', null, !!r.decision],
     [r.decision === 'junk' ? 'Fee kept for public good' : 'Fee refunded', r.payout_tx ? 'Transfer on Concordium' : r.fee_micro ? 'After the decision' : 'No fee to return', r.links.payout, !!r.payout_tx || (r.decision && !r.fee_micro)],
     ['Decision anchored', r.anchor_tx ? 'RegisterData on Concordium' : 'After the payout', r.links.anchor, r.status === 'ANCHORED'],
@@ -412,7 +431,9 @@ function renderReview(id) {
             h('button', { class: 'pill pill-junk pill-choice', type: 'button', onclick: () => { S.confirmJunk = r.id; render(); } }, h('span', null, 'Mark as junk'), h('small', null, `${fee} to public good · +1 junk`)),
             h('button', { class: 'pill pill-line pill-choice', type: 'button', onclick: () => decide(r, 'duplicate') }, h('span', null, 'Duplicate'), h('small', null, `Refund ${fee} · no points`))),
           ds?.failed ? h('p', { role: 'alert', style: 'margin:0;font-size:13px;color:var(--bad)' }, ds.failed) : null,
-          S.stats?.maintainerId?.verified ? h('label', { style: 'display:flex;gap:8px;align-items:center;font-size:13px' },
+          r.escrow ? h('p', { style: 'margin:0;font-size:13px;line-height:1.55' }, h('b', { style: 'font-weight:600' }, 'This fee is in the escrow contract. '),
+            `Your decision is a transaction from the project's maintainer account ${(r.escrow.maintainer || '').slice(0, 8)}… in your Concordium Wallet (a little gas). The contract then pays the refund or the public-good fund itself. Nobody else can release it, not even this inbox's operator.`)
+          : S.stats?.maintainerId?.verified ? h('label', { style: 'display:flex;gap:8px;align-items:center;font-size:13px' },
             h('input', { type: 'checkbox', checked: signsDecisions(), disabled: S.stats.requireSigned || null, onchange: (e) => { S.noSign = !e.target.checked; render(); } }),
             `Sign with my wallet (maintainer ID account ${S.stats.maintainerId.account.slice(0, 8)}…): the signature's hash goes into the on-chain anchor${S.stats.requireSigned ? '. Required for this project' : ''}`)
             : h('p', { class: 'muted', style: 'margin:0;font-size:13px' }, h('a', { href: '#settings' }, 'Prove your maintainer ID'), ' to sign decisions with your Concordium Wallet.'),

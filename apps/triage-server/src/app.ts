@@ -9,7 +9,7 @@ import { AGENT_KEY, EVM_AGENT_KEY, LIMITS, reportHash, reportProblem, signedMess
 import type { Chain } from './chain.ts';
 import type { Db, Decision, ReportRow } from './db.ts';
 import type { CheckBadge, OwnerOfKey } from './registry.ts';
-import { anchorBytes, decisionMessage, finishReport, verifyAnchor } from './payouts.ts';
+import { anchorBytes, decisionMessage, depositReport, finishReport, verifyAnchor } from './payouts.ts';
 import { MIN_AGE, PERSON_ATTRIBUTES, type Claim, type IdentityProofs } from './identity.ts';
 import { CREDENTIAL_TYPE, credentialDocs, type CredentialIssuer, type ReporterAttributes } from './credential.ts';
 
@@ -58,6 +58,8 @@ export interface Deps {
   identity?: IdentityProofs;
   // Verified Reporter credentials (Concordium Web3 ID, CIS-4) through Concordium's web3id-issuer. Off when not given.
   credentials?: CredentialIssuer;
+  // Does this account own a badged agent (Agent Registry)? Gates the gas-costly V1 ID proofs. Off when not given.
+  ownsAgent?: (account: string) => Promise<boolean>;
 }
 
 export type InboxEvent = { type: 'accepted' | 'decided'; report: ReportRow; ownerIdVerified: boolean; links: { payment: string | null; payout: string | null; anchor: string | null } };
@@ -115,6 +117,28 @@ export function createApp(deps: Deps) {
     return run;
   }
 
+  // Moving a fee into the escrow contract: one run per report at a time, like payouts.
+  const depositing = new Map<number, Promise<boolean>>();
+  function deposit(id: number): Promise<boolean> {
+    let run = depositing.get(id);
+    if (!run) {
+      run = depositReport(db, chain, id, config.payoutWaitMs, now).finally(() => depositing.delete(id));
+      depositing.set(id, run);
+    }
+    return run;
+  }
+  // Who the escrow contract lets decide a project's reports (null: not registered, or no escrow). Cached 60 s; a node
+  // error counts as null, so the fee simply takes the normal path.
+  const maintainers = new Map<string, { at: number; account: Promise<string | null> }>();
+  function escrowMaintainer(projectId: string): Promise<string | null> {
+    if (!chain.escrow) return Promise.resolve(null);
+    const hit = maintainers.get(projectId);
+    if (hit && now() - hit.at < 60_000) return hit.account;
+    const account = chain.escrow.maintainer(projectId).catch(() => null);
+    maintainers.set(projectId, { at: now(), account });
+    return account;
+  }
+
   // A project with its own maintainer token accepts only that token (one project's maintainer can't decide another's
   // reports). Without one, and for server-wide routes, the operator token from config is used.
   // A GitHub login counts only for its own project, never for server-wide routes.
@@ -156,7 +180,11 @@ export function createApp(deps: Deps) {
     // current proof, a good record still shows but pays the New fee. Only on inboxes that offer ID proofs.
     const idNeeded = !!deps.identity && (earnedTier === 'Trusted' || earnedTier === 'Proven') && !identityOf(account).verified;
     const tier: Tier = idNeeded ? 'New' : earnedTier;
-    return { record, tier, earnedTier, idNeeded, fee: tier === 'Blocked' ? null : p.tiers[tier].feeCcd, maxOpen: tier === 'Blocked' ? 0 : p.tiers[tier].maxOpenReports };
+    // Free (Proven) only on trusted projects: junk on any other project never reaches the trusted record, so a free
+    // pass there would let a good name spam every installed repo at no cost (and at our anchor gas).
+    const proFree = tier !== 'Proven' || !projectId || trusted.includes(projectId);
+    const fee = tier === 'Blocked' ? null : proFree ? p.tiers[tier].feeCcd : Math.max(p.tiers.Proven.feeCcd, p.tiers.Trusted.feeCcd);
+    return { record, tier, earnedTier, idNeeded, fee, maxOpen: tier === 'Blocked' ? 0 : p.tiers[tier].maxOpenReports };
   }
 
   function requirementsFor(fee: number, asset: string) {
@@ -172,7 +200,13 @@ export function createApp(deps: Deps) {
   }
 
   // Every check that happens before any money moves. Cheapest checks first; each failure stops here.
-  type Admitted = { sub: Submission; agentId: number; fee: number; asset: string; tier: Tier; idNeeded: boolean; signedVia: 'account' | 'cis8-agent-key' };
+  type Admitted = { sub: Submission; agentId: number; fee: number; asset: string; tier: Tier; idNeeded: boolean; signedVia: 'account' | 'cis8-agent-key'; escrow: boolean };
+  // Locks taken in admit() are freed when the route's handler has finished (report stored or not), never on the client
+  // hanging up: a client that disconnects mid-settle could otherwise retry and pay twice, or open reports past its limit.
+  const onDone = (res: Response, f: () => void) => (res.locals.done ??= []).push(f);
+  const held = (h: (req: Request, res: Response) => Promise<void>) => async (req: Request, res: Response) => {
+    try { await h(req, res); } finally { for (const f of res.locals.done ?? []) f(); }
+  };
   const claimed = new Map<string, number>(); // "owner project" → submissions in flight that will store a report
   const paying = new Set<string>(); // nonces of paying requests still in flight
   // `storing`: this request carries a payment, so it will store a report unless something fails.
@@ -199,7 +233,7 @@ export function createApp(deps: Deps) {
     if (db.nonceUsed(sub.nonce) || paying.has(sub.nonce)) return stop(res, 409, 'This signed submission was already used');
     if (storing) {
       paying.add(sub.nonce);
-      res.on('close', () => paying.delete(sub.nonce));
+      onDone(res, () => paying.delete(sub.nonce));
     }
 
     // Proof the owner sent this, over the exact submission. Either the agent's own CIS-8-linked key signed it,
@@ -250,18 +284,17 @@ export function createApp(deps: Deps) {
       return stop(res, 429, `Too many open reports for tier ${tier} (max ${maxOpen}); wait for a decision`);
     if (storing || fee === 0) {
       claimed.set(key, (claimed.get(key) ?? 0) + 1);
-      let held = true;
-      // Once the response is sent (or the client is gone), the report is either stored or not coming: free the slot.
-      res.on('close', () => {
-        if (!held) return;
-        held = false;
+      onDone(res, () => {
         const n = claimed.get(key)! - 1;
         if (n > 0) claimed.set(key, n);
         else claimed.delete(key);
       });
     }
 
-    return { sub, agentId: badge.agentId, fee, asset: assetOf(sub.projectId), tier, idNeeded, signedVia: agentHeader ? 'cis8-agent-key' : 'account' };
+    const asset = assetOf(sub.projectId);
+    // CCD fees of projects whose maintainer is registered in the escrow contract go into it (EURQ: the contract holds CCD only).
+    const escrow = fee > 0 && asset === 'CCD' && (await escrowMaintainer(sub.projectId)) !== null;
+    return { sub, agentId: badge.agentId, fee, asset, tier, idNeeded, signedVia: agentHeader ? 'cis8-agent-key' : 'account', escrow };
   }
 
   function accept(a: Admitted, payment: { payer: string | null; tx: string | null }, paidMicro = Math.round(a.fee * 1_000_000)): ReportRow {
@@ -277,6 +310,7 @@ export function createApp(deps: Deps) {
       a.sub.nonce,
       a.sub.expiresAt,
     );
+    if (a.escrow) db.setEscrow(id);
     return db.report(id)!;
   }
 
@@ -288,16 +322,25 @@ export function createApp(deps: Deps) {
   const ownerHint = (req: Request, account: string) =>
     identityOf(account).verified ? { idVerified: true } : { idVerified: false, ...(deps.identity ? { verifyAt: `${config.publicUrl ?? `${req.protocol}://${req.get('host')}`}/verify-owner` } : {}) };
   const accepted = (res: Response, r: ReportRow, how: string) => {
+    if (r.escrow) void deposit(r.id).catch((e) => console.error(`escrow deposit for report ${r.id} failed (retried hourly):`, e));
     emit('accepted', r);
     res.status(201).json({ status: 'report accepted', how, reportId: r.id, fee: r.fee_micro / 1e6, currency: r.currency, payer: r.payer, transaction: r.payment_tx, explorer: txLink(r.payment_tx), network: config.network, owner: ownerHint(res.req, r.owner_account) });
   };
+
+  // The escrow contract, for the dashboard's wallet call and for anyone checking where fees are held.
+  app.get('/escrow', async (_req, res) => {
+    if (!chain.escrow) return void res.json({ enabled: false });
+    const decideSchema = await chain.escrow.decideSchema().catch(() => null);
+    if (!decideSchema) return void fail(res, 503, 'Could not read the escrow contract; try again shortly');
+    res.json({ enabled: true, contract: chain.escrow.address, receiveName: 'ari_escrow.decide', decideSchema, explorer: `${config.explorer}/instance/${chain.escrow.address.index}/${chain.escrow.address.subindex}` });
+  });
 
   app.get('/health', (_req, res) => {
     res.json({ status: 'ok' });
   });
 
   // Submit a report. Checks identity first; then 402 with the fee; with a payment header, verify + settle + store.
-  app.post('/projects/:id/reports', async (req, res) => {
+  app.post('/projects/:id/reports', held(async (req, res) => {
     const a = await admit(req, res, !!req.header('PAYMENT-SIGNATURE'));
     if (!a) return;
 
@@ -343,10 +386,10 @@ export function createApp(deps: Deps) {
         return void accepted(res, accept(a, { payer: paid.payer, tx: settlement.transaction }, paid.microCcd), 'x402 (confirmed on-chain)');
     }
     fail(res, 402, 'Payment could not be settled', { reason: settlement?.errorReason ?? null, transaction: settlement?.transaction ?? null });
-  });
+  }));
 
   // Accept a payment that already went through on-chain, by its transaction hash. Sends nothing new.
-  app.post('/projects/:id/reports/confirm', async (req, res) => {
+  app.post('/projects/:id/reports/confirm', held(async (req, res) => {
     const transaction = req.body?.transaction;
     if (typeof transaction !== 'string' || !/^[0-9a-f]{64}$/.test(transaction)) return void fail(res, 400, 'transaction (64-char hex hash) is required');
     const a = await admit(req, res, true);
@@ -358,7 +401,7 @@ export function createApp(deps: Deps) {
     if (!paid) return void fail(res, 402, `No finalized payment of at least ${a.fee} ${a.asset} to the inbox was found on-chain`);
     if (paid.payer !== a.sub.ownerAccount) return void fail(res, 403, 'The payment was sent by a different account than ownerAccount');
     accepted(res, accept(a, { payer: paid.payer, tx: transaction }, paid.microCcd), 'confirmed on-chain');
-  });
+  }));
 
   // Maintainer queue: open reports first, sorted by the owner's tier (proven owners on top), then oldest first.
   app.get('/projects/:id/reports', async (req, res) => {
@@ -371,7 +414,8 @@ export function createApp(deps: Deps) {
       const b = r.status === 'IN_QUEUE' ? await checkBadge(r.badge).catch(() => null) : undefined;
       const badgeNow = b === undefined ? undefined : b === null ? { checked: false } : { checked: true, valid: b.valid && b.ownerAccount === r.owner_account, issues: b.issues };
       const decisionMessages = r.status === 'IN_QUEUE' ? Object.fromEntries((['valid', 'junk', 'duplicate'] as const).map((d) => [d, decisionMessage(r, d)])) : undefined;
-      return { ...r, decisionMessages, ownerRecord: record, ownerTier: tier, ownerIdentity: identityOf(r.owner_account), ownerCredential: credentialOf(r.owner_account), badgeNow, links: { payment: txLink(r.payment_tx), payout: txLink(r.payout_tx), anchor: txLink(r.anchor_tx) } };
+      const escrow = r.escrow ? { deposit: txLink(r.escrow_tx), maintainer: await escrowMaintainer(r.project_id) } : undefined;
+      return { ...r, decisionMessages, escrow, ownerRecord: record, ownerTier: tier, ownerIdentity: identityOf(r.owner_account), ownerCredential: credentialOf(r.owner_account), badgeNow, links: { payment: txLink(r.payment_tx), payout: txLink(r.payout_tx), anchor: txLink(r.anchor_tx) } };
     }));
     rows.sort((x, y) => Number(x.status !== 'IN_QUEUE') - Number(y.status !== 'IN_QUEUE') || TIER_ORDER[x.ownerTier] - TIER_ORDER[y.ownerTier] || x.created_at - y.created_at);
     res.json({ reports: rows });
@@ -381,33 +425,51 @@ export function createApp(deps: Deps) {
   // Then the decision is anchored on-chain. Calling it again finishes any step that didn't complete.
   app.post('/reports/:id/decision', async (req, res) => {
     const r = db.report(Number(req.params.id));
+    // An escrow fee is released only by the maintainer's own decide transaction on the contract. That transaction is
+    // final and public, so anyone may hand it in here (no login needed): a decision made straight on the contract,
+    // without our dashboard, still reaches the inbox.
+    const escrowTx = req.body?.escrowTx;
+    const onChain = !!r?.escrow && typeof escrowTx === 'string' && /^[0-9a-f]{64}$/.test(escrowTx);
     // Same 401 for unknown reports, so report ids can't be probed without a token.
-    if (!r || !isAdmin(req, r.project_id)) return void fail(res, 401, "The report's project maintainer token is required");
+    const admin = !!r && isAdmin(req, r.project_id);
+    if (!r || (!onChain && !admin)) return void fail(res, 401, "The report's project maintainer token is required");
+    if (!admin && tooMany(req)) return void fail(res, 429, 'Too many requests from this address; wait a minute'); // each hand-in may wait on the chain
     const decision = req.body?.decision as Decision;
     if (r.status === 'IN_QUEUE') {
       if (!['valid', 'junk', 'duplicate'].includes(decision)) return void fail(res, 400, "decision must be 'valid', 'junk' or 'duplicate'");
       const keepTo = db.project(r.project_id)?.keep_account ?? config.keepAccount;
       if (decision === 'junk' && r.fee_micro > 0 && !keepTo) return void fail(res, 500, 'No public-good account configured (KEEP_ACCOUNT)');
-      // Optional: the maintainer signs the decision with the account that proved their Concordium ID for this project.
-      let signed: { signer: string; sig: string } | undefined;
-      if (req.body?.signature === undefined && db.project(r.project_id)?.require_signed) {
-        return void fail(res, 403, 'This project requires decisions signed with its maintainer ID account (Concordium Wallet)');
+      if (r.escrow) {
+        if (!onChain || !chain.escrow) return void fail(res, 400, "This report's fee is held by the escrow contract: decide it from the project's maintainer account in the Concordium Wallet, then send the transaction hash as escrowTx");
+        const d = await chain.escrow.readDecision(escrowTx);
+        if (!d) return void fail(res, 409, 'That transaction is not a finalized decide call on the escrow contract (yet); try again in a minute');
+        if (d.report !== r.id || d.decision !== decision) return void fail(res, 400, `That transaction decided report ${d.report} as ${d.decision}, not report ${r.id} as ${decision}`);
+        // The contract already paid (and checked the sender is the project's maintainer): saving its hash as the payout
+        // makes the payout step only confirm it. The sender is recorded as the one who decided.
+        if (db.decide(r.id, decision, decision === 'junk' ? keepTo : r.payer, r.owner_account, now(), { signer: d.sender, sig: null })) db.setPayoutTx(r.id, escrowTx);
+      } else {
+        // Optional: the maintainer signs the decision with the account that proved their Concordium ID for this project.
+        let signed: { signer: string; sig: string } | undefined;
+        if (req.body?.signature === undefined && db.project(r.project_id)?.require_signed) {
+          return void fail(res, 403, 'This project requires decisions signed with its maintainer ID account (Concordium Wallet)');
+        }
+        if (req.body?.signature !== undefined) {
+          const m = maintainerIdOf(r.project_id);
+          if (!m.verified) return void fail(res, 400, 'Prove your maintainer ID for this project first; decisions are signed with that account');
+          if (!(await chain.verifySignature(m.account, decisionMessage(r, decision), req.body.signature))) return void fail(res, 401, `The signature is not from the maintainer's ID account ${m.account}`);
+          signed = { signer: m.account, sig: JSON.stringify(req.body.signature) };
+          try { anchorBytes({ ...r, decision, decision_signer: signed.signer, decision_sig: signed.sig }); } catch { return void fail(res, 400, 'This decision is too long to anchor with a signature; decide it unsigned'); }
+        }
+        db.decide(r.id, decision, decision === "junk" ? keepTo : r.payer, r.owner_account, now(), signed);
       }
-      if (req.body?.signature !== undefined) {
-        const m = maintainerIdOf(r.project_id);
-        if (!m.verified) return void fail(res, 400, 'Prove your maintainer ID for this project first; decisions are signed with that account');
-        if (!(await chain.verifySignature(m.account, decisionMessage(r, decision), req.body.signature))) return void fail(res, 401, `The signature is not from the maintainer's ID account ${m.account}`);
-        signed = { signer: m.account, sig: JSON.stringify(req.body.signature) };
-        try { anchorBytes({ ...r, decision, decision_signer: signed.signer, decision_sig: signed.sig }); } catch { return void fail(res, 400, 'This decision is too long to anchor with a signature; decide it unsigned'); }
-      }
-      db.decide(r.id, decision, decision === "junk" ? keepTo : r.payer, r.owner_account, now(), signed);
     } else if (decision && decision !== r.decision) {
       return void fail(res, 409, `Report already decided as ${r.decision}`);
     }
     try {
-      const done = await finish(r.id, true); // a maintainer's click may resend a transfer that failed on-chain
+      const done = await finish(r.id, admin); // a maintainer's click may resend a transfer that failed on-chain
       if (r.status !== 'ANCHORED' && done.status === 'ANCHORED') emit('decided', done);
-      res.json({ report: done, links: { payout: txLink(done.payout_tx), anchor: txLink(done.anchor_tx) }, complete: done.status === 'ANCHORED' });
+      // Without a login (an escrow transaction handed in), only the outcome: report text stays private.
+      res.json({ report: admin ? done : { id: done.id, status: done.status, decision: done.decision }, links: { payout: txLink(done.payout_tx), anchor: txLink(done.anchor_tx) }, complete: done.status === 'ANCHORED' });
     } catch (e) {
       fail(res, 502, `Decision saved, but a transaction failed: ${(e as Error).message}. Call again to retry.`);
     }
@@ -420,6 +482,7 @@ export function createApp(deps: Deps) {
       const r = db.report(id)!;
       db.decide(id, "expired", r.payer, r.owner_account, now());
     }
+    for (const id of db.openEscrowIds()) await deposit(id).catch(() => {});
     for (const id of db.unfinishedReportIds()) await finish(id).catch(() => {});
     return ids;
   }
@@ -621,6 +684,9 @@ export function createApp(deps: Deps) {
     const sigKey = JSON.stringify([account, ts, signature]);
     if (v1UsedSignatures.has(sigKey)) return void fail(res, 409, 'This signed start was already used; sign a new one');
     if (!(await chain.verifySignature(account, v1StartMessage(account, ts), signature))) return void fail(res, 401, 'The signature is not from this account');
+    // Each V1 proof costs us two anchors: only owners of a badged agent may start one (free accounts can't drain gas).
+    if (deps.ownsAgent && !(await deps.ownsAgent(account).catch(() => false)))
+      return void fail(res, 403, 'Anchored ID proofs are for accounts that own a badged agent; register your agent first, or use the standard proof');
     const recent = (v1PerAccount.get(account) ?? []).filter((x) => t - x < 3_600_000);
     if (recent.length >= 3) return void fail(res, 429, 'Three anchored ID requests this hour for this account; try later or use the standard proof');
     if (t - v1Window.since > 3_600_000) v1Window = { since: t, n: 0 };
@@ -679,6 +745,8 @@ export function createApp(deps: Deps) {
       status: r.status, decision: r.decision, contentHash: r.content_hash, anchor: txLink(r.anchor_tx), payout: txLink(r.payout_tx),
       // A signed decision: anyone can check the signature against the signer's on-chain keys, and its hash is in the anchor.
       signedBy: r.decision_signer, signature: r.decision_sig ? JSON.parse(r.decision_sig) : null,
+      // Escrow: the fee sat in the contract; the payout link is then the maintainer's own decide transaction.
+      escrowDeposit: txLink(r.escrow_tx),
     }));
     if (req.query.verify !== '1') return void res.json({ ownerAccount: account, identity: identityOf(account), credential: credentialOf(account), ...record, tier, earnedTier, idNeeded, nextFeeCcd: fee, trustedProjects: trusted, decisions });
 

@@ -1,0 +1,19 @@
+[package]
+name = "ari_escrow"
+version = "0.1.0"
+edition = "2024"
+license = "MIT"
+description = "Accountable Report Inbox: escrow for report fees, released only by the project's maintainer"
+
+[lib]
+crate-type = ["cdylib", "rlib"]
+
+[dependencies]
+concordium-std = "11"
+
+[dev-dependencies]
+concordium-smart-contract-testing = "5"
+
+[profile.release]
+codegen-units = 1
+opt-level = "s"

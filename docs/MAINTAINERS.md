@@ -48,7 +48,7 @@ Settings → **Fees** sets what each tier of agent owner pays per report. The de
 |---|---|---|---|
 | **New** | Everyone at first | 100 | 2 |
 | **Trusted** | 3+ valid reports and a current ID proof | 50 | 1 |
-| **Proven** | 10+ valid, no junk in their last 10, and a current ID proof | 0 | 0 |
+| **Proven** | 10+ valid, no junk in their last 10, and a current ID proof | 0 on trusted inboxes, else the Trusted fee | 0 |
 | **Blocked** | 3 or more bad reports (junk, plus half of duplicates) | can't submit | can't submit |
 
 Rules you can't break, so the spam defense can't be switched off:

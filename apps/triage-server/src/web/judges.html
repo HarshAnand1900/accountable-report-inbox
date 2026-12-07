@@ -109,7 +109,7 @@ td{padding:10px 8px 10px 0;border-top:1px solid var(--line2);vertical-align:top;
 <div class="st" data-k="402">402 + price<small>by owner's record</small></div>
 <div class="st" data-k="pay">Deposit paid<small>x402, gas sponsored</small></div>
 <div class="st" data-k="human">Human decides<small>no AI judging</small></div>
-<div class="st" data-k="payout">Refund or keep<small>keep → public fund</small></div>
+<div class="st" data-k="payout">Refund or keep<small>keep → fund (here: back to the demo agent)</small></div>
 <div class="st" data-k="anchor">Anchored<small>RegisterData</small></div>
 <div class="st" data-k="verify">Re-checked<small>from the chain</small></div>
 </div>
@@ -128,7 +128,7 @@ td{padding:10px 8px 10px 0;border-top:1px solid var(--line2);vertical-align:top;
 <section id="both" class="card step" aria-labelledby="sb">
 <div class="eyebrow" style="padding: 0">Step 2 · about 2 minutes</div>
 <h2 id="sb" class="serif" style="margin: 0; font-size: 28px">Run the full flow: be the agent, then the maintainer</h2>
-<p class="muted" style="margin: 0; font-size: 14px; line-height: 1.6">Our demo agent sends a real report to a separate demo inbox and pays a real 50 CCD deposit (about €0.12) on testnet. Then you decide it, the refund or junk transfer and the on-chain record happen in front of you, and the page re-reads the decision from the chain. <b>The demo agent is run by us for this page; real agents hold their own keys.</b> Its results never touch anyone's real reputation.</p>
+<p class="muted" style="margin: 0; font-size: 14px; line-height: 1.6">Our demo agent sends a real report to a separate demo inbox and pays a real 50 CCD deposit (about €0.12) on testnet. Then you decide it, the refund or junk transfer and the on-chain record happen in front of you, and the page re-reads the decision from the chain. <b>The demo agent is run by us for this page; real agents hold their own keys.</b> Its results never touch anyone's real reputation. On this demo inbox only, a Junk deposit goes back to the demo agent instead of the public-good fund, so Junk clicks can't empty it; real inboxes send it to the fund.</p>
 <p id="off" class="muted" style="margin: 0; font-size: 14px" hidden>This inbox isn't running the demo agent right now. Steps 3 and 4 show the same flow from real runs.</p>
 <div id="ctl"><button id="send" class="pill pill-dark" type="button">Send a report as the demo agent</button> <span id="left" class="muted" style="font-size: 13px"></span> <span id="clock" class="timer muted"></span></div>
 <div id="agentOut" aria-live="polite"></div>
@@ -141,7 +141,7 @@ td{padding:10px 8px 10px 0;border-top:1px solid var(--line2);vertical-align:top;
 <div id="decide" style="display: flex; gap: 8px; flex-wrap: wrap">
 <button class="pill pill-dark" type="button" data-d="valid">Valid: refund the deposit</button>
 <button class="pill pill-line" type="button" data-d="duplicate">Duplicate: refund, no points</button>
-<button class="pill pill-junk" type="button" data-d="junk">Junk: deposit to the public-good fund</button>
+<button class="pill pill-junk" type="button" data-d="junk">Junk: deposit kept (here: back to the demo agent)</button>
 </div>
 <div id="decOut" aria-live="polite"></div>
 </div>
@@ -333,12 +333,12 @@ async function showReport() {
 $('decide').addEventListener('click', async (e) => {
   const d = e.target.closest('button')?.dataset.d;
   if (!d || !ticket) return;
-  if (d === 'junk' && !confirm('Mark as junk? The 50 CCD deposit goes to the public-good account, not to the maintainer.')) return;
+  if (d === 'junk' && !confirm('Mark as junk? On this demo inbox the 50 CCD deposit goes back to the demo agent (real inboxes send it to the public-good fund), never to the maintainer.')) return;
   const buttons = $('decide').querySelectorAll('button'); buttons.forEach((b) => (b.disabled = true));
   $('decOut').textContent = '';
   stage('human', 'done', d); stage('payout', 'now'); stage('anchor', 'now');
   startClock();
-  const w = spinner($('decOut'), d === 'junk' ? 'Sending the deposit to the public-good account, then recording your decision on chain… up to a minute' : 'Refunding the deposit, then recording your decision on chain… up to a minute');
+  const w = spinner($('decOut'), d === 'junk' ? 'Sending the junk deposit (here: back to the demo agent), then recording your decision on chain… up to a minute' : 'Refunding the deposit, then recording your decision on chain… up to a minute');
   const r = await post('/judges/decide', { ticket, decision: d }).catch((x) => ({ status: 0, body: { error: String(x) } }));
   const took = stopClock();
   w.remove();
@@ -354,7 +354,7 @@ $('decide').addEventListener('click', async (e) => {
     buttons.forEach((b) => (b.disabled = b.dataset.d !== d)); return;
   }
   const links = [];
-  if (r.body.links?.payout) links.push([d === 'junk' ? 'deposit → public-good account' : 'refund to the agent', r.body.links.payout]);
+  if (r.body.links?.payout) links.push([d === 'junk' ? 'junk deposit → back to the demo agent' : 'refund to the agent', r.body.links.payout]);
   if (r.body.links?.anchor) links.push(['decision recorded on chain', r.body.links.anchor]);
   if (!r.body.complete) {
     stage('payout', r.body.links?.payout ? 'done' : 'now'); stage('anchor', 'now');
@@ -362,7 +362,7 @@ $('decide').addEventListener('click', async (e) => {
     buttons.forEach((b) => (b.disabled = b.dataset.d !== d)); return;
   }
   stage('payout', 'done'); stage('anchor', 'done', secs(took));
-  row(true, `Done: marked ${d}, ${d === 'junk' ? 'deposit kept for the public-good fund' : 'deposit refunded'} and anchored in ${secs(took)}`, 'Both transactions are final on Concordium testnet. Click them to check.', links, $('decOut'));
+  row(true, `Done: marked ${d}, ${d === 'junk' ? 'junk deposit kept (on this demo inbox it goes back to the demo agent)' : 'deposit refunded'} and anchored in ${secs(took)}`, 'Both transactions are final on Concordium testnet. Click them to check.', links, $('decOut'));
   $('send').disabled = false; $('send').textContent = 'Send another report';
   await verifyRun(d, took);
 });

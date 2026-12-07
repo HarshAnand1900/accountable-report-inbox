@@ -5,7 +5,7 @@ import { generateKeyPairSync, randomUUID, sign as cryptoSign } from 'node:crypto
 import type { AddressInfo } from 'node:net';
 import { after, beforeEach, test } from 'node:test';
 import { createApp, sha256 } from '../src/app.ts';
-import type { Chain } from '../src/chain.ts';
+import { escrowParams, type Chain } from '../src/chain.ts';
 import { openDb, type Db } from '../src/db.ts';
 import type { BadgeVerdict } from '../src/registry.ts';
 import { signedMessage, type Report, type Submission } from '../../../packages/shared/submission.ts';
@@ -102,6 +102,7 @@ beforeEach(async () => {
     onEvent: (e) => void events.push(`${e.type}:${e.report.id}:${e.report.status}`),
     sessionProjects: (req) => (req.header('Cookie') === 'session=demo-maintainer' ? ['demo'] : []),
     // Fake ID proofs: a "presentation" is valid when it says `proof-of:<account>:<challenge>`.
+    ownsAgent: async (a) => a !== 'noAgentOwner',
     credentials: {
       registry: { index: 9, subindex: 0 },
       network: 'testnet',
@@ -640,7 +641,9 @@ test("self-dealing: valid decisions in an untrusted project count only inside it
     assert.equal(r.status, 201, JSON.stringify(r.body));
     assert.equal((await decide(r.body.reportId, 'valid')).status, 200);
   }
-  assert.equal((await submit(submission({ projectId: 'farm' }), { path: '/projects/farm/reports' })).status, 201, 'Proven, free, inside the farm');
+  const farm = await submit(submission({ projectId: 'farm' }), { path: '/projects/farm/reports' });
+  assert.equal(farm.body.tier, 'Proven', 'Proven inside the farm');
+  assert.equal(farm.body.accepts[0].amount, '50000000', 'but never free on an untrusted project: pays the Trusted fee');
   const elsewhere = await submit(submission());
   assert.equal(elsewhere.status, 402, 'still New on a trusted project');
   assert.equal(elsewhere.body.accepts[0].amount, '100000000');
@@ -933,6 +936,7 @@ test('owner ID proof via Verify & Access (V1): signed start, anchored request, s
   assert.equal((await post(`/owners/${DEV}/identity/v1/request`)).status, 400, 'no signature');
   assert.equal((await post(`/owners/${DEV}/identity/v1/request`, start(DEV, SPAMMER))).status, 401, 'signed by another account');
   assert.equal((await post(`/owners/${DEV}/identity/v1/request`, start(DEV, DEV, clock - 10 * 60_000))).status, 400, 'stale signature');
+  assert.equal((await post('/owners/noAgentOwner/identity/v1/request', start('noAgentOwner'))).status, 403, 'an account with no badged agent');
   assert.equal(anchors(), before, 'nothing anchored for any of those');
 
   const s1 = start(DEV);
@@ -1170,6 +1174,7 @@ test('credential documents keep the on-chain registry address after the site mov
 test("judges' demo: only the demo agent submits there, never blocked or limited; a judge decides only their own run", async () => {
   db.addProject('judge-demo', "Judges' demo");
   db.setProjectToken('judge-demo', sha256('demo-tok'));
+  db.setProjectKeep('judge-demo', DEV); // as server.ts sets it: junk deposits loop back to the demo agent
   const path = '/projects/judge-demo/reports';
   assert.equal((await submit(submission({ projectId: 'judge-demo', ownerAccount: SPAMMER, badge: 'spamBadge' }), { path })).status, 403, 'other owners are refused');
 
@@ -1211,7 +1216,7 @@ test("judges' demo: only the demo agent submits there, never blocked or limited;
     const d = await post('/judges/decide', { ticket, decision: 'junk' });
     assert.equal(d.body.complete, true);
   }
-  assert.equal(sent.filter((s) => s.kind === 'transfer' && s.to === KEEP).length, 3, 'junk fees went to the public-good account');
+  assert.equal(sent.filter((s) => s.kind === 'transfer' && s.to === DEV).length, 3, 'junk deposits went back to the demo agent, so Junk clicks cannot drain it');
   assert.equal((await post('/judges/decide', { ticket: first.ticket, decision: 'valid' })).status, 409, 'a decision is final');
   assert.equal((await post('/judges/run')).status, 200, 'not blocked after 3 junk');
   const capped = await post('/judges/run');
@@ -1219,4 +1224,93 @@ test("judges' demo: only the demo agent submits there, never blocked or limited;
   assert.match(capped.body.error, /per visitor a day/);
   const record = await (await fetch(`${base}/owners/${DEV}/record`)).json();
   assert.deepEqual([record.validCount, record.junkCount], [0, 0], 'the demo project is not trusted: no reputation effect');
+});
+
+test('an agent that hangs up mid-settle keeps its lock: a retry cannot pay twice or pass the open-report limit', async () => {
+  let release!: () => void;
+  const gate = new Promise<void>((r) => (release = r));
+  const slow = createApp({ ...lastDeps, facilitator: { verify: async () => verifyReply, settle: async () => (await gate, settleReply) } }).app.listen(0);
+  servers.push(slow);
+  await new Promise((r) => slow.once('listening', r));
+  const url = `http://127.0.0.1:${(slow.address() as AddressInfo).port}/projects/demo/reports`;
+  const send = (s: Submission, signal?: AbortSignal) => fetch(url, { method: 'POST', signal, headers: { 'Content-Type': 'application/json', 'X-Report-Signature': sign(s), 'PAYMENT-SIGNATURE': payment }, body: JSON.stringify(s) });
+  const s = submission();
+  const hangUp = new AbortController();
+  const first = send(s, hangUp.signal).catch(() => null);
+  await new Promise((r) => setTimeout(r, 100)); // now waiting in settle
+  hangUp.abort();
+  await first;
+  await new Promise((r) => setTimeout(r, 50));
+  assert.equal((await send(s)).status, 409, 'the same signed submission is still in flight');
+  assert.equal((await send(submission())).status, 429, 'New tier: its one open-report slot is still held');
+  release();
+  await new Promise((r) => setTimeout(r, 100));
+  assert.equal(db.openReports(DEV, 'demo'), 1, 'the hung-up request still stored its report, once');
+});
+
+test('escrow: the fee goes into the contract, only the maintainer\'s on-chain decide releases it, expiry refunds through it', async () => {
+  const MAINT = '4maintainerAccount';
+  const OWNER = '4euPK8NZGKNWJrn5XkqwT8WPatB6HZ4y3iLNPsNK9tGSr1kYtk'; // a real address: the deposit encodes it as 32 bytes
+  badges.ownerBadge = { valid: true, ownerAccount: OWNER, agentId: 1565, issues: [], via: 'mcp' };
+  verifyReply = { isValid: true, payer: OWNER };
+  settleReply = { ...settleReply, payer: OWNER };
+  const mine = (over: Partial<Submission> = {}) => submission({ ownerAccount: OWNER, badge: 'ownerBadge', ...over });
+  const decisions = new Map<string, { sender: string; report: number; decision: any }>();
+  const calls: { entry: string; param: string; micro: number; hash: string }[] = [];
+  const escrowChain: Chain = {
+    ...fakeChain,
+    txState: async (h) => (calls.some((c) => c.hash === h) || decisions.has(h) ? 'finalized' : fakeChain.txState(h)),
+    escrow: {
+      address: { index: 9000, subindex: 0 },
+      maintainer: async (p) => (p === 'demo' ? MAINT : null),
+      prepare: async (entry, param, micro = 0) => {
+        const hash = 'e5' + (calls.length + 1).toString(16).padStart(62, '0');
+        return { hash, submit: async () => void calls.push({ entry, param: Buffer.from(param).toString('hex'), micro, hash }) };
+      },
+      readDecision: async (h) => decisions.get(h) ?? null,
+      decideSchema: async () => 'c2NoZW1h',
+    },
+  };
+  const made = createApp({ ...lastDeps, chain: escrowChain });
+  const srv = made.app.listen(0);
+  servers.push(srv);
+  await new Promise((r) => srv.once('listening', r));
+  const url = `http://127.0.0.1:${(srv.address() as AddressInfo).port}`;
+  const pay = async (s: Submission) => (await (await fetch(`${url}/projects/demo/reports`, { method: 'POST', headers: { 'Content-Type': 'application/json', 'X-Report-Signature': sign(s), 'PAYMENT-SIGNATURE': payment }, body: JSON.stringify(s) })).json()).reportId as number;
+  const decideOn = (id: number, body: object, auth = false) =>
+    fetch(`${url}/reports/${id}/decision`, { method: 'POST', headers: auth ? admin : { 'Content-Type': 'application/json' }, body: JSON.stringify(body) }).then(async (r) => ({ status: r.status, body: await r.json() }));
+
+  const id = await pay(mine());
+  await new Promise((r) => setTimeout(r, 50));
+  assert.equal(calls.length, 1);
+  assert.equal(calls[0].entry, 'deposit');
+  assert.equal(calls[0].micro, 100_000_000, 'the whole New fee goes into the contract');
+  assert.equal(calls[0].param, escrowParams.deposit(id, 'demo', OWNER).toString('hex'), 'for this report, refunds to the owner who paid');
+  assert.equal(db.report(id)!.escrow_tx, calls[0].hash);
+  assert.equal((await (await fetch(`${url}/escrow`)).json()).decideSchema, 'c2NoZW1h');
+
+  assert.equal((await decideOn(id, { decision: 'valid' }, true)).status, 400, 'even the operator token cannot decide an escrow fee off chain');
+  assert.equal((await decideOn(id, { decision: 'valid' })).status, 401, 'no token, no transaction');
+  assert.equal((await decideOn(id, { decision: 'junk', escrowTx: '9'.repeat(64) })).status, 409, 'not a decide call on the contract');
+  decisions.set('d'.repeat(64), { sender: MAINT, report: id, decision: 'junk' });
+  assert.equal((await decideOn(id, { decision: 'valid', escrowTx: 'd'.repeat(64) })).status, 400, 'the transaction says junk, not valid');
+  const done = await decideOn(id, { decision: 'junk', escrowTx: 'd'.repeat(64) });
+  assert.equal(done.status, 200, JSON.stringify(done.body));
+  assert.equal(done.body.complete, true);
+  assert.equal(done.body.report.description, undefined, 'handed in without a login: no report text in the answer');
+  const r = db.report(id)!;
+  assert.deepEqual([r.decision, r.payout_tx, r.decision_signer], ['junk', 'd'.repeat(64), MAINT], 'the maintainer\'s transaction is the payout');
+  assert.equal(sent.filter((s) => s.kind === 'transfer').length, 0, 'the inbox account sent no money: the contract did');
+  assert.equal(sent.filter((s) => s.kind === 'anchor').length, 1, 'still anchored for the reputation record');
+
+  // No decision for 30 days: the refund goes through the contract's refund_expired, not from the inbox account.
+  settleReply = { ...settleReply, transaction: 'b'.repeat(64) };
+  const id2 = await pay(mine());
+  await new Promise((r) => setTimeout(r, 50));
+  clock += 31 * 24 * 60 * 60_000;
+  await made.expireOld();
+  const refund = calls.find((c) => c.entry === 'refund_expired');
+  assert.equal(refund?.param, escrowParams.refund(id2).toString('hex'));
+  assert.equal(db.report(id2)!.payout_tx, refund!.hash);
+  assert.equal(sent.filter((s) => s.kind === 'transfer').length, 0);
 });

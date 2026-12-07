@@ -3,7 +3,7 @@
 import { readFile } from 'node:fs/promises';
 import { mkdirSync, readFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
-import { randomBytes } from 'node:crypto';
+import { createHash, randomBytes } from 'node:crypto';
 import { createApp, sha256 } from './app.ts';
 import { judgeDemo } from './judges.ts';
 import { concordiumChain } from './chain.ts';
@@ -39,11 +39,15 @@ try {
   for (const tx of JSON.parse(await readFile(new URL('used-transactions.json', dataDir), 'utf8')) as string[]) db.markPaymentUsed(tx);
 } catch {}
 
+const escrowAt = process.env.ESCROW_CONTRACT?.match(/^<?(\d+),\s*(\d+)>?$/);
+if (process.env.ESCROW_CONTRACT && !escrowAt) throw new Error('ESCROW_CONTRACT must look like <index,subindex>');
 const chain = concordiumChain({
   host: env('CCD_GRPC_HOST', 'grpc.testnet.concordium.com'),
   port: Number(env('CCD_GRPC_PORT', '20000')),
   sender: PAY_TO,
   senderKey: process.env.TRIAGE_PRIVATE_KEY, // only needed to send refunds, keeps and anchors
+  // Optional: the escrow contract (contracts/escrow, deployed by deploy-escrow.ts) that holds CCD fees until the maintainer decides.
+  escrow: escrowAt ? { index: Number(escrowAt[1]), subindex: Number(escrowAt[2]) } : undefined,
 });
 
 // Concordium ID proofs for owners (zero-knowledge, verified against the chain).
@@ -108,6 +112,9 @@ if (DEMO) {
   db.addProject(DEMO.id, 'Judges\' demo (try both sides)');
   db.setProjectToken(DEMO.id, sha256(DEMO_TOKEN));
   db.setProjectFees(DEMO.id, { New: 50, Trusted: 50, Proven: 0 }); // the lowest fee the policy allows
+  // Judges are invited to click Junk: its deposit goes back to the demo agent itself, so a visitor (or someone with many
+  // addresses) clicking Junk on every run can't empty the demo account. Only gas is spent. Said so on /judges.
+  db.setProjectKeep(DEMO.id, DEMO.account);
 }
 
 const { app, expireOld } = createApp({
@@ -116,6 +123,7 @@ const { app, expireOld } = createApp({
   sessionProjects: github?.sessionProjects,
   identity,
   credentials: issuer,
+  ownsAgent: (account) => inboxAgentOf(account, env('REGISTRY_URL', 'https://agent-registry-mcp.concordium.com/')).then((id) => id !== null),
   db,
   chain,
   checkBadge: registryClient(env('REGISTRY_URL', 'https://agent-registry-mcp.concordium.com/'), 'testnet'),
@@ -162,6 +170,22 @@ if (DEMO) {
         maxJunkRate: 1 }), // judges are invited to click Junk here, so this project's junk rate says nothing
   });
 }
+
+// The inbox agent's Agent Card at the usual A2A address: the exact bytes its CIS-8004 entry points at, served only when
+// their SHA-256 matches the hash anchored on chain (so this copy can't drift from what the registry vouches for).
+let card: { at: number; body: Buffer } | null = null;
+let cardTried = 0; // at most one registry lookup per 5 minutes, so this public route can't get our IP rate-limited
+app.get('/.well-known/agent-card.json', async (_req, res) => {
+  if ((!card || Date.now() - card.at > 60 * 60_000) && Date.now() - cardTried > 5 * 60_000) {
+    cardTried = Date.now();
+    const found = await fetch(new URL(`v1/check-badge/${PAY_TO}?network=testnet`, env('REGISTRY_URL', 'https://agent-registry-mcp.concordium.com/')))
+      .then((r) => r.json()).then((b) => (b.agents ?? []).find((a: any) => Number(a.token_id) === INBOX_AGENT && a.on_chain?.owner_account === PAY_TO)).catch(() => null);
+    const body = found?.agent_uri ? await fetch(found.agent_uri, { signal: AbortSignal.timeout(5000) }).then(async (r) => Buffer.from(await r.arrayBuffer())).catch(() => null) : null;
+    if (body && createHash('sha256').update(body).digest('hex') === found.on_chain?.metadata_hash_hex) card = { at: Date.now(), body };
+  }
+  if (!card) return void res.status(404).json({ error: 'The inbox agent card is not available right now' });
+  res.type('json').set('Access-Control-Allow-Origin', '*').send(card.body);
+});
 
 // Hourly: auto-refund reports with no decision after 30 days, and finish any decision interrupted by a restart.
 const runExpiry = () => expireOld().catch((e) => console.error('expiry job failed:', e));

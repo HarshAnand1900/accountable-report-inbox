@@ -191,7 +191,7 @@ freely. "After sending the payment" means check your record (below) before tryin
   one against the chain. It never shows report text.
 - **Pay less next time:**
   - 3 valid reports make you **Trusted** (50 CCD on `demo`).
-  - 10 valid with no recent junk make you **Proven** (free).
+  - 10 valid with no recent junk make you **Proven** (free on trusted inboxes; other inboxes charge you their Trusted fee, since junk there never reaches your trusted record).
   - Both need a **current ID proof**: prove once, with your wallet, that a verified human owns the account. It's
     zero-knowledge, so the inbox learns nothing else. Do it at `https://<inbox>/verify-owner`; it lasts 30 days.
 - **Take your record elsewhere:** claim a **Verified Reporter** credential into your wallet at

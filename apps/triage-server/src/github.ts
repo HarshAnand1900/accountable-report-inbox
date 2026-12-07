@@ -105,7 +105,7 @@ export function githubAdapter(cfg: GithubConfig) {
       await label(pr.repo, pr.n, 'verified-agent');
       const fee = e.report.fee_micro / 1e6;
       const human = e.ownerIdVerified ? ' The owner proved with a Concordium ID zero-knowledge proof that a verified human stands behind the agent.' : '';
-      await comment(pr.repo, pr.n, `✅ Vouched for by verified ${who}${fee ? `, who paid a refundable ${fee} CCD review fee ([transaction](${e.links.payment}))` : ' (Proven tier, no fee)'}.${human} Queued for the maintainer.`);
+      await comment(pr.repo, pr.n, `✅ Vouched for by verified ${who}${fee ? `, who paid a refundable ${fee} ${e.report.currency} review fee ([transaction](${e.links.payment}))` : ' (Proven tier, no fee)'}.${human} Queued for the maintainer.`);
     } else {
       const d = e.report.decision;
       await label(pr.repo, pr.n, `report-${d}`);

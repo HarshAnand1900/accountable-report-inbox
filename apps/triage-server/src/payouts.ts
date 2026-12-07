@@ -1,7 +1,7 @@
 // Carries out a decision: move the money (refund or keep), then anchor the decision on-chain.
 // Safe to run again at any time: each step saves its transaction hash before sending, and is skipped once done.
 import { createHash } from 'node:crypto';
-import type { Chain, PreparedTx } from './chain.ts';
+import { escrowParams, type Chain, type PreparedTx } from './chain.ts';
 import type { Db, ReportRow } from './db.ts';
 
 // How long a saved-but-unseen transaction is trusted to still show up before it is sent again.
@@ -107,7 +107,12 @@ export async function finishReport(db: Db, chain: Chain, id: number, waitMs = 60
     const needsTransfer = r.fee_micro > 0 && r.payout_to;
     if (needsTransfer) {
       const memo = `ARI ${r.decision === 'junk' ? 'keep' : 'refund'} report ${r.id}`;
-      const done = await step(chain, r.payout_tx, now() - decidedAt, () => chain.prepareTransfer(r.payout_to!, r.fee_micro, memo, r.currency), (h) => db.setPayoutTx(id, h), waitMs, retryFailed);
+      // An escrow fee leaves the contract only through it: the maintainer's own decide (its hash is saved as payout_tx
+      // before this runs, so this step just confirms it), or after 30 days the contract's refund_expired, which anyone may call.
+      const prepare = r.escrow && chain.escrow
+        ? () => chain.escrow!.prepare('refund_expired', escrowParams.refund(r.id))
+        : () => chain.prepareTransfer(r.payout_to!, r.fee_micro, memo, r.currency);
+      const done = await step(chain, r.payout_tx, now() - decidedAt, prepare, (h) => db.setPayoutTx(id, h), waitMs, retryFailed);
       if (!done) return db.report(id)!;
     }
     db.setStatus(id, 'PAID_OUT');
@@ -120,4 +125,18 @@ export async function finishReport(db: Db, chain: Chain, id: number, waitMs = 60
     db.setStatus(id, 'ANCHORED');
   }
   return db.report(id)!;
+}
+
+// Moves a report's fee from the inbox account into the escrow contract (after x402 paid the inbox). True once it is
+// final. A deposit the chain refused (e.g. no maintainer registered) moved nothing: the report then stays on the normal
+// path, where the inbox account itself refunds or keeps the fee.
+export async function depositReport(db: Db, chain: Chain, id: number, waitMs = 60_000, now = Date.now): Promise<boolean> {
+  const r = db.report(id)!;
+  if (!r.escrow || !chain.escrow) return true;
+  if (r.escrow_tx && (await chain.txState(r.escrow_tx)) === 'failed') {
+    db.setEscrowOff(id);
+    return true;
+  }
+  return step(chain, r.escrow_tx, now() - r.created_at,
+    () => chain.escrow!.prepare('deposit', escrowParams.deposit(r.id, r.project_id, r.payer!), r.fee_micro), (h) => db.setEscrowTx(id, h), waitMs, false);
 }

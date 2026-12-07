@@ -81,7 +81,7 @@ const prOpened = (association: string, repo = REPO, action = 'opened') => ({
   pull_request: { number: 7, html_url: `https://github.com/${repo}/pull/7`, author_association: association },
 });
 const report = (over: Partial<ReportRow> = {}) => ({
-  id: 9, project_id: PROJECT, kind: 'bug', badge: BADGE, agent_id: 1565, owner_account: '4euPK8owner', fee_micro: 5_000_000,
+  id: 9, project_id: PROJECT, kind: 'bug', badge: BADGE, agent_id: 1565, owner_account: '4euPK8owner', fee_micro: 5_000_000, currency: 'CCD',
   ref: `https://github.com/${REPO}/pull/7`, decision: null, ...over,
 }) as ReportRow;
 const event = (type: InboxEvent['type'], r: ReportRow): InboxEvent => ({ type, report: r, links: { payment: 'https://x/pay', payout: 'https://x/refund', anchor: 'https://x/anchor' } });
@@ -142,6 +142,8 @@ test('accepted report for the PR: label verified-agent and comment with the fee 
   assert.deepEqual(labelCall.body, { labels: ['verified-agent'] });
   assert.match(commentCall.body.body, /agent #1565/);
   assert.match(commentCall.body.body, /5 CCD review fee \(\[transaction\]\(https:\/\/x\/pay\)\)/);
+  await gh.onEvent(event('accepted', report({ fee_micro: 1_000_000, currency: 'EURQ' })));
+  assert.match(posts().at(-1)!.body.body, /1 EURQ review fee/, 'a euro fee is not called CCD');
 });
 
 test("nobody can verify someone else's PR: the PR description must name the paying agent's badge", async () => {

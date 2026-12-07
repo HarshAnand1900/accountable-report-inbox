@@ -6,6 +6,15 @@ import {
   Cbor,
   CborAccountAddress,
   CborMemo,
+  ContractAddress,
+  ContractName,
+  Energy,
+  EntrypointName,
+  Parameter,
+  ReceiveName,
+  ReturnValue,
+  getEmbeddedModuleSchema,
+  getUpdateContractParameterSchema,
   DataBlob,
   TokenAmount,
   TokenId,
@@ -39,7 +48,35 @@ export interface Chain {
   txState(txHash: string): Promise<TxState>;
   // A finalized RegisterData transaction's sender and bytes, or null if it isn't one (or isn't finalized).
   readAnchor(txHash: string): Promise<{ sender: string; data: Buffer } | null>;
+  escrow?: EscrowChain; // only when ESCROW_CONTRACT is set
 }
+
+// The `ari_escrow` contract (contracts/escrow): holds CCD fees; only the project's maintainer releases them.
+export interface EscrowChain {
+  address: { index: number; subindex: number };
+  prepare(entry: 'deposit' | 'refund_expired', param: Uint8Array, microCcd?: number): Promise<PreparedTx>;
+  // A finalized, successful `decide` call on this contract: who sent it, for which report, which decision. Null if it
+  // isn't one (or didn't finalize within waitMs).
+  readDecision(txHash: string, waitMs?: number): Promise<{ sender: string; report: number; decision: EscrowDecision } | null>;
+  maintainer(project: string): Promise<string | null>; // the account the contract lets decide this project's reports
+  decideSchema(): Promise<string>; // base64 parameter schema of `decide`, for the wallet
+}
+export type EscrowDecision = 'valid' | 'junk' | 'duplicate' | 'expired';
+const DECISIONS: EscrowDecision[] = ['valid', 'junk', 'duplicate', 'expired']; // the contract's enum order
+
+// The contract's parameters, in Concordium's binary format (u64 little-endian, strings with a u32 length).
+const u64 = (n: number) => { const b = Buffer.alloc(8); b.writeBigUInt64LE(BigInt(n)); return b; };
+const str = (s: string) => { const b = Buffer.from(s, 'utf8'); const l = Buffer.alloc(4); l.writeUInt32LE(b.length); return Buffer.concat([l, b]); };
+export const escrowParams = {
+  deposit: (report: number, project: string, owner: string) => Buffer.concat([u64(report), str(project), Buffer.from(AccountAddress.fromBase58(owner).decodedAddress)]),
+  refund: (report: number) => u64(report),
+  maintainer: (project: string) => str(project),
+  // DecideParams = report u64 + decision enum tag (u8).
+  readDecide(hex: string): { report: number; decision: EscrowDecision } | null {
+    const b = Buffer.from(hex, 'hex');
+    return b.length === 9 && DECISIONS[b[8]] ? { report: Number(b.readBigUInt64LE(0)), decision: DECISIONS[b[8]] } : null;
+  },
+};
 
 // Memos are read as CBOR by wallets and CCDExplorer. A CBOR text string = header (type 3 + length) + UTF-8 bytes.
 export function cborText(s: string): Buffer {
@@ -64,10 +101,10 @@ export function paymentIn(summary: any, want: { payTo: string; amount: string; a
   return paid > 0n && paid >= BigInt(want.amount) ? { payer: String(summary?.sender), microCcd: Number(paid) } : null;
 }
 
-export function concordiumChain(opts: { host: string; port: number; sender?: string; senderKey?: string }): Chain {
+export function concordiumChain(opts: { host: string; port: number; sender?: string; senderKey?: string; escrow?: { index: number; subindex: number } }): Chain {
   const client = new ConcordiumGRPCNodeClient(opts.host, opts.port, credentials.createSsl());
 
-  async function prepare(build: () => ReturnType<typeof Transaction.transfer> | ReturnType<typeof Transaction.registerData> | ReturnType<typeof Transaction.tokenUpdate>): Promise<PreparedTx> {
+  async function prepare(build: () => ReturnType<typeof Transaction.transfer> | ReturnType<typeof Transaction.registerData> | ReturnType<typeof Transaction.tokenUpdate> | ReturnType<typeof Transaction.updateContract>): Promise<PreparedTx> {
     if (!opts.sender || !opts.senderKey) throw new Error('TRIAGE_ACCOUNT and TRIAGE_PRIVATE_KEY must be set to send transactions');
     const sender = AccountAddress.fromBase58(opts.sender);
     const { nonce } = await client.getNextAccountNonce(sender);
@@ -82,7 +119,9 @@ export function concordiumChain(opts: { host: string; port: number; sender?: str
     };
   }
 
+  const escrow = opts.escrow ? escrowChain(client, opts.escrow, prepare) : undefined;
   return {
+    escrow,
     // Returns the payer if the transaction is finalized and pays `amount` microCCD to `payTo`, else null.
     // A just-sent transaction can take a little while to appear, so keep looking for up to `waitMs`.
     async findPayment(txHash, want, waitMs = 60_000) {
@@ -149,5 +188,53 @@ export function concordiumChain(opts: { host: string; port: number; sender?: str
         throw e;
       }
     },
+  };
+}
+
+function escrowChain(client: ConcordiumGRPCNodeClient, at: { index: number; subindex: number }, prepare: (build: () => any) => Promise<PreparedTx>): EscrowChain {
+  const contract = ContractAddress.create(at.index, at.subindex);
+  let schema: Promise<string> | null = null;
+  return {
+    address: at,
+    prepare: (entry, param, microCcd = 0) =>
+      prepare(() => Transaction.updateContract({
+        amount: CcdAmount.fromMicroCcd(BigInt(microCcd)),
+        address: contract,
+        receiveName: ReceiveName.fromString(`ari_escrow.${entry}`),
+        message: Parameter.fromBuffer(param),
+      }, Energy.create(20_000))),
+
+    async readDecision(txHash, waitMs = 60_000) {
+      const deadline = Date.now() + waitMs;
+      for (;;) {
+        const status = await client.getBlockItemStatus(TransactionHash.fromHexString(txHash)).catch(() => undefined);
+        if (status?.status === 'finalized') {
+          const summary: any = status.outcome?.summary;
+          const ev = summary?.transactionType === 'update' ? summary.events?.[0] : null;
+          if (ev?.tag !== 'Updated' || BigInt(ev.address?.index) !== BigInt(at.index) || BigInt(ev.address?.subindex) !== BigInt(at.subindex)) return null;
+          if (String(ev.receiveName?.value ?? ev.receiveName) !== 'ari_escrow.decide') return null;
+          const call = escrowParams.readDecide(typeof ev.message === 'string' ? ev.message : Parameter.toHexString(ev.message));
+          return call && { sender: String(summary.sender), ...call };
+        }
+        if (Date.now() >= deadline) return null;
+        await new Promise((r) => setTimeout(r, 2000));
+      }
+    },
+
+    async maintainer(project) {
+      const r: any = await client.invokeContract({ contract, method: ReceiveName.fromString('ari_escrow.view_maintainer'), parameter: Parameter.fromBuffer(escrowParams.maintainer(project)) });
+      if (r.tag !== 'success' || !r.returnValue) throw new Error('escrow view_maintainer failed');
+      const b = Buffer.from(ReturnValue.toBuffer(r.returnValue));
+      return b[0] === 1 ? AccountAddress.toBase58(AccountAddress.fromBuffer(b.subarray(1, 33))) : null; // Option tag, then 32 bytes
+    },
+
+    decideSchema: () =>
+      (schema ??= (async () => {
+        const info = await client.getInstanceInfo(contract);
+        const module = await client.getModuleSource(info.sourceModule);
+        const embedded = await getEmbeddedModuleSchema(module);
+        if (!embedded) throw new Error('the escrow module has no embedded schema');
+        return Buffer.from(getUpdateContractParameterSchema(embedded.buffer, ContractName.fromString('ari_escrow'), EntrypointName.fromString('decide'))).toString('base64');
+      })().catch((e) => { schema = null; throw e; })),
   };
 }

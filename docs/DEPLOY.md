@@ -216,9 +216,35 @@ Guardrails:
   visitors' browsers. A visitor can decide only the
   report their own click created (a secret ticket, 2 hours).
 
-Cost per run: about 10 CCD of triage gas for the refund or junk transfer and the record. On Junk, the demo account also
-loses its 50 CCD fee. Keep both accounts topped up. A run nobody decides is refunded by the 30-day job. A restart ends
-open tickets; those reports wait for that refund.
+Cost per run: about 10 CCD of triage gas for the refund or junk transfer and the record. On Junk, the 50 CCD fee goes
+back to the demo account (on this demo project only), so only gas is spent. Keep both accounts topped up. A run nobody
+decides is refunded by the 30-day job. A restart ends open tickets; those reports wait for that refund.
+
+## 8. Optional: the escrow contract (CCD fees held by a contract, not the inbox)
+
+Build on the laptop (WSL; the VPS is too small), from the repo root:
+
+```bash
+cd contracts/escrow
+cargo concordium build --schema-embed --out concordium-out/module.wasm.v1   # cargo-concordium + toolchain 1.85 with wasm32v1-none
+cargo test                                                                  # 6 tests on a simulated chain
+```
+
+Copy `concordium-out/module.wasm.v1` to the VPS. Then, on the VPS (testnet transactions paid by the triage account,
+which becomes the contract's operator):
+
+```bash
+node --env-file=.env apps/triage-server/src/deploy-escrow.ts deploy ~/module.wasm.v1
+# put the printed ESCROW_CONTRACT=<index,0> in .env, then register each project's maintainer account (once per project):
+node --env-file=.env apps/triage-server/src/deploy-escrow.ts maintainer demo <maintainer account>
+sudo systemctl restart report-inbox
+```
+
+- The junk fund is `KEEP_ACCOUNT` at deploy time, fixed in the contract forever.
+- The maintainer decides from the dashboard: Valid / Junk / Duplicate open the Concordium Wallet with a `decide`
+  transaction (a little gas, paid by the maintainer). Register the account that proved the project's maintainer ID.
+- Only new CCD reports of registered projects use the escrow; reports from before keep the old path.
+- Check it: `curl $B/escrow` shows the contract; each escrow report's queue row links its deposit transaction.
 
 ## Operating notes
 

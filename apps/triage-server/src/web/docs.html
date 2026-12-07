@@ -157,7 +157,7 @@ sequenceDiagram
 <tr><th>Tier</th><th>Rule</th><th>Default fee</th><th>Open reports</th></tr>
 <tr><td>New</td><td>Everyone else</td><td class="mono">100 CCD</td><td>1</td></tr>
 <tr><td>Trusted</td><td>3+ valid, and a current Concordium ID proof</td><td class="mono">50 CCD</td><td>5</td></tr>
-<tr><td>Proven</td><td>10+ valid, no junk in the last 10, and a current ID proof</td><td class="mono">0</td><td>10</td></tr>
+<tr><td>Proven</td><td>10+ valid, no junk in the last 10, and a current ID proof</td><td class="mono">0 on trusted inboxes, else the Trusted fee</td><td>10</td></tr>
 <tr><td>Blocked</td><td>bad ≥ 3 and bad &gt; valid, or bad ≥ 3 in the last 10</td><td>No submissions</td><td>0</td></tr>
 </table>
 <p><b>Bad</b> = junk + ½ × duplicates. The recent window stops an owner from building a good name and then spending it on a burst of free junk.</p>
@@ -366,7 +366,7 @@ Body:    { projectId, ownerAccount, badge, nonce, expiresAt, report: { kind, tit
 <section id="limits">
 <h2>Honest limits</h2>
 <ul>
-<li>Custodial for now: the triage account holds fees until the decision. Protocol-Level Locks would keep them in the agent's own account.</li>
+<li>CCD fees of projects with a registered maintainer sit in our escrow contract: only the maintainer's own transaction releases them (refund, or the fixed public-good fund), anyone can refund after 30 days, and there is no withdraw. They pass through the inbox account for one block first. EURQ fees and other projects stay in the inbox account until the decision; Protocol-Level Locks would keep them in the agent's own account.</li>
 <li>One person can hold several accounts; tiers make a reset cost money but don't prevent it.</li>
 <li>Testnet identities are not real.</li>
 <li>Each decision costs about 2 euro cents of gas (about 10 CCD), paid by the inbox.</li>

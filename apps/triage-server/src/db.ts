@@ -34,6 +34,8 @@ export interface ReportRow {
   decided_at: number | null;
   decision_signer: string | null; // the maintainer account that signed the decision (null: unsigned)
   decision_sig: string | null;    // its Concordium signMessage signature, as JSON
+  escrow: number;                 // 1: the fee goes into the escrow contract; only the maintainer's on-chain decide releases it
+  escrow_tx: string | null;       // the deposit transaction into the escrow contract
 }
 
 export interface OwnerRecord {
@@ -92,6 +94,8 @@ export function openDb(path: string) {
   addColumn('projects', 'require_signed', 'INTEGER NOT NULL DEFAULT 0'); // 1: decisions must be signed by the maintainer ID account
   addColumn('reports', 'decision_signer', 'TEXT'); // maintainer account that signed the decision
   addColumn('reports', 'decision_sig', 'TEXT');    // its signature (JSON)
+  addColumn('reports', 'escrow', 'INTEGER NOT NULL DEFAULT 0'); // 1: fee held by the escrow contract
+  addColumn('reports', 'escrow_tx', 'TEXT');        // deposit into the escrow contract
   addColumn('projects', 'require_id','INTEGER NOT NULL DEFAULT 0'); // 1: only owners with a person-linked ID proof may submit
   addColumn('owner_identity', 'claim', "TEXT NOT NULL DEFAULT 'age'"); // what the ID proof showed: 'age' | 'doc'               // JSON {New, Trusted, Proven} in CCD; null = default policy
 
@@ -104,6 +108,7 @@ export function openDb(path: string) {
     project: db.prepare('SELECT * FROM projects WHERE id = ?'),
     addProject: db.prepare('INSERT OR IGNORE INTO projects (id, name, keep_account) VALUES (?, ?, ?)'),
     setProjectToken: db.prepare('UPDATE projects SET admin_token_sha256 = ? WHERE id = ?'),
+    setProjectKeep: db.prepare('UPDATE projects SET keep_account = ? WHERE id = ?'),
     setProjectRepo: db.prepare('UPDATE projects SET github_repo = ? WHERE id = ?'),
     setProjectName: db.prepare('UPDATE projects SET name = ? WHERE id = ?'),
     allProjects: db.prepare('SELECT id, name, github_repo FROM projects ORDER BY id'),
@@ -154,6 +159,10 @@ export function openDb(path: string) {
     unfinished: db.prepare("SELECT id FROM reports WHERE status IN ('DECIDED', 'PAID_OUT')"),
     decide: db.prepare("UPDATE reports SET status = 'DECIDED', decision = ?, payout_to = ?, decided_at = ?, decision_signer = ?, decision_sig = ? WHERE id = ? AND status = 'IN_QUEUE'"),
     setPayoutTx: db.prepare('UPDATE reports SET payout_tx = ? WHERE id = ?'),
+    setEscrow: db.prepare('UPDATE reports SET escrow = 1 WHERE id = ?'),
+    setEscrowOff: db.prepare('UPDATE reports SET escrow = 0 WHERE id = ?'),
+    setEscrowTx: db.prepare('UPDATE reports SET escrow_tx = ? WHERE id = ?'),
+    openEscrow: db.prepare("SELECT id FROM reports WHERE escrow = 1 AND status = 'IN_QUEUE'"),
     setStatus: db.prepare('UPDATE reports SET status = ? WHERE id = ?'),
     setAnchorTx: db.prepare('UPDATE reports SET anchor_tx = ? WHERE id = ?'),
   };
@@ -174,6 +183,8 @@ export function openDb(path: string) {
     close: () => db.close(),
     addProject: (id: string, name: string, keepAccount: string | null = null) => s.addProject.run(id, name, keepAccount),
     setProjectToken: (id: string, tokenSha256: string) => s.setProjectToken.run(tokenSha256, id),
+    // Only server setup calls this (the judges' demo); no route can change where a project's junk fees go.
+    setProjectKeep: (id: string, account: string) => s.setProjectKeep.run(account, id),
     // One project per GitHub repo, made on first sight, keyed by GitHub's permanent repo id (names can be renamed and
     // then claimed by someone else). The name is kept up to date for display.
     repoProject(repoId: number, fullName: string): string {
@@ -249,7 +260,7 @@ export function openDb(path: string) {
     unfinishedReportIds: () => (s.unfinished.all() as { id: number }[]).map((r) => r.id),
 
     // Save the maintainer's decision and update the owner's record, once. Returns false if it was already decided.
-    decide(id: number, decision: Decision, payoutTo: string | null, ownerAccount: string, at = Date.now(), signed?: { signer: string; sig: string }): boolean {
+    decide(id: number, decision: Decision, payoutTo: string | null, ownerAccount: string, at = Date.now(), signed?: { signer: string; sig: string | null }): boolean {
       return tx(() => {
         const changed = s.decide.run(decision, payoutTo, at, signed?.signer ?? null, signed?.sig ?? null, id).changes > 0;
         if (changed && decision !== 'expired') {
@@ -259,6 +270,10 @@ export function openDb(path: string) {
       });
     },
     setPayoutTx: (id: number, txHash: string) => s.setPayoutTx.run(txHash, id),
+    setEscrow: (id: number) => s.setEscrow.run(id),
+    setEscrowOff: (id: number) => s.setEscrowOff.run(id),
+    setEscrowTx: (id: number, txHash: string) => s.setEscrowTx.run(txHash, id),
+    openEscrowIds: () => (s.openEscrow.all() as { id: number }[]).map((r) => r.id),
     setAnchorTx: (id: number, txHash: string) => s.setAnchorTx.run(txHash, id),
     setStatus: (id: number, status: Status) => s.setStatus.run(status, id),
   };

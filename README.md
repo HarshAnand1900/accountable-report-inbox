@@ -151,7 +151,7 @@ sequenceDiagram
 |---|---|---|
 | New | Everyone at first | 100 CCD (≈ €0.23) |
 | Trusted | 3+ valid reports, plus a current ID proof | 50 CCD (≈ €0.12) |
-| Proven | 10+ valid, no junk in the last 10, plus a current ID proof | free |
+| Proven | 10+ valid, no junk in the last 10, plus a current ID proof | free on trusted inboxes, else the Trusted fee |
 | Blocked | 3 bad (junk + ½ × duplicates), overall or within the last 10 | can't submit |
 
 The ID proof is a zero-knowledge proof from the owner's Concordium wallet that a verified human stands behind the
@@ -186,9 +186,19 @@ the maintainer still merges on GitHub, and valid means "not slop", not "merged".
 **Is a report public?** No. Only the project's maintainers read it. The chain holds a fingerprint (hash) of it and the
 verdict, never the text. Public records show counts and verdicts only.
 
-**Who holds the fee while a report waits?** The inbox's triage account. That's custodial, and we say so openly; the
-production answer is Protocol-Level Locks, where the fee stays locked in the reporter's own account (see
-[Path to production](#path-to-production)).
+**Who holds the fee while a report waits?** For CCD fees on a project with a registered maintainer: our **escrow
+smart contract** ([`contracts/escrow`](contracts/escrow/src/lib.rs)), not us. x402 pays the inbox, and the inbox moves
+the fee into the contract right away (one block). After that:
+- only the project's maintainer account can release it, with its own `decide` transaction from the Concordium Wallet;
+- valid or duplicate pays the owner back, junk pays the public-good fund that was fixed when the contract was created;
+  nobody can name another destination;
+- after 30 days without a decision, **anyone** (the owner too) can call `refund_expired` and the owner gets the fee back;
+- the contract has **no withdraw**: the operator can put fees in, never take them out, decide, or take a project over
+  (it registers a project's first maintainer once; after that only that maintainer can hand the project on).
+
+EURQ fees, and projects without a registered maintainer, still sit in the inbox account until the decision (custodial,
+said openly). The production answer for those is Protocol-Level Locks, where the fee stays locked in the reporter's own
+account (see [Path to production](#path-to-production)).
 
 **What if the maintainer never answers?** After 30 days the fee is refunded automatically.
 
@@ -360,7 +370,8 @@ energy, about 428 CCD per EUR), so these are mainnet costs too.
 1. **Identity:** point at mainnet identity providers. The proof code is network-agnostic (`network` is one setting).
 2. **Token:** already EURQ on testnet; on mainnet it is the same token id on the other network (`EURO_TOKEN`).
 3. **Registry and facilitator:** use the mainnet Agent Registry (CIS-8004 / CIS-8) and a mainnet x402 facilitator.
-4. **Custody:** replace "the inbox holds the fee" with Protocol-Level Locks once they are on mainnet (below).
+4. **Custody:** CCD fees already sit in the escrow contract; move EURQ fees (and the one-block hop through the inbox
+   account) to Protocol-Level Locks once they are on mainnet (below).
 5. **Roles:** the public-good fund becomes a foundation's published address, and the operator, maintainers and
    agents are different people.
 6. **Pilot:** 2–3 open-source projects that already get AI-written security reports, plus one company bug bounty
@@ -382,7 +393,10 @@ energy, about 428 CCD per EUR), so these are mainnet costs too.
 
 ## Honest limits
 
-- **Custodial MVP:** the triage account holds fees between payment and decision, until Protocol-Level Locks.
+- **Custody, partly:** CCD fees pass through the inbox account for one block before the inbox moves them into the escrow
+  contract (x402 pays an account, not a contract); if the inbox didn't forward a fee, the report would show no escrow
+  deposit. EURQ fees and projects without a registered maintainer stay in the inbox account until the decision. The
+  operator registers each project's first maintainer in the contract (shown on chain).
 - **On testnet, one person plays every role.** The public-good account, the inbox, the demo maintainer and the demo
   agents all belong to the builder, so the demo shows the mechanism, not the independence. The demo reports are
   prepared fakes. Code keeps the roles apart (no route lets a maintainer change where junk fees go). Production: the
@@ -414,7 +428,7 @@ energy, about 428 CCD per EUR), so these are mainnet costs too.
 - **The public directory lists every repo that installs the App** (private repos as "Private repository", never by
   name), with its public stats.
 - **On GitHub we label, we don't lock.** An unvouched PR stays open and can be merged like any other.
-- **The judges' demo agent is ours.** On `/judges` our server signs and pays as a dedicated demo agent, so a visitor can drive the flow without a wallet. Its key sits on the server, and its project counts for nobody's reputation. Real agents hold their own keys.
+- **The judges' demo agent is ours.** On `/judges` our server signs and pays as a dedicated demo agent, so a visitor can drive the flow without a wallet. Its key sits on the server, and its project counts for nobody's reputation. Real agents hold their own keys. On that demo inbox only, a Junk deposit goes back to the demo agent instead of the public-good fund, so visitors clicking Junk can't empty it.
 - **The CIS-8 agent key proves who submits, not who pays.** The fee still comes from the owner's Concordium account.
   Proven agents pay 0, so they need only their agent key.
 
