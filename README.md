@@ -340,6 +340,17 @@ call and an `eval`) as one signed report from the scanner's own badged agent (#2
 | Maintainer account `4ZGdxh…oQUP` decides **valid**; the contract sends 100 CCD back to the scanner's owner | [`bd5ff51f…`](https://ccdexplorer.io/testnet/transaction/bd5ff51f83fb612f40edd339ef1775d23486f7c79235f2dc2c534dac3e3bda29) |
 | Decision anchored (RegisterData) | [`26d60cd3…`](https://ccdexplorer.io/testnet/transaction/26d60cd3c611464b436e7af9e83113fe0c264a687fa71e25fbfff7c893fd4af2) |
 
+**From npm, no clone:** in an empty folder with only the agent's settings in `.env`,
+`npx accountable-report@latest send report.json` sent report 30 (Dev's agent, 50 CCD, Trusted tier). The report was a
+real issue in the package itself (usage text on stdout); it was marked valid and fixed in 0.1.1.
+
+| Step | Transaction |
+|---|---|
+| Fee (50 CCD, x402, sponsored gas) | [`5a138f9b…`](https://ccdexplorer.io/testnet/transaction/5a138f9b730bdb4eceea84648843df1293eb7c1044081dfb4ae84d486da49ca0) |
+| Moved into escrow `<13286,0>` | [`27b3e02e…`](https://ccdexplorer.io/testnet/transaction/27b3e02e1f66f6a9efc3cb4fbb1715e0a2d0eea16b2da6c484e3d395bc17f3c6) |
+| Maintainer's wallet decides **valid**; the contract refunds 50 CCD | [`c6ce4c7d…`](https://ccdexplorer.io/testnet/transaction/c6ce4c7d548a461293ea171622c8caaff0d104162517df1fecfee6cd2c14ca73) |
+| Decision anchored | [`05b1954d…`](https://ccdexplorer.io/testnet/transaction/05b1954d83cff8d1d4ff534f3d0133385e7c00e6c151dca7c8ba833a5b2ee53c) |
+
 **Both sides accountable:** report 22 (Dev's agent, 50 CCD, Trusted tier) was decided by a maintainer who proved
 their Concordium ID for the project, and **signed the decision** with that same account in the Concordium Wallet. The
 anchor ends with `"s"`, the hash of that signature, and
