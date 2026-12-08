@@ -72,6 +72,7 @@ td{padding:10px 8px 10px 0;border-top:1px solid var(--line2);vertical-align:top;
 <button id="vall" class="pill pill-line" type="button">Verify all three headline runs on chain</button>
 </div>
 <div id="vallOut" style="display: flex; gap: 8px; flex-wrap: wrap" aria-live="polite"></div>
+<p id="live" class="muted mono" style="margin: 0; font-size: 13px"></p>
 <div class="band" id="band" aria-live="polite"></div>
 <nav class="toc" aria-label="On this page">
 <a class="chip ok" href="#s0">Start here · Ethereum agent, euro deposit</a>
@@ -247,6 +248,16 @@ const SPAMMER = '4GCZnKJdkynC32vss97B2qA3m1mQRrw7gDXKZ574gc5NWZyGMy';
 const RED_TEAM = '3S5PAUbaQx3nuARfr3HbgqTskbA7NueT3YXqxRj3t8cUZt3Hyg';
 const OUTSIDER = '4pC3jtiShoEMVWZUTheN4xcNdbUHpoKZCPN9jAjib9ciaBjins';
 const out = document.getElementById('results');
+// Which code is live and when the read-only live checks last ran (text only).
+Promise.all([fetch('/health').then((r) => r.json()), fetch('/status.json').then((r) => (r.ok ? r.json() : null)).catch(() => null)]).then(([h, st]) => {
+  const el = document.getElementById('live');
+  const last = st?.runs?.[0];
+  el.append('Live now: commit ');
+  const c = document.createElement('a'); c.className = 'ext'; c.textContent = h.commit ?? 'unknown';
+  if (h.commit) c.href = 'https://github.com/HarshAnand1900/accountable-report-inbox/commit/' + h.commit;
+  el.append(c, last ? ` · last live check ${Math.max(1, Math.round((Date.now() - last.at) / 60000))} min ago: ${last.passed} passed, ${last.failed} failed · ` : ' · ');
+  const s2 = document.createElement('a'); s2.href = '/status'; s2.textContent = 'status'; el.append(s2);
+}).catch(() => {});
 const btn = document.getElementById('run');
 const $ = (id) => document.getElementById(id);
 const TICK = '<svg width="12" height="12" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 8.5l3 3 7-7"/></svg>';

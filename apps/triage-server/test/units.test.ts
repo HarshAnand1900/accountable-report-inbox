@@ -162,6 +162,38 @@ test('a saved transaction the node has never seen is resent only 10 min after we
   assert.equal(sends, 1, 'past any expiry: it can never land, so resending is safe');
 });
 
+test('crash after broadcast, then restart: the payout is never sent twice', async () => {
+  // Process A saves the hash, broadcasts, and dies before it learns the outcome.
+  const a = await import('../src/payouts.ts?process=a');
+  let saved: string | null = null, sends = 0, chainState = 'unknown';
+  const chain = { txState: async () => chainState } as any;
+  const prepare = async () => ({ hash: `tx${++sends}`, submit: async () => { throw new Error('process killed'); } });
+  let t = 2_000_000_000;
+  await assert.rejects(a.step(chain, saved, () => t, prepare, (h: string) => (saved = h), 0, false));
+  assert.equal(saved, 'tx1', 'the hash was on disk before the broadcast');
+
+  // Process B starts fresh (nothing in memory) with only what was saved.
+  const b = await import('../src/payouts.ts?process=b');
+  const run = () => b.step(chain, saved, () => t, prepare, (h: string) => (saved = h), 0, false);
+  t += 60_000;
+  chainState = 'pending'; // the broadcast did reach the node
+  assert.equal(await run(), false);
+  chainState = 'finalized';
+  assert.equal(await run(), true, 'it landed: done, nothing resent');
+  assert.equal(sends, 1);
+
+  // The other case: the broadcast never left. B still waits a full window from its own start, longer than any expiry.
+  chainState = 'unknown';
+  saved = 'tx-lost';
+  assert.equal(await run(), false);
+  t += b.RESEND_AFTER_MS - 1;
+  assert.equal(await run(), false);
+  assert.equal(sends, 1, 'not yet: a 5-minute expiry means anything older than this window can never land');
+  t += 1;
+  await run().catch(() => {});
+  assert.equal(sends, 2, 'only now a second send, which is the first that can ever land');
+});
+
 test("escrowOf: a report's fee is read and decided on the contract it went into; rows from before v2 use v1", async () => {
   const { escrowOf } = await import('../src/chain.ts');
   const v2 = { address: { index: 2, subindex: 0 } } as any, v1 = { address: { index: 1, subindex: 0 } } as any;

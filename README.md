@@ -11,6 +11,7 @@
   that account, so it's provably theirs, not the operator's ([report 22](https://ccdexplorer.io/testnet/transaction/50344befaabe70c526d9af2f20acdd92d6762b8f97754bbee5d37f992ed4ec98)).
   A project can require it.
 - **Try it, no wallet:** [accountable-inbox.duckdns.org/judges](https://accountable-inbox.duckdns.org/judges)
+  (same server, if DuckDNS ever fails to resolve: [13-238-253-29.sslip.io/judges](https://13-238-253-29.sslip.io/judges))
 - **Watch:** [3-minute video](https://www.youtube.com/watch?v=4FvNrgwJPuI)
 - **Proof:** a deposit [paid](https://ccdexplorer.io/testnet/transaction/afba07db74a66b718e18a9a31585b562138ab43598f4bbbb2771f0765db3061a),
   [refunded](https://ccdexplorer.io/testnet/transaction/7c9508ff69c48ebb56d384eb45a9e3ed88cf61ac4f01b3cce14bcbf2bbe1ab9a)

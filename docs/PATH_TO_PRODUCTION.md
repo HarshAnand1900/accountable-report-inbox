@@ -105,6 +105,14 @@ Act at all.
    agents (on testnet one person plays every role).
 6. Move storage from SQLite to Postgres and add backups (report text is sensitive: encrypt it at rest).
 7. Sponsor maintainers' escrow decisions.
+8. Make the safe settings the default for production projects. They all exist today, but are switches, off by default
+   on testnet so outside agents and maintainers can try the inbox without a wallet:
+   - a current maintainer ID proof before a project can decide anything;
+   - **Require signed decisions** (on for `demo` already);
+   - escrow on for CCD fees;
+   - **Require ID** for agent owners, so a ban follows the person.
+9. A stable domain and a second region (today: one VPS, reachable as `accountable-inbox.duckdns.org` and
+   `13-238-253-29.sslip.io`).
 
 ## 6. Pilot
 
