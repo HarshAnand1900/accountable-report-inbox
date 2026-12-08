@@ -33,6 +33,7 @@ export interface SubmitOptions {
   requireEscrow?: boolean; // pay only fees the 402 says go into the escrow contract (the inbox can't move them itself)
   maxJunkRate?: number;    // refuse a project that marked more than this share of its decided reports junk (default 0.5, from 3 decisions)
   registryUrl?: string;
+  network?: 'testnet' | 'mainnet'; // the chain this agent pays on (default testnet); a 402 for any other network is refused
   log?: (message: string) => void;
 }
 
@@ -46,8 +47,13 @@ export interface SubmitResult {
 export { inboxAgentOf };
 
 // A token's decimals, read from the chain (never from the inbox): the fee in whole tokens is amount / 10^decimals.
-async function chainDecimals(tokenId: string): Promise<number> {
-  const grpc = new ConcordiumGRPCNodeClient('grpc.testnet.concordium.com', 20000, credentials.createSsl());
+// x402 network ids (CAIP-2: each chain's genesis hash) and public nodes.
+const NETWORKS = {
+  testnet: { id: 'ccd:4221332d34e1694168c2a0c0b3fd0f27', grpc: 'grpc.testnet.concordium.com' },
+  mainnet: { id: 'ccd:9dd9ca4d19e9393877d2c44b70f89acb', grpc: 'grpc.mainnet.concordium.software' },
+};
+async function chainDecimals(tokenId: string, network: keyof typeof NETWORKS): Promise<number> {
+  const grpc = new ConcordiumGRPCNodeClient(NETWORKS[network].grpc, 20000, credentials.createSsl());
   return (await grpc.getTokenInfo(TokenId.fromString(tokenId))).state.decimals;
 }
 
@@ -114,11 +120,13 @@ async function send(report: Report, o: SubmitOptions, step: { paying: boolean })
   const tokenLimit = Object.entries(o.maxFeeTokens ?? {}).find(([t]) => t.toLowerCase() === asset.toLowerCase())?.[1];
   const limit = asset === 'CCD' ? (o.maxFeeCcd ?? 150) : tokenLimit;
   if (!option || limit === undefined) return refuse(`unsupported payment option (${asset}); allow it in maxFeeTokens to pay in it`);
+  const net = o.network ?? 'testnet';
+  if (option.network !== NETWORKS[net].id) return refuse(`the inbox asks for payment on network ${JSON.stringify(option.network)}, not ${net}`);
   // x402 amounts are whole numbers of the smallest unit; anything else (null reads as 0, "1.5", "1e30") is a broken inbox.
   if (typeof option.amount !== 'string' || !/^\d{1,30}$/.test(option.amount)) return refuse(`the fee amount ${JSON.stringify(option.amount)} is not a whole number`);
   // The amount is in the asset's smallest unit. x402 pays it with the token's real decimals, so judge it with them too:
   // otherwise a 0-decimal token asked as "2000000" would look like 2 and cost two million.
-  const decimals = asset === 'CCD' ? 6 : await (o.tokenDecimals ?? chainDecimals)(asset).catch(() => null);
+  const decimals = asset === 'CCD' ? 6 : await (o.tokenDecimals ?? ((t: string) => chainDecimals(t, net)))(asset).catch(() => null);
   if (decimals === null) return refuse(`could not read ${asset}'s decimals from the chain`);
   const feeCcd = Number(option.amount) / 10 ** decimals;
   if (!(feeCcd >= 0) || feeCcd > limit) return refuse(`fee ${feeCcd} ${asset} is above the limit of ${limit} ${asset}`);
@@ -130,7 +138,7 @@ async function send(report: Report, o: SubmitOptions, step: { paying: boolean })
   if (proj && !proj.trusted) log(`note: project ${proj.id} is not on this inbox's trusted list; its decisions count only there`);
   let inboxAgent: number | null = null;
   if (o.verifyInbox !== false) {
-    inboxAgent = await inboxAgentOf(option.payTo, o.registryUrl, o.inboxAgent).catch(() => null);
+    inboxAgent = await inboxAgentOf(option.payTo, o.registryUrl, o.inboxAgent, net).catch(() => null);
     if (inboxAgent === null)
       return refuse(o.inboxAgent === undefined
         ? `the fee would go to ${option.payTo}, which has no valid agent badge`

@@ -38,8 +38,8 @@ export interface Submission {
 
 // The badged agent owned by `payTo` (the inbox's fee account): its id, or null if none. With `want`, only that agent
 // counts. Used by agents before paying, and by the inbox to publish its own agent id.
-export async function inboxAgentOf(payTo: string, registryUrl = 'https://agent-registry-mcp.concordium.com/', want?: number): Promise<number | null> {
-  const res = await fetch(new URL(`v1/check-badge/${encodeURIComponent(payTo)}?network=testnet`, registryUrl));
+export async function inboxAgentOf(payTo: string, registryUrl = 'https://agent-registry-mcp.concordium.com/', want?: number, network: 'testnet' | 'mainnet' = 'testnet'): Promise<number | null> {
+  const res = await fetch(new URL(`v1/check-badge/${encodeURIComponent(payTo)}?network=${network}`, registryUrl));
   if (!res.ok) return null;
   const body = await res.json();
   const agent = (body.agents ?? []).find((a: any) => a.badge_valid === true && a.on_chain?.owner_account === payTo && (want === undefined || Number(a.token_id) === want));

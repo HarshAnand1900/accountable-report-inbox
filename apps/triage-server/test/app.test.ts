@@ -418,6 +418,19 @@ test('duplicate of a junk report is refused', async () => {
   assert.equal((await decide(id, 'duplicate', { duplicateOf: first })).status, 400);
 });
 
+test('break-it (outside review): a duplicate of a report that is still open is refused, so it can never end up pointing at junk', async () => {
+  const first = await paidReport();
+  settleReply = { ...settleReply, transaction: 'b'.repeat(64) };
+  verifyReply = { isValid: true, payer: SPAMMER };
+  settleReply = { ...settleReply, payer: SPAMMER };
+  const id = await paidReport(submission({ ownerAccount: SPAMMER, badge: 'spamBadge' }));
+  const r = await decide(id, 'duplicate', { duplicateOf: first });
+  assert.equal(r.status, 400);
+  assert.match(r.body.error, /decide that one first/);
+  await decide(first, 'valid');
+  assert.equal((await decide(id, 'duplicate', { duplicateOf: first })).status, 200);
+});
+
 test('decisions are idempotent: deciding again sends nothing new; a different decision is refused', async () => {
   const id = await paidReport();
   await decide(id, 'valid');

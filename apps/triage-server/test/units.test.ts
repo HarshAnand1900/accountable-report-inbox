@@ -218,3 +218,14 @@ test('escrow view_deposit is read with its deposit time (the contract counts ref
   assert.equal(escrowParams.readDeposit(settled)!.settled, 'valid');
   assert.equal(escrowParams.readDeposit(Buffer.from([0])), undefined);
 });
+
+test('a signed decision whose signature cannot be confirmed is never reported as verified (outside review)', async () => {
+  const { verifyAnchor, anchorBytes: bytes } = await import('../src/payouts.ts');
+  const row = { id: 7, project_id: 'demo', agent_id: 1565, owner_account: 'o', decision: 'valid', content_hash: 'h', anchor_tx: 'a'.repeat(64), decision_signer: 'm', decision_sig: '{"x":1}', duplicate_of: null };
+  const chain = (sigOk: boolean) => ({ readAnchor: async () => ({ sender: 'triage', data: Buffer.from(bytes(row)) }), verifySignature: async () => sigOk }) as any;
+  assert.deepEqual(await verifyAnchor(chain(true), row, ['triage']), { verified: true, issue: null, signatureVerified: true });
+  const bad = await verifyAnchor(chain(false), row, ['triage']);
+  assert.equal(bad.verified, null, 'unconfirmed, not verified');
+  assert.equal(bad.signatureVerified, false);
+  assert.match(bad.issue!, /signature could not be confirmed/);
+});

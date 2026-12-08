@@ -64,7 +64,10 @@ export async function verifyAnchor(
   if (!r.decision_signer || !r.decision_sig) return { verified: true, issue: null };
   // The anchor holds the signature's hash; this checks the signature itself against the maintainer's on-chain keys.
   const signatureVerified = await chain.verifySignature(r.decision_signer, decisionMessage(r, r.decision!, r.duplicate_of), JSON.parse(r.decision_sig));
-  return { verified: true, issue: signatureVerified ? null : "the maintainer's signature could not be confirmed (node busy or keys changed); try again", signatureVerified };
+  // A signature we can't confirm is never reported as verified. Not `false` either: the node may just be busy (verifySignature
+  // can't tell that apart from a wrong signature), so it stays unconfirmed and is checked again next time.
+  if (!signatureVerified) return { verified: null, issue: "the anchor matches, but the maintainer's signature could not be confirmed (node busy, or the account's keys changed); try again", signatureVerified };
+  return { verified: true, issue: null, signatureVerified };
 }
 
 export async function waitFinal(chain: Chain, hash: string, waitMs: number): Promise<'finalized' | 'failed' | 'pending' | 'unknown'> {

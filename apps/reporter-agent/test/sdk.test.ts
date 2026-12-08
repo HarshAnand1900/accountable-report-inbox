@@ -42,7 +42,7 @@ const registry = await serve((req) => {
 const opts = { inboxUrl: inbox, projectId: 'demo', account: DEV, accountKey, badge: 'b', registryUrl: registry };
 const ask = (feeCcd: number, payTo: string) => ({
   status: 402,
-  body: { x402Version: 2, tier: 'New', resource: { url: '/x' }, accepts: [{ scheme: 'exact', asset: 'CCD', amount: String(feeCcd * 1e6), payTo, extra: {} }] },
+  body: { x402Version: 2, tier: 'New', resource: { url: '/x' }, accepts: [{ scheme: 'exact', network: 'ccd:4221332d34e1694168c2a0c0b3fd0f27', asset: 'CCD', amount: String(feeCcd * 1e6), payTo, extra: {} }] },
 });
 
 test('a rejection before any fee is returned as is, and nothing is paid', async () => {
@@ -136,7 +136,7 @@ test('with inboxAgent pinned, an inbox owning a different badged agent is refuse
 });
 
 test('break-it: a hostile 402 (bad amounts, missing option) is refused and nothing is paid', async () => {
-  const bad = (amount: unknown) => ({ status: 402, body: { x402Version: 2, tier: 'New', resource: { url: '/x' }, accepts: [{ scheme: 'exact', asset: 'CCD', amount, payTo: BADGED, extra: {} }] } });
+  const bad = (amount: unknown) => ({ status: 402, body: { x402Version: 2, tier: 'New', resource: { url: '/x' }, accepts: [{ scheme: 'exact', network: 'ccd:4221332d34e1694168c2a0c0b3fd0f27', asset: 'CCD', amount, payTo: BADGED, extra: {} }] } });
   for (const reply of [bad('abc'), bad('-5000000'), bad('1e30'), bad('Infinity'), bad(null), bad('1.5'), { status: 402, body: { x402Version: 2 } }, { status: 402, body: { accepts: 'nope' } }]) {
     replies = [reply];
     got.length = 0;
@@ -156,4 +156,19 @@ test('requireEscrow: a fee the inbox would hold itself is refused; an escrow fee
   replies = [{ ...ask(5, '3notAnAgent'), body: { ...(ask(5, '3notAnAgent').body as object), escrow: true } }];
   const r2 = await submitReport(report, { ...opts, requireEscrow: true });
   assert.match(r2.body.error, /no valid agent badge/, 'passed the escrow check, stopped at the next one');
+});
+
+test('a 402 for another network (or none) is refused before paying', async () => {
+  const mainnet = { ...ask(5, BADGED), body: { ...(ask(5, BADGED).body as any), accepts: [{ ...(ask(5, BADGED).body as any).accepts[0], network: 'ccd:9dd9ca4d19e9393877d2c44b70f89acb' }] } };
+  const none = { ...ask(5, BADGED), body: { ...(ask(5, BADGED).body as any), accepts: [{ ...(ask(5, BADGED).body as any).accepts[0], network: undefined }] } };
+  for (const reply of [mainnet, none]) {
+    replies = [reply];
+    got.length = 0;
+    const r = await submitReport(report, opts);
+    assert.deepEqual([r.status, got.length], [0, 1]);
+    assert.match(r.body.error, /network/);
+  }
+  replies = [{ ...mainnet, body: { ...mainnet.body, accepts: [{ ...mainnet.body.accepts[0], payTo: '3notAnAgent' }] } }];
+  const onMainnet = await submitReport(report, { ...opts, network: 'mainnet' });
+  assert.match(onMainnet.body.error, /no valid agent badge/, 'an agent set to mainnet passes the network check and stops at the next one');
 });

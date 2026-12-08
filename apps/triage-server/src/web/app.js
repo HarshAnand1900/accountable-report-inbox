@@ -357,7 +357,7 @@ async function decide(r, decision) {
   S.confirmJunk = null;
   const body = decision ? { decision } : undefined;
   if (decision === 'duplicate') {
-    const n = Number(prompt(`Report #${r.id} repeats which earlier report in this project? Its number:`, '')?.replace('#', '').trim());
+    const n = Number(prompt(`Report #${r.id} repeats which earlier report in this project (already decided valid)? Its number:`, '')?.replace('#', '').trim());
     if (!Number.isSafeInteger(n) || n <= 0 || n >= r.id) return toast('Duplicate needs the number of an earlier report');
     body.duplicateOf = n;
   }

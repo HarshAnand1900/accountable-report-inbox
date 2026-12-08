@@ -1,4 +1,4 @@
-// Starts the triage server with the real services (testnet node, facilitator, registry).
+// Starts the triage server with the real services (Concordium node, facilitator, registry; CCD_NET picks testnet or mainnet).
 // Run from the repo root: node --env-file=.env apps/triage-server/src/server.ts
 import { readFile } from 'node:fs/promises';
 import { mkdirSync, readFileSync } from 'node:fs';
@@ -22,6 +22,18 @@ const env = (name: string, fallback?: string) => {
   return v;
 };
 
+// One switch for the network: the node, registry lookups, CIS-8 keys, ID proofs, credentials, the explorer and the x402
+// network id all follow it (each can still be overridden on its own).
+const NET = env('CCD_NET', 'testnet') as 'testnet' | 'mainnet';
+if (NET !== 'testnet' && NET !== 'mainnet') throw new Error("CCD_NET must be 'testnet' or 'mainnet'");
+const MAINNET = NET === 'mainnet';
+const GRPC_HOST = env('CCD_GRPC_HOST', MAINNET ? 'grpc.mainnet.concordium.software' : 'grpc.testnet.concordium.com');
+const EXPLORER = env('EXPLORER_URL', `https://ccdexplorer.io/${NET}`);
+const REGISTRY_URL = env('REGISTRY_URL', 'https://agent-registry-mcp.concordium.com/');
+// The CIS-8 key registry agents link their other-chain keys in. Testnet's is known; on mainnet it must be set.
+const cis8At = env('CIS8_CONTRACT', MAINNET ? undefined : '<12801,0>').match(/^<?(\d+),\s*(\d+)>?$/);
+if (!cis8At) throw new Error('CIS8_CONTRACT must look like <index,subindex>');
+
 const PAY_TO = env('PAY_TO_ACCOUNT');
 const FACILITATOR_URL = env('X402_FACILITATOR_URL');
 const FACILITATOR_KEY = env('X402_FACILITATOR_API_KEY');
@@ -44,7 +56,7 @@ if (process.env.ESCROW_CONTRACT && !escrowAt) throw new Error('ESCROW_CONTRACT m
 const escrowV1At = process.env.ESCROW_CONTRACT_V1?.match(/^<?(\d+),\s*(\d+)>?$/);
 if (process.env.ESCROW_CONTRACT_V1 && !escrowV1At) throw new Error('ESCROW_CONTRACT_V1 must look like <index,subindex>');
 const chain = concordiumChain({
-  host: env('CCD_GRPC_HOST', 'grpc.testnet.concordium.com'),
+  host: GRPC_HOST,
   port: Number(env('CCD_GRPC_PORT', '20000')),
   sender: PAY_TO,
   senderKey: process.env.TRIAGE_PRIVATE_KEY, // only needed to send refunds, keeps and anchors
@@ -55,14 +67,14 @@ const chain = concordiumChain({
 });
 
 // Concordium ID proofs for owners (zero-knowledge, verified against the chain).
-const grpc = new ConcordiumGRPCNodeClient(env('CCD_GRPC_HOST', 'grpc.testnet.concordium.com'), Number(env('CCD_GRPC_PORT', '20000')), credentials.createSsl());
-const identity = identityProofs(grpc, 'Testnet');
+const grpc = new ConcordiumGRPCNodeClient(GRPC_HOST, Number(env('CCD_GRPC_PORT', '20000')), credentials.createSsl());
+const identity = identityProofs(grpc, MAINNET ? 'Mainnet' : 'Testnet');
 
 // Optional: Verified Reporter credentials. Needs Concordium's web3id-issuer running and a CIS-4 registry (docs/CREDENTIAL.md).
 const registry = process.env.CREDENTIAL_REGISTRY?.match(/^<?(\d+),\s*(\d+)>?$/);
 // Needs PUBLIC_URL: the credential's document URLs must not come from a request's (fakeable) Host header.
 const issuer = process.env.CREDENTIAL_ISSUER_URL && registry && process.env.PUBLIC_URL
-  ? web3idIssuer(process.env.CREDENTIAL_ISSUER_URL, { index: Number(registry[1]), subindex: Number(registry[2]) }, 'testnet')
+  ? web3idIssuer(process.env.CREDENTIAL_ISSUER_URL, { index: Number(registry[1]), subindex: Number(registry[2]) }, NET)
   : undefined;
 if (process.env.CREDENTIAL_ISSUER_URL && !issuer) console.warn('Credentials stay off: set CREDENTIAL_REGISTRY and PUBLIC_URL too');
 
@@ -83,10 +95,15 @@ const post = (path: string, body: unknown) =>
 
 // The facilitator's sponsor account pays the reporter's gas. Reporters need it to build the payment.
 const supported = await fetch(new URL('supported', FACILITATOR_URL), { headers: { 'X-API-KEY': FACILITATOR_KEY } }).then((r) => r.json());
-const FEE_PAYER: string = supported.kinds[0].extra.feePayer;
+// The x402 network id (CAIP-2: the genesis hash) of the chosen network; the sponsor must be the facilitator's for it.
+const X402_NETWORK = env('CCD_NETWORK', MAINNET ? 'ccd:9dd9ca4d19e9393877d2c44b70f89acb' : 'ccd:4221332d34e1694168c2a0c0b3fd0f27');
+const kinds: any[] = supported.kinds ?? [];
+// On testnet the hosted facilitator's first entry has always been the sponsor; never guess like that on mainnet.
+const FEE_PAYER: string | undefined = (kinds.find((k) => k.network === X402_NETWORK) ?? (MAINNET ? undefined : kinds[0]))?.extra?.feePayer;
+if (!FEE_PAYER) throw new Error(`The facilitator offers no sponsor for ${X402_NETWORK}`);
 
 // This inbox's own badged agent, published in the SECURITY.md line and bot comments so agents can pin it.
-const INBOX_AGENT = await inboxAgentOf(PAY_TO, env('REGISTRY_URL', 'https://agent-registry-mcp.concordium.com/')).catch(() => null);
+const INBOX_AGENT = await inboxAgentOf(PAY_TO, REGISTRY_URL, undefined, NET).catch(() => null);
 if (INBOX_AGENT === null) console.warn(`PAY_TO_ACCOUNT owns no badged agent: agents will refuse to pay this inbox`);
 
 // Optional GitHub App adapter (see docs/DEPLOY.md). Off unless GITHUB_APP_ID is set.
@@ -127,22 +144,22 @@ const { app, expireOld } = createApp({
   sessionProjects: github?.sessionProjects,
   identity,
   credentials: issuer,
-  ownsAgent: (account) => inboxAgentOf(account, env('REGISTRY_URL', 'https://agent-registry-mcp.concordium.com/')).then((id) => id !== null),
+  ownsAgent: (account) => inboxAgentOf(account, REGISTRY_URL, undefined, NET).then((id) => id !== null),
   db,
   chain,
-  checkBadge: registryClient(env('REGISTRY_URL', 'https://agent-registry-mcp.concordium.com/'), 'testnet'),
-  ownerOfKey: keyRegistryClient(env('REGISTRY_URL', 'https://agent-registry-mcp.concordium.com/'), 'testnet'),
+  checkBadge: registryClient(REGISTRY_URL, NET),
+  ownerOfKey: keyRegistryClient(REGISTRY_URL, NET, { index: Number(cis8At[1]), subindex: Number(cis8At[2]) }),
   facilitator: {
     verify: (paymentPayload, paymentRequirements) => post('verify', { x402Version: 2, paymentPayload, paymentRequirements }),
     settle: (paymentPayload, paymentRequirements) => post('settle', { x402Version: 2, paymentPayload, paymentRequirements }),
   },
   config: {
     payTo: PAY_TO,
-    network: env('CCD_NETWORK', 'ccd:4221332d34e1694168c2a0c0b3fd0f27'),
+    network: X402_NETWORK,
     feePayer: FEE_PAYER,
     adminToken: env('ADMIN_TOKEN'),
     keepAccount: process.env.KEEP_ACCOUNT || null,
-    explorer: env('EXPLORER_URL', 'https://ccdexplorer.io/testnet'),
+    explorer: EXPLORER,
     // Triage accounts whose anchors count in ?verify=1 (comma-separated). Default: this server's own account.
     trustedAnchorers: process.env.TRUSTED_ANCHORERS?.split(',').map((s) => s.trim()).filter(Boolean),
     // Projects whose decisions count toward reputation everywhere: this server's own project plus TRUSTED_PROJECTS.
@@ -165,9 +182,9 @@ if (DEMO) {
     projectId: DEMO.id,
     inboxUrl: `http://127.0.0.1:${PORT}`,
     adminToken: DEMO_TOKEN,
-    explorer: env('EXPLORER_URL', 'https://ccdexplorer.io/testnet'),
+    explorer: EXPLORER,
     db,
-    checkBadge: registryClient(env('REGISTRY_URL', 'https://agent-registry-mcp.concordium.com/'), 'testnet'),
+    checkBadge: registryClient(REGISTRY_URL, NET),
     runsPerDay: Number(process.env.DEMO_RUNS_PER_DAY ?? 30),
     submit: (report, log) =>
       submitReport(report, { inboxUrl: `http://127.0.0.1:${PORT}`, projectId: DEMO.id, account: DEMO.account, accountKey: DEMO.key, badge: DEMO.badge, inboxAgent: INBOX_AGENT ?? undefined, maxFeeCcd: 50, log,
@@ -182,7 +199,7 @@ let cardTried = 0; // at most one registry lookup per 5 minutes, so this public 
 app.get('/.well-known/agent-card.json', async (_req, res) => {
   if ((!card || Date.now() - card.at > 60 * 60_000) && Date.now() - cardTried > 5 * 60_000) {
     cardTried = Date.now();
-    const found = await fetch(new URL(`v1/check-badge/${PAY_TO}?network=testnet`, env('REGISTRY_URL', 'https://agent-registry-mcp.concordium.com/')))
+    const found = await fetch(new URL(`v1/check-badge/${PAY_TO}?network=${NET}`, REGISTRY_URL))
       .then((r) => r.json()).then((b) => (b.agents ?? []).find((a: any) => Number(a.token_id) === INBOX_AGENT && a.on_chain?.owner_account === PAY_TO)).catch(() => null);
     const body = found?.agent_uri ? await fetch(found.agent_uri, { signal: AbortSignal.timeout(5000) }).then(async (r) => Buffer.from(await r.arrayBuffer())).catch(() => null) : null;
     if (body && createHash('sha256').update(body).digest('hex') === found.on_chain?.metadata_hash_hex) card = { at: Date.now(), body };

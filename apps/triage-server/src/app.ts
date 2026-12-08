@@ -465,13 +465,14 @@ export function createApp(deps: Deps) {
       if (!['valid', 'junk', 'duplicate'].includes(decision)) return void fail(res, 400, "decision must be 'valid', 'junk' or 'duplicate'");
       const keepTo = db.project(r.project_id)?.keep_account ?? config.keepAccount;
       if (decision === 'junk' && r.fee_micro > 0 && !keepTo) return void fail(res, 500, 'No public-good account configured (KEEP_ACCOUNT)');
-      // A duplicate must name the earlier report it repeats, in the same project and not junk; the anchor carries it.
+      // A duplicate must name the earlier report it repeats, in the same project, already decided valid or duplicate (an
+      // open one could still turn out junk, leaving this record pointing at junk); the anchor carries it.
       let duplicateOf: number | null = null;
       if (decision === 'duplicate') {
         const n = req.body?.duplicateOf;
         const earlier = Number.isSafeInteger(n) ? db.report(n) : undefined;
-        if (!earlier || earlier.project_id !== r.project_id || earlier.id >= r.id || earlier.decision === 'junk') {
-          return void fail(res, 400, 'A duplicate must name an earlier report in this project that was not junk (duplicateOf: its report number)');
+        if (!earlier || earlier.project_id !== r.project_id || earlier.id >= r.id || (earlier.decision !== 'valid' && earlier.decision !== 'duplicate')) {
+          return void fail(res, 400, 'A duplicate must name an earlier report in this project that was already decided valid or duplicate (duplicateOf: its report number); decide that one first');
         }
         duplicateOf = earlier.id;
       }

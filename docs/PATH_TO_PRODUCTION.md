@@ -96,7 +96,9 @@ Act at all.
 
 ## 5. Mainnet checklist
 
-1. Switch identity providers, the registry (CIS-8004 / CIS-8) and the x402 facilitator to mainnet (settings).
+1. Set `CCD_NET=mainnet` and `CIS8_CONTRACT` (the mainnet CIS-8 registry): the node, registry lookups, ID proofs,
+   credentials, explorer links and the x402 network id follow it, and agents refuse a 402 for another network (SDK
+   `network`, `CCD_NET` in the CLI and MCP server). Not yet run against mainnet: the first run checks each lookup.
 2. Set `EURO_TOKEN` to mainnet EURQ.
 3. Redeploy the escrow contract with the two-step handoff, from a verifiable build (same process as today:
    `cargo concordium build --verifiable`, source archive published).
@@ -112,7 +114,14 @@ Act at all.
    - escrow on for CCD fees;
    - **Require ID** for agent owners, so a ban follows the person.
 9. A stable domain and a second region (today: one VPS, reachable as `accountable-inbox.duckdns.org` and
-   `13-238-253-29.sslip.io`).
+   `13-238-253-29.sslip.io`). A second instance needs the payout and deposit locks moved from process memory into the
+   database first (a lease row per report, taken with compare-and-set): today two processes could each send a transfer for
+   the same report before either saves its hash. Until then: one instance, a standby only for failover.
+10. Idempotent submissions after a lost reply: today the SDK says "check the inbox before resending" and the owner record
+    lists every accepted report; production should store the signed submission client-side and let `409 already used`
+    return the report it created, so a blind retry can never pay twice.
+11. Resolve the moderate `uuid` advisory that comes in through `@concordium/web-sdk` (not used by our code; no safe
+    `npm audit fix` today: it forces a breaking change to the Concordium SDK).
 
 ## 6. Pilot
 
