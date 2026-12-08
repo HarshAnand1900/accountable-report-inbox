@@ -20,6 +20,7 @@ import {
   TokenId,
   TokenOperationType,
   Transaction,
+  TransactionExpiry,
   TransactionHash,
   buildBasicAccountSigner,
   verifyMessageSignature,
@@ -49,6 +50,7 @@ export interface Chain {
   // A finalized RegisterData transaction's sender and bytes, or null if it isn't one (or isn't finalized).
   readAnchor(txHash: string): Promise<{ sender: string; data: Buffer } | null>;
   escrow?: EscrowChain; // only when ESCROW_CONTRACT is set
+  isAccount?(account: string): boolean; // a well-formed account address (base58check); test fakes leave it out
 }
 
 // The `ari_escrow` contract (contracts/escrow): holds CCD fees; only the project's maintainer releases them.
@@ -129,7 +131,8 @@ export function concordiumChain(opts: { host: string; port: number; sender?: str
     if (!opts.sender || !opts.senderKey) throw new Error('TRIAGE_ACCOUNT and TRIAGE_PRIVATE_KEY must be set to send transactions');
     const sender = AccountAddress.fromBase58(opts.sender);
     const { nonce } = await client.getNextAccountNonce(sender);
-    const signable = (build() as any).addMetadata({ sender, nonce }).build();
+    // Expiry stays well under payouts.ts RESEND_AFTER_MS: an unseen tx older than that can never land, so a resend never pays twice.
+    const signable = (build() as any).addMetadata({ sender, nonce, expiry: TransactionExpiry.futureMinutes(5) }).build();
     const finalized = await Transaction.signAndFinalize(signable, buildBasicAccountSigner(opts.senderKey));
     // The node hashes the whole block item (kind byte + transaction). web-sdk 12.1's getAccountTransactionHash
     // leaves out the kind byte for v0 transactions, so its hash never shows up on-chain.
@@ -143,6 +146,9 @@ export function concordiumChain(opts: { host: string; port: number; sender?: str
   const escrow = opts.escrow ? escrowChain(client, opts.escrow, prepare) : undefined;
   return {
     escrow,
+    isAccount(account) {
+      try { AccountAddress.fromBase58(account); return true; } catch { return false; }
+    },
     // Returns the payer if the transaction is finalized and pays `amount` microCCD to `payTo`, else null.
     // A just-sent transaction can take a little while to appear, so keep looking for up to `waitMs`.
     async findPayment(txHash, want, waitMs = 60_000) {

@@ -1,0 +1,60 @@
+# GitHub Action: make an existing code scanner an accountable reporter.
+# Takes the scanner's SARIF output (CodeQL, Semgrep, ...) and sends its serious findings as ONE signed report to an
+# Accountable Report Inbox, paying the inbox's refundable fee from the agent owner's Concordium account (x402, no gas).
+# Valid: the fee comes back. Junk: it goes to the public-good fund and counts against the owner. See docs/AGENTS.md.
+name: Accountable Report Inbox – submit scanner findings
+description: Send a scanner's SARIF findings to an Accountable Report Inbox as one signed, fee-backed report.
+inputs:
+  sarif:
+    description: Path to the SARIF file the scanner wrote.
+    required: true
+  inbox-url:
+    description: The inbox's address.
+    default: https://accountable-inbox.duckdns.org
+  project-id:
+    description: The project to report to (its SECURITY.md line names it).
+    required: true
+  inbox-agent:
+    description: The inbox's agent id from the project's SECURITY.md line. Pins the inbox, so a look-alike can't take the fee.
+    required: false
+  min-severity:
+    description: Only findings at or above this are sent (low, medium, high, critical). None left = nothing sent, nothing paid.
+    default: high
+  max-fee-ccd:
+    description: Never pay more than this many CCD.
+    default: '150'
+  dry-run:
+    description: "'true' prints the report and pays nothing."
+    default: 'false'
+  account:
+    description: The agent owner's Concordium account (pays the fee, gets refunds). Use a secret.
+    required: false
+  account-key:
+    description: That account's signing key (hex). Always a secret.
+    required: false
+  badge:
+    description: The agent's Verified by Concordium badge.
+    required: false
+runs:
+  using: composite
+  steps:
+    - uses: actions/setup-node@v4
+      with:
+        node-version: 24
+    - run: npm ci --omit=dev --no-audit --no-fund
+      shell: bash
+      working-directory: ${{ github.action_path }}/apps/reporter-agent
+    - run: node "$GITHUB_ACTION_PATH/apps/reporter-agent/src/report.ts" "$SARIF"
+      shell: bash
+      env:
+        SARIF: ${{ inputs.sarif }}
+        TRIAGE_URL: ${{ inputs.inbox-url }}
+        PROJECT_ID: ${{ inputs.project-id }}
+        INBOX_AGENT: ${{ inputs.inbox-agent }}
+        MIN_SEVERITY: ${{ inputs.min-severity }}
+        MAX_FEE_CCD: ${{ inputs.max-fee-ccd }}
+        DRY_RUN: ${{ inputs.dry-run == 'true' && '1' || '' }}
+        SCAN_SOURCE: ${{ github.server_url }}/${{ github.repository }}/commit/${{ github.sha }}
+        REPORTER_ACCOUNT: ${{ inputs.account }}
+        REPORTER_PRIVATE_KEY: ${{ inputs.account-key }}
+        REPORTER_BADGE: ${{ inputs.badge }}

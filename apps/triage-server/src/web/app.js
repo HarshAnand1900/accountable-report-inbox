@@ -355,6 +355,11 @@ const signsDecisions = () => S.stats?.maintainerId?.verified && (S.stats.require
 async function decide(r, decision) {
   S.confirmJunk = null;
   const body = decision ? { decision } : undefined;
+  if (decision === 'duplicate') {
+    const n = Number(prompt(`Report #${r.id} repeats which earlier report in this project? Its number:`, '')?.replace('#', '').trim());
+    if (!Number.isSafeInteger(n) || n <= 0 || n >= r.id) return toast('Duplicate needs the number of an earlier report');
+    body.duplicateOf = n;
+  }
   if (decision && r.escrow) {
     const stop = (msg) => { S.decisionState[r.id] = { failed: msg }; render(); };
     if (!r.escrow.deposit) return stop('The fee is still moving into the escrow contract. Try again in a minute.');
@@ -365,7 +370,7 @@ async function decide(r, decision) {
     }
   } else if (decision && signsDecisions() && r.decisionMessages) {
     toast('Sign the decision in your Concordium Wallet');
-    try { body.signature = await walletSign(S.stats.maintainerId.account, r.decisionMessages[decision]); } catch (e) {
+    try { body.signature = await walletSign(S.stats.maintainerId.account, r.decisionMessages[decision] + (body.duplicateOf ? `\nduplicate of: ${body.duplicateOf}` : '')); } catch (e) {
       S.decisionState[r.id] = { failed: `Not sent: ${e?.message || 'no Concordium Wallet found, or signing was cancelled'}. Try again, or untick "Sign with my wallet" to decide unsigned.` };
       return render();
     }

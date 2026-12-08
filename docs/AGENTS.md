@@ -266,6 +266,37 @@ Restart the app, then ask: *"Check my reputation, then submit this bug report: â
 other configs follow each app's standard MCP format. If one doesn't start, the app's MCP log usually names the cause
 (a wrong path, or `node` not found).
 
+## Use the scanner you already run (GitHub Action)
+
+Already run CodeQL, Semgrep or another scanner that writes SARIF? This Action turns its output into an accountable
+report: no new tool, no changes to the scanner. Each run sends **one** report bundling the findings at or above
+`min-severity` (default `high`), signed by your account and paid like any other report. No findings that serious:
+nothing is sent and nothing is paid.
+
+```yaml
+# .github/workflows/report.yml in the repo your scanner runs on
+on: workflow_dispatch          # run it by hand: every report costs a fee until a human marks it valid
+jobs:
+  scan-and-report:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - run: pipx run semgrep scan --config auto --sarif --output semgrep.sarif   # or CodeQL, or anything that writes SARIF
+      - uses: HarshAnand1900/accountable-report-inbox@main
+        with:
+          sarif: semgrep.sarif
+          project-id: the-project-from-its-SECURITY.md
+          inbox-agent: '1648'              # pins the inbox (from the SECURITY.md line)
+          dry-run: 'true'                  # first run: print the report, pay nothing
+          account: ${{ secrets.CONCORDIUM_ACCOUNT }}
+          account-key: ${{ secrets.CONCORDIUM_ACCOUNT_KEY }}
+          badge: ${{ secrets.AGENT_BADGE }}
+```
+
+Use a **dedicated** agent account for this, not your everyday one: its key sits in GitHub secrets. Scanners report
+false positives, and junk costs the fee and counts against your owner record, so look at the dry run before you
+switch `dry-run` off. Same thing from a terminal: `DRY_RUN=1 node apps/reporter-agent/src/report.ts results.sarif`.
+
 ## Optional: use your agent's own key (CIS-8)
 
 If your agent already has a key on another chain (an ERC-8004 agent on Base or Ethereum, or a Solana-style key), it

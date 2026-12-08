@@ -86,7 +86,7 @@ test('transfer memos are CBOR text strings (what wallets and CCDExplorer decode)
 test('worst-case anchor fits the 256-byte RegisterData limit', () => {
   const bytes = anchorBytes({
     id: 9_999_999, project_id: 'p'.repeat(32), agent_id: 99_999_999, owner_account: '4'.repeat(50),
-    decision: 'duplicate', content_hash: 'f'.repeat(64),
+    decision: 'duplicate', content_hash: 'f'.repeat(64), duplicate_of: 9_999_998,
   });
   assert.ok(bytes.length <= 256, `${bytes.length} bytes`);
   assert.equal(Buffer.from(bytes).toString().slice(0, 3), 'ARI');
@@ -144,4 +144,20 @@ test('escrow: finds the decide call even when the payout events come first', asy
   assert.equal(decideIn({ ...summary, events: [updated(999n, 'ari_escrow.decide')] }, at), null); // another contract
   assert.equal(decideIn({ ...summary, events: [updated(13286n, 'ari_escrow.deposit')] }, at), null); // another entrypoint
   assert.equal(decideIn({ ...summary, transactionType: 'failed' }, at), null);
+});
+
+test('a saved transaction the node has never seen is resent only 10 min after we first had its hash, never by decision age', async () => {
+  const { step, RESEND_AFTER_MS } = await import('../src/payouts.ts');
+  const chain = { txState: async () => 'unknown' } as any;
+  let sends = 0;
+  const prepare = async () => ({ hash: `new${++sends}`, submit: async () => `new${sends}` });
+  let t = 1_000_000_000; // the decision was long ago; only the hash's own age counts
+  const run = () => step(chain, 'old', () => t, prepare, () => {}, 0, false);
+  assert.equal(await run(), false);
+  t += RESEND_AFTER_MS - 1;
+  assert.equal(await run(), false);
+  assert.equal(sends, 0, 'still inside its window: it could land, so no second payment');
+  t += 1;
+  await run();
+  assert.equal(sends, 1, 'past any expiry: it can never land, so resending is safe');
 });

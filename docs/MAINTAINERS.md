@@ -87,7 +87,7 @@ Then decide:
 | Button | Means | The fee | The owner's record |
 |---|---|---|---|
 | **Valid** | A real report, not slop. It doesn't have to be important, or merged | refunded | +1 valid |
-| **Duplicate** | Real, but already reported | refunded | no points (counts as half a bad mark) |
+| **Duplicate** | Real, but already reported: you name the earlier report, and its number goes on chain | refunded | no points (counts as half a bad mark) |
 | **Junk** | Slop, spam or nonsense | sent to the public-good fund | +1 junk |
 
 Junk asks you to confirm first. A decision sends two transactions on Concordium (the refund or junk transfer, then

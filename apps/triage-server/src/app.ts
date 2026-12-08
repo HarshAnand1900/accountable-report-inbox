@@ -457,6 +457,16 @@ export function createApp(deps: Deps) {
       if (!['valid', 'junk', 'duplicate'].includes(decision)) return void fail(res, 400, "decision must be 'valid', 'junk' or 'duplicate'");
       const keepTo = db.project(r.project_id)?.keep_account ?? config.keepAccount;
       if (decision === 'junk' && r.fee_micro > 0 && !keepTo) return void fail(res, 500, 'No public-good account configured (KEEP_ACCOUNT)');
+      // A duplicate must name the earlier report it repeats, in the same project and not junk; the anchor carries it.
+      let duplicateOf: number | null = null;
+      if (decision === 'duplicate') {
+        const n = req.body?.duplicateOf;
+        const earlier = Number.isSafeInteger(n) ? db.report(n) : undefined;
+        if (!earlier || earlier.project_id !== r.project_id || earlier.id >= r.id || earlier.decision === 'junk') {
+          return void fail(res, 400, 'A duplicate must name an earlier report in this project that was not junk (duplicateOf: its report number)');
+        }
+        duplicateOf = earlier.id;
+      }
       if (r.escrow) {
         if (!onChain || !chain.escrow) return void fail(res, 400, "This report's fee is held by the escrow contract: decide it from the project's maintainer account in the Concordium Wallet, then send the transaction hash as escrowTx");
         const d = await chain.escrow.readDecision(escrowTx);
@@ -465,7 +475,7 @@ export function createApp(deps: Deps) {
         // The contract already paid (and checked the sender is the project's maintainer): saving its hash as the payout
         // makes the payout step only confirm it. The sender is recorded as the one who decided.
         const to = decision === 'junk' ? await chain.escrow.fund() : r.payer; // where the contract actually sent it
-        if (db.decide(r.id, decision, to, r.owner_account, now(), { signer: d.sender, sig: null })) db.setPayoutTx(r.id, escrowTx);
+        if (db.decide(r.id, decision, to, r.owner_account, now(), { signer: d.sender, sig: null }, duplicateOf)) db.setPayoutTx(r.id, escrowTx);
       } else {
         // Optional: the maintainer signs the decision with the account that proved their Concordium ID for this project.
         let signed: { signer: string; sig: string } | undefined;
@@ -475,14 +485,17 @@ export function createApp(deps: Deps) {
         if (req.body?.signature !== undefined) {
           const m = maintainerIdOf(r.project_id);
           if (!m.verified) return void fail(res, 400, 'Prove your maintainer ID for this project first; decisions are signed with that account');
-          if (!(await chain.verifySignature(m.account, decisionMessage(r, decision), req.body.signature))) return void fail(res, 401, `The signature is not from the maintainer's ID account ${m.account}`);
+          if (!(await chain.verifySignature(m.account, decisionMessage(r, decision, duplicateOf), req.body.signature))) return void fail(res, 401, `The signature is not from the maintainer's ID account ${m.account}`);
           signed = { signer: m.account, sig: JSON.stringify(req.body.signature) };
-          try { anchorBytes({ ...r, decision, decision_signer: signed.signer, decision_sig: signed.sig }); } catch { return void fail(res, 400, 'This decision is too long to anchor with a signature; decide it unsigned'); }
+          try { anchorBytes({ ...r, decision, decision_signer: signed.signer, decision_sig: signed.sig, duplicate_of: duplicateOf }); } catch { return void fail(res, 400, 'This decision is too long to anchor with a signature; decide it unsigned'); }
         }
-        db.decide(r.id, decision, decision === "junk" ? keepTo : r.payer, r.owner_account, now(), signed);
+        db.decide(r.id, decision, decision === "junk" ? keepTo : r.payer, r.owner_account, now(), signed, duplicateOf);
       }
     } else if (decision && decision !== r.decision) {
       return void fail(res, 409, `Report already decided as ${r.decision}`);
+    } else if (onChain && escrowTx !== r.payout_tx) {
+      // Handing in the decide tx again is a safe retry; any other hash for a decided report is not.
+      return void fail(res, 409, `Report already decided by transaction ${r.payout_tx ?? '(none)'}`);
     }
     try {
       const done = await finish(r.id, admin); // a maintainer's click may resend a transfer that failed on-chain
@@ -769,6 +782,8 @@ export function createApp(deps: Deps) {
 
   app.get('/owners/:account/record', async (req, res) => {
     const account = String(req.params.account);
+    // A made-up string would otherwise read as a clean "New" owner.
+    if (chain.isAccount && !chain.isAccount(account)) return void fail(res, 400, 'Not a Concordium account address');
     const { record, tier, earnedTier, idNeeded, fee } = feeFor(account); // counts and tier: trusted projects only
     const rows = db.ownerReports(account);
     const decisions: Record<string, unknown>[] = rows.map((r) => ({

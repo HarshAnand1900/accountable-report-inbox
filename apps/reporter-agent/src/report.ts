@@ -3,14 +3,22 @@
 //   node --env-file=.env apps/reporter-agent/src/report.ts [report.json]
 //   node --env-file=.env --env-file=.env.spam apps/reporter-agent/src/report.ts apps/reporter-agent/reports/junk.json
 //   node --env-file=.env --env-file=.env.eur apps/reporter-agent/src/report.ts   (EU reporter, pays in EUDemo)
+//   node --env-file=.env apps/reporter-agent/src/report.ts results.sarif   (a scanner's SARIF output: one report for its
+//     findings at or above MIN_SEVERITY, default high; none left = nothing sent, nothing paid). DRY_RUN=1 prints, never pays.
 import { readFile } from 'node:fs/promises';
 import type { Report } from '../../../packages/shared/submission.ts';
+import { sarifToReport } from './sarif.ts';
 import { parseFeeTokens, submitReport } from './submit-report.ts';
+
+const input = JSON.parse(await readFile(process.argv[2] ?? new URL('../reports/security.json', import.meta.url), 'utf8'));
+const report: Report | null = Array.isArray(input?.runs)
+  ? sarifToReport(input, { minSeverity: (process.env.MIN_SEVERITY || undefined) as never, ref: process.env.REPORT_REF || undefined, source: process.env.SCAN_SOURCE || undefined })
+  : input;
+if (!report) { console.log('no findings at or above the minimum severity: nothing sent, nothing paid'); process.exit(0); }
+if (process.env.DRY_RUN === '1') { console.log(JSON.stringify(report, null, 2)); process.exit(0); }
 
 const { REPORTER_ACCOUNT, REPORTER_PRIVATE_KEY, REPORTER_BADGE } = process.env;
 if (!REPORTER_ACCOUNT || !REPORTER_PRIVATE_KEY || !REPORTER_BADGE) throw new Error('REPORTER_ACCOUNT, REPORTER_PRIVATE_KEY and REPORTER_BADGE must be set in .env');
-
-const report: Report = JSON.parse(await readFile(process.argv[2] ?? new URL('../reports/security.json', import.meta.url), 'utf8'));
 console.log(`submitting "${report.title}" as agent ${REPORTER_BADGE}`);
 
 const result = await submitReport(report, {

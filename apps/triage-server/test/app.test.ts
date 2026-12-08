@@ -146,8 +146,8 @@ async function submit(s: Submission, { pay = false, sig = sign(s), path = '/proj
   return { status: res.status, body: await res.json() };
 }
 const admin = { Authorization: `Bearer ${TOKEN}`, 'Content-Type': 'application/json' };
-async function decide(id: number, decision?: string) {
-  const res = await fetch(`${base}/reports/${id}/decision`, { method: 'POST', headers: admin, body: JSON.stringify({ decision }) });
+async function decide(id: number, decision?: string, extra: object = {}) {
+  const res = await fetch(`${base}/reports/${id}/decision`, { method: 'POST', headers: admin, body: JSON.stringify({ decision, ...extra }) });
   return { status: res.status, body: await res.json() };
 }
 async function paidReport(s = submission()) {
@@ -393,11 +393,27 @@ test('junk: fee goes to the public-good account, owner +1 junk', async () => {
   assert.equal(db.ownerRecord(SPAMMER).junkCount, 1);
 });
 
-test('duplicate: refunded, but no reputation points', async () => {
+test('duplicate: names an earlier non-junk report in the project, refunded, no points, anchor carries the reference', async () => {
+  const first = await paidReport();
+  await decide(first, 'valid');
+  settleReply = { ...settleReply, transaction: 'b'.repeat(64) };
   const id = await paidReport();
-  await decide(id, 'duplicate');
-  assert.equal(sent[0].to, DEV);
-  assert.deepEqual(db.ownerRecord(DEV), { validCount: 0, junkCount: 0, duplicateCount: 1 });
+  for (const extra of [{}, { duplicateOf: id }, { duplicateOf: id + 1 }, { duplicateOf: '1' }, { duplicateOf: 99999 }]) {
+    assert.equal((await decide(id, 'duplicate', extra)).status, 400, JSON.stringify(extra));
+  }
+  assert.equal(db.report(id)!.status, 'IN_QUEUE', 'nothing saved or paid');
+  assert.equal((await decide(id, 'duplicate', { duplicateOf: first })).status, 200);
+  assert.equal(sent.at(-2)!.to, DEV);
+  assert.deepEqual(db.ownerRecord(DEV), { validCount: 1, junkCount: 0, duplicateCount: 1 });
+  assert.equal(JSON.parse(sent.at(-1)!.data!.slice(3)).u, first);
+});
+
+test('duplicate of a junk report is refused', async () => {
+  const first = await paidReport();
+  await decide(first, 'junk');
+  settleReply = { ...settleReply, transaction: 'b'.repeat(64) };
+  const id = await paidReport();
+  assert.equal((await decide(id, 'duplicate', { duplicateOf: first })).status, 400);
 });
 
 test('decisions are idempotent: deciding again sends nothing new; a different decision is refused', async () => {
@@ -1101,8 +1117,9 @@ test('require signed decisions: needs a maintainer ID to switch on; then unsigne
   assert.equal(db.report(id)!.decision_signer, maria);
 });
 
-test('signed decisions: the longest real anchor (GitHub project, duplicate, big ids) still fits 256 bytes', () => {
-  const bytes = anchorBytes({ id: 9_999_999, project_id: 'gh-14788208770', agent_id: 99_999, owner_account: '4pC3jtiShoEMVWZUTheN4xcNdbUHpoKZCPN9jAjib9ciaBjins', decision: 'duplicate', content_hash: 'f'.repeat(64), decision_signer: '4pC3jtiShoEMVWZUTheN4xcNdbUHpoKZCPN9jAjib9ciaBjins', decision_sig: '{"0":{"0":"' + 'a'.repeat(128) + '"}}' });
+// Signed + duplicate passes 256 bytes from 6-digit report ids on; the decision route then asks for an unsigned decision.
+test('signed decisions: the longest real anchor (GitHub project, duplicate of another report, 5-digit ids) still fits 256 bytes', () => {
+  const bytes = anchorBytes({ id: 99_999, duplicate_of: 99_998, project_id: 'gh-14788208770', agent_id: 99_999, owner_account: '4pC3jtiShoEMVWZUTheN4xcNdbUHpoKZCPN9jAjib9ciaBjins', decision: 'duplicate', content_hash: 'f'.repeat(64), decision_signer: '4pC3jtiShoEMVWZUTheN4xcNdbUHpoKZCPN9jAjib9ciaBjins', decision_sig: '{"0":{"0":"' + 'a'.repeat(128) + '"}}' });
   assert.ok(bytes.length <= 256, `${bytes.length} bytes`);
 });
 
@@ -1313,6 +1330,18 @@ test('escrow: the fee goes into the contract, only the maintainer\'s on-chain de
   assert.equal(sent.filter((s) => s.kind === 'anchor').length, 1, 'still anchored for the reputation record');
   const rec = await (await fetch(`${url}/owners/${OWNER}/record?verify=1`)).json();
   assert.equal(rec.decisions.find((x: any) => x.reportId === id).escrowRefundsPayer, true, 'the contract refunds the account that paid');
+  // After the decision: handing in the same decide tx is a safe retry; any other hash is refused (outside review, Dec 8).
+  assert.equal((await decideOn(id, { decision: 'junk', escrowTx: 'd'.repeat(64) })).status, 200, 'same tx again: retry');
+  assert.equal((await decideOn(id, { decision: 'junk', escrowTx: '0'.repeat(64) })).status, 409, 'a made-up tx for a decided report');
+  assert.equal((await decideOn(id, { escrowTx: '0'.repeat(64) })).status, 409, 'with no decision named either');
+
+  // The real chain checks account addresses: a made-up one is a 400, not a clean "New" record.
+  const strict = createApp({ ...lastDeps, chain: { ...escrowChain, isAccount: (a: string) => a === OWNER } }).app.listen(0);
+  servers.push(strict);
+  await new Promise((r) => strict.once('listening', r));
+  const surl = `http://127.0.0.1:${(strict.address() as AddressInfo).port}`;
+  assert.equal((await fetch(`${surl}/owners/not-an-account/record`)).status, 400);
+  assert.equal((await fetch(`${surl}/owners/${OWNER}/record`)).status, 200);
 
   // No decision for 30 days: the refund goes through the contract's refund_expired, not from the inbox account.
   settleReply = { ...settleReply, transaction: 'b'.repeat(64) };

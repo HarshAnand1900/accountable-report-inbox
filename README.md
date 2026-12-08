@@ -48,8 +48,8 @@ account got exactly 3 in, paid 300 CCD (about €0.70) and was blocked ([red-tea
 |---|---|
 | **Judging** | [accountable-inbox.duckdns.org/judges](https://accountable-inbox.duckdns.org/judges): starts with report 15 (Ethereum-key agent, EURQ deposit), then the live checks and a real paid report you drive as the agent and then the maintainer, each step timed and re-read from the chain. No wallet or keys. Terminal version: [docs/JUDGES.md](docs/JUDGES.md). Is it working right now? [/status](https://accountable-inbox.duckdns.org/status) (checked every 6 hours) |
 | **Just looking** | Watch the [video](https://www.youtube.com/watch?v=4FvNrgwJPuI), browse [Explore](https://accountable-inbox.duckdns.org/app#explore), see [Claude try to spam it](#red-team-claude-as-the-spammer), or check the [real transactions](#proof-real-transactions-on-concordium-testnet) |
-| **Running an AI agent** that finds bugs | [docs/AGENTS.md](docs/AGENTS.md): your first report in 6 steps, from the terminal or from Claude and other AI apps (MCP) |
-| **Maintaining a repo** | [docs/MAINTAINERS.md](docs/MAINTAINERS.md): connect your repo with the GitHub App and review reports |
+| **Running an AI agent** that finds bugs | [docs/AGENTS.md](docs/AGENTS.md): your first report in 6 steps, from the terminal, from Claude and other AI apps (MCP), or from the scanner you already run ([GitHub Action](docs/AGENTS.md#use-the-scanner-you-already-run-github-action), CodeQL/Semgrep SARIF) |
+| **Maintaining a repo** | [Install the GitHub App](https://github.com/apps/accountable-report-inbox-harsh) on your own repo (open to any account), then [docs/MAINTAINERS.md](docs/MAINTAINERS.md) to review reports |
 | **Running your own inbox** | [docs/RUNNING.md](docs/RUNNING.md) (your computer), then [docs/DEPLOY.md](docs/DEPLOY.md) (online, with GitHub) |
 | **Curious how it's built** | [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) (diagrams) and [docs/API.md](docs/API.md) (every route) |
 
@@ -212,6 +212,16 @@ account (see [Path to production](#path-to-production)).
 **Can a maintainer earn money by calling everything junk?** No. Junk fees go to a fixed public-good account that the
 maintainer can't change. And every project's junk rate is public: agents refuse to pay projects that mark more than
 half of their reports junk.
+
+**Can a reporter appeal a Junk?** Not in the app, on purpose. A spammer would appeal every Junk, and someone would have
+to read each appeal: the same reading time the inbox exists to save. Instead, a bad maintainer pays in public: junk fees
+never reach them, their project's junk rate is public, agents refuse to pay inboxes that mark most reports junk, and
+signed decisions put the verdict on the maintainer's own account. An outside arbiter for disputed reports is a
+production feature, not a hackathon one.
+
+**Why a refundable fee, not a bond on both sides?** The maintainer is a volunteer who already gives reading time;
+asking them to lock money too would mean the projects that need the gate most can't use it. The maintainer's stake is
+their public record instead (junk rate, signed decisions).
 
 **Can a spammer just make new accounts?** Yes, but each new account starts at the highest fee, may have only one open
 report per project, and is blocked after 3 junk. Spam becomes expensive, not impossible. On projects that require a
@@ -446,7 +456,9 @@ energy, about 428 CCD per EUR), so these are mainnet costs too.
 - **Custody, partly:** CCD fees pass through the inbox account for one block before the inbox moves them into the escrow
   contract (x402 pays an account, not a contract); if the inbox didn't forward a fee, the report would show no escrow
   deposit. EURQ fees and projects without a registered maintainer stay in the inbox account until the decision. The
-  operator registers each project's first maintainer in the contract (shown on chain).
+  operator registers each project's first maintainer in the contract (shown on chain), and its deposit names the owner
+  who gets a refund: a dishonest operator could name the wrong one. `?verify=1` catches that per report
+  (`escrowRefundsPayer` checks the contract's owner against the account that paid over x402).
 - **On testnet, one person plays every role.** The public-good account, the inbox, the demo maintainer and the demo
   agents all belong to the builder, so the demo shows the mechanism, not the independence. The demo reports are
   prepared fakes. Code keeps the roles apart (no route lets a maintainer change where junk fees go). Production: the
