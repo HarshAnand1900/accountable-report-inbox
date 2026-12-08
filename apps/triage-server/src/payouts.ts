@@ -7,6 +7,8 @@ import type { Db, ReportRow } from './db.ts';
 // How long a saved-but-unseen transaction is trusted to still show up before it is sent again. Our transactions expire
 // 5 min after they are built (chain.ts), so one still unseen 10 min after we first had its hash can never land.
 export const RESEND_AFTER_MS = 10 * 60_000;
+// The inbox's own auto-refund delay; the escrow contract allows refund_expired an hour earlier (counted from the deposit).
+const ESCROW_REFUND_AFTER_MS = 30 * 24 * 60 * 60_000;
 // When this process first had each saved hash. After a restart the clock starts again: a later resend, never an early one.
 const firstSeen = new Map<string, number>();
 
@@ -121,7 +123,11 @@ export async function finishReport(db: Db, chain: Chain, id: number, waitMs = 60
         : () => chain.prepareTransfer(r.payout_to!, r.fee_micro, memo, r.currency);
       // Anyone may call refund_expired on the contract (the owner too, an hour before the inbox's own 30 days). If someone
       // already did, the fee is back with the owner: sending ours would only fail, so this step is done.
-      const refundedOnChain = escrow && r.decision === 'expired' && !!(await escrow.deposit(r.id))?.settled;
+      const held = escrow && r.decision === 'expired' ? await escrow.deposit(r.id) : undefined;
+      const refundedOnChain = !!held?.settled;
+      // The contract counts 30 days (less an hour) from the deposit, the inbox from the report. A deposit that landed late
+      // (node down, retried hourly) would make our refund_expired fail on chain and stick there: wait until it is due.
+      if (held && !refundedOnChain && !r.payout_tx && held.at !== undefined && now() < held.at + ESCROW_REFUND_AFTER_MS) return r;
       const done = refundedOnChain || (await step(chain, r.payout_tx, now, prepare, (h) => db.setPayoutTx(id, h), waitMs, retryFailed));
       if (!done) return db.report(id)!;
     }

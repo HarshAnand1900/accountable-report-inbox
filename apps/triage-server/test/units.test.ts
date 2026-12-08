@@ -203,3 +203,18 @@ test("escrowOf: a report's fee is read and decided on the contract it went into;
   assert.equal(escrowOf({ escrow: v2 } as any, { escrow_at: null }), v2, 'no v1 configured: the only contract');
   assert.equal(escrowOf(chain, { escrow_at: '<3,0>' }), undefined, 'an unknown contract is never guessed');
 });
+
+test('escrow view_deposit is read with its deposit time (the contract counts refund_expired from it)', async () => {
+  const { escrowParams } = await import('../src/chain.ts');
+  const { AccountAddress } = await import('@concordium/web-sdk');
+  const owner = '4euPK8NZGKNWJrn5XkqwT8WPatB6HZ4y3iLNPsNK9tGSr1kYtk';
+  const u64 = (n: number | bigint) => { const b = Buffer.alloc(8); b.writeBigUInt64LE(BigInt(n)); return b; };
+  const project = Buffer.from('demo');
+  const len = Buffer.alloc(4); len.writeUInt32LE(project.length);
+  const at = 1765000000000;
+  const open = Buffer.concat([Buffer.from([1]), len, project, Buffer.from(AccountAddress.fromBase58(owner).decodedAddress), u64(50_000_000), u64(at), Buffer.from([0]), u64(1565)]);
+  assert.deepEqual(escrowParams.readDeposit(open), { owner, settled: null, at });
+  const settled = Buffer.concat([open.subarray(0, open.length - 9), Buffer.from([1, 0]), u64(1565)]);
+  assert.equal(escrowParams.readDeposit(settled)!.settled, 'valid');
+  assert.equal(escrowParams.readDeposit(Buffer.from([0])), undefined);
+});

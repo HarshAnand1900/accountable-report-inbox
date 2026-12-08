@@ -27,6 +27,7 @@ SETTINGS  (environment, or a .env file in this folder)
   Optional
     MAX_FEE_CCD=150         never pay more than this
     MAX_FEE_TOKENS          pay fees in tokens too, e.g. EURQ:10 (any token not listed is refused)
+    REQUIRE_ESCROW=1        pay only fees held by the escrow contract
     MIN_SEVERITY=high       .sarif only: send findings at or above low | medium | high | critical
     DRY_RUN=1               print the report; send and pay nothing
     TRIAGE_URL              default https://accountable-inbox.duckdns.org

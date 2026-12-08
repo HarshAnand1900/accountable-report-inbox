@@ -134,3 +134,26 @@ test('with inboxAgent pinned, an inbox owning a different badged agent is refuse
   assert.match(r.body.error, /does not own the expected inbox agent #1648/);
   assert.equal(got.length, 1, 'nothing paid');
 });
+
+test('break-it: a hostile 402 (bad amounts, missing option) is refused and nothing is paid', async () => {
+  const bad = (amount: unknown) => ({ status: 402, body: { x402Version: 2, tier: 'New', resource: { url: '/x' }, accepts: [{ scheme: 'exact', asset: 'CCD', amount, payTo: BADGED, extra: {} }] } });
+  for (const reply of [bad('abc'), bad('-5000000'), bad('1e30'), bad('Infinity'), bad(null), bad('1.5'), { status: 402, body: { x402Version: 2 } }, { status: 402, body: { accepts: 'nope' } }]) {
+    replies = [reply];
+    got.length = 0;
+    const r = await submitReport(report, opts).catch((e) => ({ ok: false, status: -1, body: { error: String(e) } }));
+    assert.equal(r.ok, false, JSON.stringify(reply));
+    assert.equal(got.length, 1, `only the first request, no payment: ${JSON.stringify(reply.body)} → ${JSON.stringify(r.body)}`);
+    assert.equal(r.status, 0, `a plain refusal, not a crash: ${JSON.stringify(reply.body)} → ${JSON.stringify(r.body)}`);
+  }
+});
+
+test('requireEscrow: a fee the inbox would hold itself is refused; an escrow fee goes on to the inbox check', async () => {
+  replies = [ask(5, BADGED)]; // no escrow flag
+  got.length = 0;
+  const r = await submitReport(report, { ...opts, requireEscrow: true });
+  assert.deepEqual([r.status, got.length], [0, 1]);
+  assert.match(r.body.error, /escrow/);
+  replies = [{ ...ask(5, '3notAnAgent'), body: { ...(ask(5, '3notAnAgent').body as object), escrow: true } }];
+  const r2 = await submitReport(report, { ...opts, requireEscrow: true });
+  assert.match(r2.body.error, /no valid agent badge/, 'passed the escrow check, stopped at the next one');
+});

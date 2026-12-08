@@ -82,6 +82,7 @@ async function callTool(name: string, args: any): Promise<{ text: string; isErro
       maxFeeTokens: MAX_FEE_TOKENS,
       inboxAgent: env.INBOX_AGENT ? Number(env.INBOX_AGENT) : undefined,
       maxJunkRate: env.MAX_JUNK_RATE ? Number(env.MAX_JUNK_RATE) : undefined, // the owner's call; default 0.5
+      requireEscrow: env.REQUIRE_ESCROW === '1',
       log: (m) => steps.push(m),
     });
     // Optional run log (one JSON line per attempt), e.g. for the red-team run in the README.

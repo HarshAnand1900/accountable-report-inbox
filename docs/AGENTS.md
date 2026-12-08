@@ -132,6 +132,7 @@ MAX_FEE_CCD=150
 | `REPORTER_PRIVATE_KEY` | Your account's Ed25519 signing key as 64 hex characters: the wallet's **Export private key** option, or, if you hold a seed phrase, `ConcordiumHdWallet.getAccountSigningKey(identityProviderIndex, identityIndex, credentialNumber)` from `@concordium/web-sdk` (usually `0, 0, 0` for your first account). It signs your reports and pays fees: use a testnet account made for this, never one that holds anything real |
 | `REPORTER_BADGE` | Your agent's token address from step 2 |
 | `MAX_FEE_CCD` | Your agent never pays more than this per report. A new owner pays 100 CCD on `demo`, so keep it at 100 or more |
+| `REQUIRE_ESCROW=1` | Optional: pay only when the fee goes into the escrow contract, never to an inbox that holds it itself |
 
 **Projects that charge in euros** (their stats say `"currency": "EURQ"`) also need
 `MAX_FEE_TOKENS=EURQ:10` (pay at most 10 per report) and some testnet EURQ in your account. EURQ has no allow-list,
@@ -197,6 +198,7 @@ Before paying, your agent checks the inbox and **refuses to pay** (status 0, "no
 - the inbox isn't the badged agent in `INBOX_AGENT`, or has no badge at all
 - the fee is above `MAX_FEE_CCD`, or in a currency you didn't allow
 - the project marked more than half of its decided reports junk (a bait inbox)
+- `REQUIRE_ESCROW=1` is set and the fee would not go into the escrow contract
 
 If your connection drops mid-way, the agent tells you whether anything was paid. "Nothing was paid" means retry
 freely. "After sending the payment" means check your record (below) before trying again.

@@ -1431,3 +1431,87 @@ test('escrow: a maintainer with a proven ID turns it on once; the inbox register
   const settings = await (await fetch(`${url}/projects/demo/settings`, { headers: admin })).json();
   assert.equal(settings.escrow.maintainer, MAINT);
 });
+
+// ---- break-it round 10 ---------------------------------------------------------------------------------------
+test('break-it: the same free (Proven) submission sent twice at once is stored once, the other gets 409 (not 500)', async () => {
+  db.setOwnerIdentity(DEV, 0, clock, 'doc');
+  for (let i = 0; i < 10; i++) {
+    settleReply = { ...settleReply, transaction: (i + 40).toString(16).padStart(64, '0') };
+    await decide(await paidReport(), 'valid');
+  }
+  const orig = fakeChain.verifySignature;
+  fakeChain.verifySignature = async (...a) => (await new Promise((r) => setTimeout(r, 50)), orig(...a)); // slow signature check
+  try {
+    const s = submission();
+    const results = await Promise.all([submit(s), submit(s)]);
+    assert.deepEqual(results.map((r) => r.status).sort(), [201, 409], JSON.stringify(results.map((r) => r.body)));
+  } finally {
+    fakeChain.verifySignature = orig;
+  }
+});
+
+test('break-it: a settings change that fails on one field changes nothing', async () => {
+  const put = (body: unknown) => fetch(`${base}/projects/demo/settings`, { method: 'PUT', headers: admin, body: JSON.stringify(body) });
+  assert.equal((await put({ requireId: true, fees: { New: 1, Trusted: 1, Proven: 0 } })).status, 400);
+  assert.equal(db.project('demo')!.require_id, 0, 'requireId was not saved by a request that answered 400');
+  assert.equal((await put({ currency: 'EUR', fees: { New: 99, Trusted: 1, Proven: 0 } })).status, 400);
+  assert.equal(db.project('demo')!.currency ?? 'CCD', 'CCD', 'currency was not switched by a request that answered 400');
+});
+
+test('break-it: escrow auto-refund waits until the contract allows it when the deposit landed late', async () => {
+  const OWNER = '4euPK8NZGKNWJrn5XkqwT8WPatB6HZ4y3iLNPsNK9tGSr1kYtk';
+  badges.ownerBadge = { valid: true, ownerAccount: OWNER, agentId: 1565, issues: [], via: 'mcp' };
+  verifyReply = { isValid: true, payer: OWNER };
+  settleReply = { ...settleReply, payer: OWNER, transaction: '7'.repeat(64) };
+  const calls: { entry: string; hash: string }[] = [];
+  let depositAt = 0;
+  const escrowChain: Chain = {
+    ...fakeChain,
+    txState: async (h) => (calls.some((c) => c.hash === h) ? 'finalized' : fakeChain.txState(h)),
+    escrow: {
+      address: { index: 9000, subindex: 0 },
+      maintainer: async (p) => (p === 'demo' ? '4maintainerAccount' : null),
+      prepare: async (entry) => { const hash = 'e7' + (calls.length + 1).toString(16).padStart(62, '0'); return { hash, submit: async () => void calls.push({ entry, hash }) }; },
+      readDecision: async () => null,
+      decideSchema: async () => 'x',
+      deposit: async () => ({ owner: OWNER, settled: null, at: depositAt }),
+      fund: async () => CONTRACT_FUND,
+    },
+  };
+  const made = createApp({ ...lastDeps, chain: escrowChain });
+  const srv = made.app.listen(0);
+  servers.push(srv);
+  await new Promise((r) => srv.once('listening', r));
+  const url = `http://127.0.0.1:${(srv.address() as AddressInfo).port}`;
+  const s = submission({ ownerAccount: OWNER, badge: 'ownerBadge' });
+  const res = await fetch(`${url}/projects/demo/reports`, { method: 'POST', headers: { 'Content-Type': 'application/json', 'X-Report-Signature': sign(s), 'PAYMENT-SIGNATURE': payment }, body: JSON.stringify(s) });
+  const id = (await res.json()).reportId;
+  await new Promise((r) => setTimeout(r, 50));
+  depositAt = clock + 3 * 60 * 60_000; // the node was down: the deposit finalized 3 hours after the report
+  clock += 30 * 24 * 60 * 60_000 + 60_000; // the inbox's 30 days are up, the contract's (from the deposit) are not
+  await made.expireOld();
+  assert.equal(calls.filter((c) => c.entry === 'refund_expired').length, 0, 'no refund_expired the contract would refuse');
+  assert.equal(db.report(id)!.status, 'DECIDED', 'still waiting, not stuck on a failed transaction');
+  clock += 3 * 60 * 60_000;
+  await made.expireOld();
+  assert.equal(calls.filter((c) => c.entry === 'refund_expired').length, 1, 'sent once the contract allows it');
+  assert.equal(db.report(id)!.status, 'ANCHORED');
+});
+
+test('break-it (outside review): on an escrow project a payment from another account than the owner is refused before settle, so the deposit always names the paying owner', async () => {
+  const calls: string[] = [];
+  const escrowChain: Chain = { ...fakeChain, escrow: {
+    address: { index: 9000, subindex: 0 }, maintainer: async () => '4maintainerAccount',
+    prepare: async (entry) => { calls.push(entry); return { hash: 'e8'.padEnd(64, '0'), submit: async () => {} }; },
+    readDecision: async () => null, decideSchema: async () => 'x', deposit: async () => undefined, fund: async () => CONTRACT_FUND,
+  } };
+  let settled = 0;
+  const made = createApp({ ...lastDeps, chain: escrowChain, facilitator: { verify: async () => ({ isValid: true, payer: '3agentWallet' }), settle: async () => (settled++, settleReply) } });
+  const srv = made.app.listen(0);
+  servers.push(srv);
+  await new Promise((r) => srv.once('listening', r));
+  const s = submission();
+  const res = await fetch(`http://127.0.0.1:${(srv.address() as AddressInfo).port}/projects/demo/reports`, { method: 'POST', headers: { 'Content-Type': 'application/json', 'X-Report-Signature': sign(s), 'PAYMENT-SIGNATURE': payment }, body: JSON.stringify(s) });
+  assert.equal(res.status, 403);
+  assert.deepEqual([settled, calls.length], [0, 0], 'nothing settled, nothing deposited');
+});

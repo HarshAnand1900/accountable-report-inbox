@@ -35,6 +35,7 @@ const result = await submitReport(report, {
   maxFeeCcd: process.env.MAX_FEE_CCD ? Number(process.env.MAX_FEE_CCD) : undefined,
   maxFeeTokens: parseFeeTokens(process.env.MAX_FEE_TOKENS),
   inboxAgent: process.env.INBOX_AGENT ? Number(process.env.INBOX_AGENT) : undefined,
+  requireEscrow: process.env.REQUIRE_ESCROW === '1',
   log: console.log,
 });
 console.log('status:', result.status, result.body);

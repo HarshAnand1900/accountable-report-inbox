@@ -239,13 +239,11 @@ export function createApp(deps: Deps) {
     const t = now();
     if (sub.expiresAt <= t) return stop(res, 401, 'Submission expired; sign a new one');
     if (sub.expiresAt > t + LIMITS.maxLifetimeMs) return stop(res, 400, 'expiresAt is too far in the future (max 15 minutes)');
-    // A paying request holds its nonce until it answers: the same signed submission sent twice at once (a client retry)
-    // would otherwise pay twice and store once.
+    // Every request holds its nonce until it answers: the same signed submission sent twice at once (a client retry)
+    // would otherwise pay twice and store once, or (free Proven tier, no payment header) hit the nonce's unique key: 500.
     if (db.nonceUsed(sub.nonce) || paying.has(sub.nonce)) return stop(res, 409, 'This signed submission was already used');
-    if (storing) {
-      paying.add(sub.nonce);
-      onDone(res, () => paying.delete(sub.nonce));
-    }
+    paying.add(sub.nonce);
+    onDone(res, () => paying.delete(sub.nonce));
 
     // Proof the owner sent this, over the exact submission. Either the agent's own CIS-8-linked key signed it,
     // or the owner account's on-chain keys did.
@@ -880,28 +878,30 @@ export function createApp(deps: Deps) {
     if (!db.project(id) || !isAdmin(req, id)) return void fail(res, 401, "This project's maintainer login is required");
     const b = req.body ?? {};
     if (!('fees' in b) && !('currency' in b) && !('requireId' in b) && !('requireSigned' in b)) return void fail(res, 400, 'Send fees, currency, requireId or requireSigned');
+    // Check every field first, then save: a request that answers 400 must change nothing.
     if ('requireSigned' in b) {
       if (typeof b.requireSigned !== 'boolean') return void fail(res, 400, 'requireSigned must be true or false');
       // Switching it on without a signer would lock every decision until someone proves an ID.
       if (b.requireSigned && !maintainerIdOf(id).verified) return void fail(res, 400, 'Prove your maintainer ID first: decisions are signed with that account');
-      db.setProjectRequireSigned(id, b.requireSigned);
     }
     if ('requireId' in b) {
       if (typeof b.requireId !== 'boolean') return void fail(res, 400, 'requireId must be true or false');
       if (b.requireId && !deps.identity) return void fail(res, 400, 'This inbox has no ID proofs set up');
-      db.setProjectRequireId(id, b.requireId);
     }
-    // Open reports keep the currency they were paid in; only new submissions use the new one.
     if ('currency' in b) {
       if (b.currency !== 'CCD' && b.currency !== 'EUR') return void fail(res, 400, "currency must be 'CCD' or 'EUR'");
       if (b.currency === 'EUR' && !config.euroToken) return void fail(res, 400, 'This inbox has no euro token set up');
-      db.setProjectCurrency(id, b.currency); // also resets the fees to that currency's defaults
     }
-    if ('fees' in b && b.fees !== null) {
-      const fees = { New: Number(b.fees?.New), Trusted: Number(b.fees?.Trusted), Proven: Number(b.fees?.Proven) };
-      try { policyWithFees(fees, currencyOf(id)); } catch (e) { return void fail(res, 400, (e as Error).message); }
-      db.setProjectFees(id, fees);
-    } else if ('fees' in b) db.setProjectFees(id, null); // back to the defaults
+    const fees = 'fees' in b && b.fees !== null ? { New: Number(b.fees?.New), Trusted: Number(b.fees?.Trusted), Proven: Number(b.fees?.Proven) } : null;
+    if (fees) {
+      const currency: Currency = 'currency' in b ? (b.currency === 'EUR' && config.euroToken ? 'EUR' : 'CCD') : currencyOf(id);
+      try { policyWithFees(fees, currency); } catch (e) { return void fail(res, 400, (e as Error).message); }
+    }
+    if ('requireSigned' in b) db.setProjectRequireSigned(id, b.requireSigned);
+    if ('requireId' in b) db.setProjectRequireId(id, b.requireId);
+    // Open reports keep the currency they were paid in; only new submissions use the new one.
+    if ('currency' in b) db.setProjectCurrency(id, b.currency); // also resets the fees to that currency's defaults
+    if ('fees' in b) db.setProjectFees(id, fees); // null: back to the defaults
     res.json({ currency: assetOf(id), fees: feesOf(policyFor(id)), requireId: !!db.project(id)!.require_id, requireSigned: !!db.project(id)!.require_signed });
   });
 

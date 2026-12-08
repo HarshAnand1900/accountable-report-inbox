@@ -30,6 +30,7 @@ export interface SubmitOptions {
   // Without it, any badged account passes, and anyone can mint a badge, so a look-alike inbox could take the fee.
   inboxAgent?: number;
   tokenDecimals?: (tokenId: string) => Promise<number>; // default: read from the chain
+  requireEscrow?: boolean; // pay only fees the 402 says go into the escrow contract (the inbox can't move them itself)
   maxJunkRate?: number;    // refuse a project that marked more than this share of its decided reports junk (default 0.5, from 3 decisions)
   registryUrl?: string;
   log?: (message: string) => void;
@@ -113,6 +114,8 @@ async function send(report: Report, o: SubmitOptions, step: { paying: boolean })
   const tokenLimit = Object.entries(o.maxFeeTokens ?? {}).find(([t]) => t.toLowerCase() === asset.toLowerCase())?.[1];
   const limit = asset === 'CCD' ? (o.maxFeeCcd ?? 150) : tokenLimit;
   if (!option || limit === undefined) return refuse(`unsupported payment option (${asset}); allow it in maxFeeTokens to pay in it`);
+  // x402 amounts are whole numbers of the smallest unit; anything else (null reads as 0, "1.5", "1e30") is a broken inbox.
+  if (typeof option.amount !== 'string' || !/^\d{1,30}$/.test(option.amount)) return refuse(`the fee amount ${JSON.stringify(option.amount)} is not a whole number`);
   // The amount is in the asset's smallest unit. x402 pays it with the token's real decimals, so judge it with them too:
   // otherwise a 0-decimal token asked as "2000000" would look like 2 and cost two million.
   const decimals = asset === 'CCD' ? 6 : await (o.tokenDecimals ?? chainDecimals)(asset).catch(() => null);
@@ -123,6 +126,7 @@ async function send(report: Report, o: SubmitOptions, step: { paying: boolean })
   const proj = firstBody.project;
   if (proj && proj.decided >= 3 && proj.junkRate > (o.maxJunkRate ?? 0.5))
     return refuse(`project ${proj.id} marked ${Math.round(proj.junkRate * 100)}% of ${proj.decided} decided reports junk (limit ${Math.round((o.maxJunkRate ?? 0.5) * 100)}%)`);
+  if (o.requireEscrow && firstBody.escrow !== true) return refuse('this inbox would hold the fee itself, not in the escrow contract (requireEscrow is on)');
   if (proj && !proj.trusted) log(`note: project ${proj.id} is not on this inbox's trusted list; its decisions count only there`);
   let inboxAgent: number | null = null;
   if (o.verifyInbox !== false) {

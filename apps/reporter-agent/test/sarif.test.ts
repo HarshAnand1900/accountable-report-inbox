@@ -68,3 +68,17 @@ test('thousands of findings still fit the size limits', () => {
   assert.equal(reportProblem(r), null);
   assert.match(r.description, /\.\.\.and \d+ more$/);
 });
+
+test('break-it: hostile SARIF (huge tool name, huge source, odd scores, junk shapes) still gives a report the inbox accepts', () => {
+  const big = 'x'.repeat(30_000);
+  const sarif = { runs: [{ tool: { driver: { name: big, version: big } }, results: [
+    { ruleId: big, level: 'error', message: { text: big }, locations: [{ physicalLocation: { artifactLocation: { uri: big }, region: { startLine: 1 } } }] },
+    { ruleId: 'nan', properties: { 'security-severity': 'abc' }, level: 'error' },
+    null, 42, { ruleIndex: 999 },
+  ] }, null, { results: 'nope' }] };
+  const r = sarifToReport(sarif, { source: big, ref: 'https://github.com/a/b/pull/1' })!;
+  assert.ok(r, 'findings at error level are high');
+  assert.equal(reportProblem(r), null, 'the inbox would accept it (no 400 after the scan)');
+  assert.equal(sarifToReport({ runs: 'nope' }), null);
+  assert.equal(sarifToReport(null), null);
+});

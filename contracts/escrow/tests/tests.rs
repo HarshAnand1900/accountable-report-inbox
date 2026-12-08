@@ -200,3 +200,23 @@ fn a_deposit_must_name_an_active_registered_agent_and_its_real_owner() {
     let d = d.unwrap();
     assert_eq!((d.owner, d.agent), (OWNER, AGENT), "the deposit records which agent the registry vouched for");
 }
+
+#[test]
+fn break_it_other_projects_maintainer_unknown_reports_and_the_wait_counts_from_the_deposit() {
+    let mut t = T::ready(); // report 1 deposited into "demo" at time 0
+    assert!(t.maintainer(OPERATOR, "other", STRANGER));
+    assert!(!t.decide(STRANGER, 1, Decision::Valid), "another project's maintainer can't decide this one");
+    assert!(!t.decide(MAINTAINER, 99, Decision::Valid), "no deposit, nothing to decide");
+    assert!(t.call(STRANGER, "refund_expired", Amount::zero(), &99u64).is_err(), "no deposit, nothing to refund");
+
+    // A deposit made 3 days later is refundable 30 days after the deposit, not after report 1's.
+    t.chain.tick_block_time(Duration::from_millis(3 * DAY_MS)).unwrap();
+    assert!(t.deposit(OPERATOR, 2, "demo", FEE));
+    t.chain.tick_block_time(Duration::from_millis(28 * DAY_MS)).unwrap();
+    assert!(t.call(STRANGER, "refund_expired", Amount::zero(), &1u64).is_ok(), "report 1: 31 days");
+    assert!(t.call(STRANGER, "refund_expired", Amount::zero(), &2u64).is_err(), "report 2: only 28 days since its deposit");
+    assert!(t.decide(MAINTAINER, 2, Decision::Valid));
+    t.chain.tick_block_time(Duration::from_millis(5 * DAY_MS)).unwrap();
+    assert!(t.call(STRANGER, "refund_expired", Amount::zero(), &2u64).is_err(), "decided: never refunded a second time");
+    assert_eq!(t.chain.contract_balance(t.contract), Some(Amount::zero()));
+}
