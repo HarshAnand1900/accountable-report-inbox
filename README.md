@@ -328,6 +328,18 @@ project's bot labelled the PR, and the maintainer's decision was posted back.
 | Maintainer (logged in with GitHub) marks it **valid** → refund | [`b1b4b9f9…`](https://ccdexplorer.io/testnet/transaction/b1b4b9f99039fc874cd242ad634282d974f4b07f5d19cfd1628a7b1b5984713b) |
 | Decision anchored (RegisterData) | [`c3cedcd1…`](https://ccdexplorer.io/testnet/transaction/c3cedcd11264731d965078cb2f856e296889448e915bd1eb8bf65185943390d3) |
 
+**An existing scanner, made accountable:** Semgrep ran in a normal GitHub workflow on demo-lib
+([run](https://github.com/HarshAnand1900/demo-lib/actions/runs/48009217558)), and our
+[GitHub Action](docs/AGENTS.md#use-the-scanner-you-already-run-github-action) sent its two findings (a `shell=True`
+call and an `eval`) as one signed report from the scanner's own badged agent (#2009, a new owner). Report 29: the
+100 CCD fee went into the escrow contract, and the maintainer's wallet released it. Semgrep itself was not changed.
+
+| Step | Transaction |
+|---|---|
+| Fee (100 CCD, New tier, x402, sponsored gas) moved into escrow `<13286,0>` | [`135406cb…`](https://ccdexplorer.io/testnet/transaction/135406cbdaedd7e0121a5796c8604dc03e7ad9e82c60a913d54097aa4431da9d) |
+| Maintainer account `4ZGdxh…oQUP` decides **valid**; the contract sends 100 CCD back to the scanner's owner | [`bd5ff51f…`](https://ccdexplorer.io/testnet/transaction/bd5ff51f83fb612f40edd339ef1775d23486f7c79235f2dc2c534dac3e3bda29) |
+| Decision anchored (RegisterData) | [`26d60cd3…`](https://ccdexplorer.io/testnet/transaction/26d60cd3c611464b436e7af9e83113fe0c264a687fa71e25fbfff7c893fd4af2) |
+
 **Both sides accountable:** report 22 (Dev's agent, 50 CCD, Trusted tier) was decided by a maintainer who proved
 their Concordium ID for the project, and **signed the decision** with that same account in the Concordium Wallet. The
 anchor ends with `"s"`, the hash of that signature, and
