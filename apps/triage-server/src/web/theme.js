@@ -1,8 +1,8 @@
-// Light/dark theme for every page: remembered per browser (a convenience only), defaults to the system setting.
+// Light/dark theme for every page: light by default (Harsh, Dec 8), dark only when the visitor picks it (remembered per browser).
 (function () {
   let saved = null;
   try { saved = localStorage.getItem('theme'); } catch {}
-  const dark = saved ? saved === 'dark' : matchMedia('(prefers-color-scheme: dark)').matches;
+  const dark = saved === 'dark';
   document.documentElement.className = dark ? 'theme-dark' : 'theme-light';
   window.setTheme = (t) => {
     document.documentElement.className = 'theme-' + t;
