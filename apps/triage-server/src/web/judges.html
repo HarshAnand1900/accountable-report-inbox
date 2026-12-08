@@ -4,6 +4,14 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Check It Yourself</title>
+<meta name="description" content="Re-check every claim of the Accountable Report Inbox against Concordium testnet from your browser: no wallet, no keys.">
+<meta property="og:type" content="website">
+<meta property="og:title" content="Check it yourself: Accountable Report Inbox for judges">
+<meta property="og:description" content="Run the full flow as the agent and the maintainer, re-check signed and escrowed decisions on chain, and fire 16 attacks at the live inbox. No wallet needed.">
+<meta property="og:url" content="https://accountable-inbox.duckdns.org/judges">
+<meta property="og:image" content="https://accountable-inbox.duckdns.org/og.png">
+<meta property="og:image:width" content="1200"><meta property="og:image:height" content="630">
+<meta name="twitter:card" content="summary_large_image">
 <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600&amp;family=JetBrains+Mono:wght@400;500&amp;family=Newsreader:opsz,wght@6..72,300;6..72,400&amp;display=swap">
 <link rel="icon" href="/logo.svg" type="image/svg+xml">
 <link rel="stylesheet" href="/app.css">
@@ -59,10 +67,16 @@ td{padding:10px 8px 10px 0;border-top:1px solid var(--line2);vertical-align:top;
 <h1 class="serif" style="margin: 0; font-size: clamp(36px, 5vw, 52px); line-height: 1.04">Check it yourself.</h1>
 <p class="body" style="margin: 0; font-size: 17px; line-height: 1.55"><b>Bots pay a deposit to send bug reports. Good report, money back. Junk, they lose it.</b></p>
 <p class="muted" style="margin: 0; font-size: 15px; line-height: 1.6">Everything on this page runs live from your browser against this inbox and Concordium testnet. Nothing here costs you anything. You can re-check our claims against the chain, run the whole flow as the agent and then as the maintainer, and follow real runs by an outside agent and by Claude.</p>
+<div style="display: flex; gap: 10px; flex-wrap: wrap; align-items: center">
+<a class="pill pill-dark ext" href="https://www.youtube.com/watch?v=4FvNrgwJPuI" target="_blank" rel="noopener">Watch the 3-minute video</a>
+<button id="vall" class="pill pill-line" type="button">Verify all three headline runs on chain</button>
+</div>
+<div id="vallOut" style="display: flex; gap: 8px; flex-wrap: wrap" aria-live="polite"></div>
 <div class="band" id="band" aria-live="polite"></div>
 <nav class="toc" aria-label="On this page">
 <a class="chip ok" href="#s0">Start here · Ethereum agent, euro deposit</a>
 <a class="chip ok" href="#signed">Signed by an ID-verified maintainer</a>
+<a class="chip ok" href="#escrow">Fee held by a contract</a>
 <a class="chip neu" href="#s1">1 · Live checks</a>
 <a class="chip neu" href="#both">2 · Run the full flow</a>
 <a class="chip neu" href="#s3">3 · Outside agent</a>
@@ -103,7 +117,7 @@ td{padding:10px 8px 10px 0;border-top:1px solid var(--line2);vertical-align:top;
 <section id="escrow" class="card step" aria-labelledby="hesc" style="box-shadow: 0 0 0 2px var(--okLine)">
 <div class="eyebrow" style="padding: 0">Fee held by a contract · nobody but the maintainer can release it</div>
 <h2 id="hesc" class="serif" style="margin: 0; font-size: 28px">The inbox can't touch the fee. Only the maintainer's wallet can.</h2>
-<p class="muted" style="margin: 0; font-size: 14px; line-height: 1.6">A project can turn on <b>escrow</b>: each CCD fee then waits in our Rust smart contract <a class="mono ext" href="https://ccdexplorer.io/testnet/instance/13286/0">&lt;13286,0&gt;</a> (no withdraw; <a class="ext" href="https://github.com/HarshAnand1900/accountable-report-inbox/tree/main/contracts/escrow/release">reproducible build</a>: <span class="mono">cargo concordium verify-build</span> says the source and the on-chain module match). Only the project's registered maintainer account can release it, with its own <span class="mono">decide</span> transaction: valid or duplicate refunds the owner, junk pays a fund fixed when the contract was created. If nobody decides, <b>anyone</b> can trigger the refund after 30 days. Escrow is optional per project (off: one-click decisions, no wallet), and the 402 tells agents which before they pay. Honest limit: x402 pays the inbox account, which moves the fee into the contract one block later.</p>
+<p class="muted" style="margin: 0; font-size: 14px; line-height: 1.6">A project can turn on <b>escrow</b>: each CCD fee then waits in our Rust smart contract <a class="mono ext" href="https://ccdexplorer.io/testnet/instance/13286/0">&lt;13286,0&gt;</a> (no withdraw; <a class="ext" href="https://github.com/HarshAnand1900/accountable-report-inbox/tree/main/contracts/escrow/release">reproducible build</a>: <span class="mono">cargo concordium verify-build</span> says the source and the on-chain module match). Only the project's registered maintainer account can release it, with its own <span class="mono">decide</span> transaction: valid or duplicate refunds the owner, junk pays a fund fixed when the contract was created. If nobody decides, <b>anyone</b> can trigger the refund after 30 days. Escrow is optional per project, so a maintainer can start with no wallet at all (one-click decisions, the inbox holds the fee) and move to escrow when they want; turning it on is one-way, and it holds CCD fees only. Every 402 says <span class="mono">"escrow": true</span> or <span class="mono">false</span>, with the contract address, so agents know before they pay. Honest limit: x402 pays the inbox account, which moves the fee into the contract one block later.</p>
 <div>
 <div class="tx"><span><b>1</b> · Agent pays 50 CCD over x402 (report 25)</span><a class="mono ext" href="https://ccdexplorer.io/testnet/transaction/f669dec0cd97efb7e310e716afd734b1ea5208485b978eaa36af9c05fc2d3acd">f669dec0…</a></div>
 <div class="tx"><span><b>2</b> · Inbox deposits it into the escrow contract</span><a class="mono ext" href="https://ccdexplorer.io/testnet/transaction/8aafc1f50ff06553c1701347bcadb04ab1e568a4775af2e17889539555b1a585">8aafc1f5…</a></div>
@@ -550,6 +564,24 @@ $('re25').addEventListener('click', async () => {
     ok ? `Decided by ${d.signedBy.slice(0, 8)}…, the account the contract lets decide demo. The contract’s own deposit record names the account that paid over x402, so the refund could only go back to the payer. The anchor’s bytes match, and the inbox is using escrow contract <${esc.contract.index},${esc.contract.subindex}>.` : (d?.verifyIssue ?? 'The testnet node may be busy; try again in a minute.'),
     [['owner record', `/owners/${DEV}/record?verify=1`], ['contract', 'https://ccdexplorer.io/testnet/instance/13286/0'], ['decide tx', 'https://ccdexplorer.io/testnet/transaction/cb67951d27ad0def67a17084e6a374be194ca41ebcdd9e34576d4c152becd9f8']], $('out25'));
   b.disabled = false;
+});
+
+// One click for the three headline re-checks: runs each section's own check, and shows a pass/fail chip per run here.
+$('vall').addEventListener('click', () => {
+  const box = $('vallOut'); box.textContent = '';
+  for (const [n, label, href] of [['15', 'Report 15 · Ethereum key + EURQ', '#s0'], ['22', 'Report 22 · maintainer-signed', '#signed'], ['25', 'Report 25 · escrow contract', '#escrow']]) {
+    const chip = document.createElement('a'); chip.className = 'chip neu'; chip.href = href; chip.textContent = label + ' · checking…';
+    box.append(chip);
+    const out = $('out' + n);
+    new MutationObserver((_, obs) => {
+      const dot = out.querySelector('.res .dot');
+      if (!dot) return;
+      obs.disconnect();
+      const pass = dot.classList.contains('ok');
+      chip.className = 'chip ' + (pass ? 'ok' : 'bad'); chip.textContent = `${pass ? '✓' : '✗'} ${label}`;
+    }).observe(out, { childList: true, subtree: true });
+    $('re' + n).click();
+  }
 });
 </script>
 </body>

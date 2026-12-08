@@ -196,6 +196,13 @@ the fee into the contract right away (one block). After that:
 - the contract has **no withdraw**: the operator can put fees in, never take them out, decide, or take a project over
   (it registers a project's first maintainer once; after that only that maintainer can hand the project on).
 
+**Turning escrow on is one-way.** There is no off switch, by design: the contract cannot unregister a project, and an
+operator who could switch escrow off could take custody of the fees back. Once it's on, every CCD decision on that
+project is a wallet transaction (about 14 CCD of gas, paid by the maintainer). The contract holds **CCD only**: a
+project charging EURQ keeps one-click, inbox-held fees even with escrow on, and its new reports go into escrow when it
+switches fees back to CCD. Agents never have to guess: every 402 says `"escrow": true` or `false`, with the contract
+address when true.
+
 EURQ fees, and projects without a registered maintainer, still sit in the inbox account until the decision (custodial,
 said openly). The production answer for those is Protocol-Level Locks, where the fee stays locked in the reporter's own
 account (see [Path to production](#path-to-production)).

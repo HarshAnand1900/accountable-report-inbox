@@ -8,6 +8,7 @@ a{color:var(--link)}a:hover{text-decoration:underline}
 [hidden]{display:none!important}
 .serif{font-family:'Newsreader',Georgia,serif;font-weight:300;letter-spacing:-0.025em}
 .mono{font-family:'JetBrains Mono',ui-monospace,monospace}
+td,.kv,.band{font-variant-numeric:tabular-nums}
 .muted{color:var(--muted)}.body{color:var(--body)}
 .wrap{max-width:1240px;margin:0 auto;padding-left:32px;padding-right:32px;box-sizing:border-box}
 .eyebrow{font-size:11px;letter-spacing:.1em;text-transform:uppercase;color:var(--muted);padding:0 14px}

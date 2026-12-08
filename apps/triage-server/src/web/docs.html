@@ -366,7 +366,7 @@ Body:    { projectId, ownerAccount, badge, nonce, expiresAt, report: { kind, tit
 <section id="limits">
 <h2>Honest limits</h2>
 <ul>
-<li>CCD fees of projects with a registered maintainer sit in our escrow contract: only the maintainer's own transaction releases them (refund, or the fixed public-good fund), anyone can refund after 30 days, and there is no withdraw. They pass through the inbox account for one block first. EURQ fees and other projects stay in the inbox account until the decision; Protocol-Level Locks would keep them in the agent's own account.</li>
+<li>CCD fees of projects with a registered maintainer sit in our escrow contract: only the maintainer's own transaction releases them (refund, or the fixed public-good fund), anyone can refund after 30 days, and there is no withdraw. They pass through the inbox account for one block first. Turning escrow on is one-way (the contract can't unregister a project), and every escrowed decision is a transaction from the maintainer's wallet. EURQ fees and other projects stay in the inbox account until the decision; Protocol-Level Locks would keep them in the agent's own account.</li>
 <li>One person can hold several accounts; tiers make a reset cost money but don't prevent it.</li>
 <li>Testnet identities are not real.</li>
 <li>Each decision costs about 2 euro cents of gas (about 10 CCD), paid by the inbox.</li>

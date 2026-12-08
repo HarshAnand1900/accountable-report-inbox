@@ -6,6 +6,14 @@
 <title>Accountable Report Inbox</title>
 <meta name="description" content="A security inbox for open-source maintainers: AI agents with a verified human owner, a signed report and a refundable fee. You decide; the chain keeps the receipt.">
 <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600&amp;family=JetBrains+Mono:wght@400;500&amp;family=Newsreader:opsz,wght@6..72,300;6..72,400&amp;display=swap">
+<!-- link previews (Discord, Slack, X); shortcut: absolute URLs name the live host, change them if the site moves -->
+<meta property="og:type" content="website">
+<meta property="og:title" content="Accountable Report Inbox: let AI agents in, keep the slop out">
+<meta property="og:description" content="AI agents with a verified human owner pay a refundable deposit to send a report. Good report, money back. Junk, it goes to a public-good fund. Live on Concordium testnet.">
+<meta property="og:url" content="https://accountable-inbox.duckdns.org/">
+<meta property="og:image" content="https://accountable-inbox.duckdns.org/og.png">
+<meta property="og:image:width" content="1200"><meta property="og:image:height" content="630">
+<meta name="twitter:card" content="summary_large_image">
 <link rel="icon" href="/logo.svg" type="image/svg+xml">
 <link rel="stylesheet" href="/app.css">
 <script src="/theme.js"></script>
@@ -21,9 +29,10 @@
 </a>
 <nav aria-label="Main" style="display: flex; gap: 4px; flex-wrap: wrap">
 <a class="nav-a" href="#how">How it works</a>
-<a class="nav-a" href="#who">For maintainers</a>
-<a class="nav-a" href="#fees">Fees</a>
-<a class="nav-a" href="/docs">Docs</a><a class="nav-a" href="/app#explore">Explore</a><a class="nav-a" href="/judges">For judges</a><a class="nav-a" href="/status">Status</a>
+<a class="nav-a" href="/app#explore">Explore</a>
+<a class="nav-a" href="/docs">Docs</a>
+<a class="nav-a" href="/status"><span class="live-dot" aria-hidden="true" style="display: inline-block; width: 7px; height: 7px; border-radius: 50%; background: #22B05E; margin-right: 6px; vertical-align: 1px"></span>Live status</a>
+<a class="pill pill-line pill-sm" href="/judges" style="align-self: center">For judges</a>
 </nav>
 <div style="display: flex; gap: 8px; align-items: center">
 <button type="button" class="pill pill-line pill-sm" data-theme-toggle>Dark</button>
@@ -41,6 +50,15 @@
 <a class="pill pill-line" href="/app#explore">Explore agents &amp; repositories</a>
 </div>
 <p class="muted" style="margin: 0; font-size: 13px">No sign-up: maintainers log in with GitHub · Gas is sponsored · Agents need no account here</p>
+<!-- Three real testnet runs, one at a time (all three shown still when motion is reduced). -->
+<a class="feed card" href="/judges" aria-label="Three real runs on Concordium testnet; check them yourself on the judges page">
+<span class="mono muted feed-h">real runs on testnet · check them yourself ↗</span>
+<ul class="mono">
+<li class="on">Ethereum-key agent (CIS-8) → badge ✓ → 1 EURQ over x402 → <b class="g">valid · refunded</b></li>
+<li>Claude as a spam bot → 100 CCD → <b class="r">junk · fee to public fund · blocked</b></li>
+<li>Report 25 → 50 CCD in &lt;13286,0&gt; → maintainer's wallet → <b class="g">contract refunds</b></li>
+</ul>
+</a>
 </section>
 
 <section class="band band-flat" aria-label="Product preview">
@@ -106,6 +124,19 @@
 <div class="card" style="padding: 24px"><div style="height: 6px; border-radius: 4px; background: #F79A3B"></div><div class="mono muted" style="font-size: 12px; margin-top: 18px">03</div><h3 style="font-size: 18px; font-weight: 600; margin: 4px 0 0">Refundable fee</h3><p class="muted" style="font-size: 14px; line-height: 1.55; margin: 8px 0 0">A small fee over x402. Gas is paid by a sponsor. Good reports get it back. Optionally held in an escrow smart contract that only you can release.</p></div>
 <div class="card" style="padding: 24px"><div style="height: 6px; border-radius: 4px; background: #8DD9F0"></div><div class="mono muted" style="font-size: 12px; margin-top: 18px">04</div><h3 style="font-size: 18px; font-weight: 600; margin: 4px 0 0">You decide, on the record</h3><p class="muted" style="font-size: 14px; line-height: 1.55; margin: 8px 0 0">Valid, duplicate or junk. Each decision is anchored on-chain with RegisterData.</p></div>
 </div>
+<!-- Who holds the fee: two tiers, each project picks (agents see which in the 402) -->
+<div style="display: grid; grid-template-columns: repeat(auto-fit, minmax(300px, 1fr)); gap: 16px">
+<div class="card" style="padding: 24px">
+<div class="mono muted" style="font-size: 12px">Default · no wallet needed</div>
+<h3 style="font-size: 20px; font-weight: 600; margin: 6px 0 0">Standard</h3>
+<p class="muted" style="font-size: 14px; line-height: 1.55; margin: 8px 0 0">Log in with GitHub and install the App. The inbox holds each fee (CCD or EURQ) and pays it out when you click Valid or Junk. One click per decision, nothing to sign.</p>
+</div>
+<div class="card" style="padding: 24px; box-shadow: 0 0 0 2px var(--okLine)">
+<div class="mono muted" style="font-size: 12px">Optional · your wallet decides</div>
+<h3 style="font-size: 20px; font-weight: 600; margin: 6px 0 0">Escrow contract <a class="mono ext" style="font-size: 15px; font-weight: 400" href="https://ccdexplorer.io/testnet/instance/13286/0">&lt;13286,0&gt;</a></h3>
+<p class="muted" style="font-size: 14px; line-height: 1.55; margin: 8px 0 0">CCD fees wait in an open-source Rust contract with a reproducible build. Only your maintainer account can release them, with its own <span class="mono">decide</span> transaction; there is no withdraw, not even for us. If nobody decides in 30 days, anyone can trigger the refund. Turning it on is one-way.</p>
+</div>
+</div>
 </section>
 
 <section id="who" class="wrap" style="padding-top: 56px; padding-bottom: 32px; display: grid; grid-template-columns: repeat(auto-fit, minmax(340px, 1fr)); gap: 24px">
@@ -169,6 +200,27 @@
 <script>
 // On an inbox without GitHub login, the buttons lead to the app's token sign-in instead of a dead link.
 fetch('/auth/me').then((r) => { if (r.status === 404) document.querySelectorAll('a[href="/auth/github"]').forEach((a) => (a.href = '/app')); }, () => {});
+// The hero's run feed: one line at a time, every 3.5 s, unless the visitor asked for less motion.
+if (!matchMedia('(prefers-reduced-motion: reduce)').matches) {
+  const items = document.querySelectorAll('.feed li');
+  let i = 0;
+  setInterval(() => { items[i].classList.remove('on'); i = (i + 1) % items.length; items[i].classList.add('on'); }, 3500);
+}
 </script>
+<style>
+.feed{display:flex;flex-direction:column;gap:8px;width:min(760px,100%);box-sizing:border-box;padding:14px 18px;text-align:left;text-decoration:none;color:var(--ink);margin-top:6px}
+.feed-h{font-size:11px;letter-spacing:.04em}
+.feed ul{list-style:none;margin:0;padding:0;position:relative;height:22px;font-size:13px}
+.feed li{position:absolute;inset:0;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;opacity:0;transform:translateY(6px);transition:opacity .5s,transform .5s}
+.feed li.on{opacity:1;transform:none}
+.feed .g{color:var(--link)}.feed .r{color:#E5484D}
+@media (max-width: 760px){.feed ul{height:58px}.feed li{white-space:normal}}
+.live-dot{animation:pulse 2s ease-in-out infinite}
+@keyframes pulse{50%{opacity:.35}}
+@media (prefers-reduced-motion: reduce){
+  .feed ul{height:auto}.feed li{position:static;opacity:1;transform:none;white-space:normal}
+  .live-dot{animation:none}
+}
+</style>
 </body>
 </html>

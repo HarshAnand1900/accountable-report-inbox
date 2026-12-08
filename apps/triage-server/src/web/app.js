@@ -756,6 +756,9 @@ function renderSettings() {
     // Escrow: one way. The inbox registers the maintainer ID account in the contract; from then on only that account
     // can release this project's CCD fees (each decision is a wallet transaction).
     if (!s.escrow) escrowBox.remove();
+    // The contract holds CCD only: a project charging the euro token keeps the inbox-held path until it switches back.
+    else if (s.escrow.maintainer && s.currency !== 'CCD') put(escrowBox, h('strong', { style: 'font-size:15px' }, `Escrow: on, but not used while fees are in ${s.currency}`),
+      h('p', { class: 'muted', style: 'margin:0;font-size:14px;line-height:1.55' }, `The escrow contract <${s.escrow.contract.index},${s.escrow.contract.subindex}> holds CCD only. While this project charges ${s.currency}, the inbox account holds fees and decisions are one click. Switch fees to CCD above and new reports go into escrow, released only by ${s.escrow.maintainer.slice(0, 8)}… from the wallet. Agents see which applies in the 402 (escrow: true or false).`));
     else if (s.escrow.maintainer) put(escrowBox, h('strong', { style: 'font-size:15px' }, '✓ Fees are held in the escrow contract'),
       h('p', { class: 'muted', style: 'margin:0;font-size:14px;line-height:1.55' }, `CCD fees wait in contract <${s.escrow.contract.index},${s.escrow.contract.subindex}>. Only ${s.escrow.maintainer.slice(0, 8)}… can release them: each decision is a transaction from that account in your wallet (a little gas). Not even the inbox’s operator can move them. This is permanent; only that account can hand the role on.`));
     else {

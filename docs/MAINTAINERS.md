@@ -66,6 +66,9 @@ themselves.
 in Settings (after proving your maintainer ID) and CCD fees wait in a smart contract that only your maintainer ID
 account can release: each Valid / Junk / Duplicate becomes a transaction in your Concordium Wallet (a little gas). Not
 even the inbox's operator can move them. It is permanent, and agents see in the 402 whether their fee goes into escrow.
+There is no off switch (the contract can't unregister a project), so turn it on only if you're ready to approve every
+CCD decision in your wallet (about 14 CCD of gas each). Escrow holds CCD only: if your project charges EURQ, fees stay
+with the inbox and decisions stay one click, and new reports go into escrow once you switch fees to CCD.
 
 ## 4. Review reports
 
