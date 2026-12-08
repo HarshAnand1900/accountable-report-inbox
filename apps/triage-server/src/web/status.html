@@ -60,6 +60,7 @@ fetch('/status.json').then(async (r) => {
   big.style.cssText = 'font-size:32px;line-height:1.1;color:' + (ok ? 'var(--ok)' : 'var(--bad)');
   const sub = el('div', 'muted', `Last run ${ago(last.at)} (${new Date(last.at).toLocaleString()}), took ${Math.round(last.durationMs / 1000)} s. ${runs.filter((x) => x.failed === 0 && x.passed > 0).length} of the last ${runs.length} runs were all green.`);
   sub.style.cssText = 'font-size:14px;margin-top:6px';
+  if (last.commit) { sub.append(' Code at commit '); const c = el('a', 'mono', last.commit); c.href = `https://github.com/HarshAnand1900/accountable-report-inbox/commit/${last.commit}`; sub.append(c, '.'); }
   $('head').append(big, sub);
   for (const c of last.checks) {
     const row = el('div', 'res');

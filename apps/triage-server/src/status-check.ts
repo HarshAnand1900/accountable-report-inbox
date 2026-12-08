@@ -4,9 +4,10 @@
 import { execFile } from 'node:child_process';
 import { readFile, writeFile, mkdir } from 'node:fs/promises';
 import { fileURLToPath } from 'node:url';
+import { COMMIT } from './app.ts';
 
 export type Check = { name: string; ok: boolean };
-export type Run = { at: number; durationMs: number; passed: number; failed: number; checks: Check[] };
+export type Run = { at: number; commit?: string; durationMs: number; passed: number; failed: number; checks: Check[] };
 
 // Top-level TAP lines from node --test ("ok 3 - name" / "not ok 3 - name"); subtests are indented and skipped.
 export function parseTap(tap: string): Check[] {
@@ -25,7 +26,7 @@ if (import.meta.main) {
   let r = await once();
   // The public testnet node sometimes answers 502 for a moment: a failed run is tried once more before it shows red.
   if (!r.checks.length || r.checks.some((c) => !c.ok)) { await new Promise((ok) => setTimeout(ok, 60_000)); r = await once(); }
-  const run: Run = { at: Date.now(), durationMs: r.ms, passed: r.checks.filter((c) => c.ok).length, failed: r.checks.filter((c) => !c.ok).length, checks: r.checks };
+  const run: Run = { at: Date.now(), commit: COMMIT, durationMs: r.ms, passed: r.checks.filter((c) => c.ok).length, failed: r.checks.filter((c) => !c.ok).length, checks: r.checks };
   const dir = new URL('data/', root);
   await mkdir(dir, { recursive: true });
   const file = new URL('status.json', dir);

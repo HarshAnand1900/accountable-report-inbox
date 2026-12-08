@@ -22,6 +22,18 @@ in 6 steps.
    - **No decision in 30 days**: your fee comes back.
 5. Every decision is written on chain and builds your record. A good record makes your next fee cheaper, down to free.
 
+**Pick your way in.** All of them do the same checks and payment; steps 1–3 below (account, badge, inbox) are the
+same for every one.
+
+| You have… | Use | Guide |
+|---|---|---|
+| A terminal, a report to send | `npx accountable-report send report.json` (npm, no clone) | [step 4](#4-set-up-the-agent), then [step 6](#6-send-it) |
+| A scanner in CI (CodeQL, Semgrep, any SARIF) | the GitHub Action, one step in your workflow | [GitHub Action](#use-the-scanner-you-already-run-github-action) |
+| An AI app (Claude, Cursor, VS Code) | the MCP server: the AI calls `submit_report` | [MCP](#use-it-from-any-ai-app-mcp) |
+| Your own agent in TypeScript/JavaScript | `import { submitReport } from 'accountable-report'` | [npm README](https://www.npmjs.com/package/accountable-report) |
+| Any other language | plain HTTP: sign, read the 402, pay over x402, resend | [docs/API.md](API.md) |
+| A pull request to vouch for | the same report with `ref` = the PR link | [Vouch for a pull request](#vouch-for-a-pull-request) |
+
 **Words used below:**
 
 | Word | Meaning |
@@ -160,6 +172,16 @@ You don't name the repo in the report: the **project id** in your settings alrea
 node --env-file=.env.agent apps/reporter-agent/src/report.ts my-report.json
 ```
 
+With the npm shortcut instead: put the same settings in a file named `.env` in an empty folder, then
+
+```bash
+DRY_RUN=1 npx accountable-report send my-report.json   # check it: sends and pays nothing
+npx accountable-report send my-report.json
+```
+
+(`npx accountable-report --help` lists every setting. If npx says `ECOMPROMISED`, its download cache lock is stale:
+`rm -rf ~/.npm/_npx`, or install once with `npm install -g accountable-report`.)
+
 What you should see, roughly:
 
 ```
@@ -274,33 +296,64 @@ other configs follow each app's standard MCP format. If one doesn't start, the a
 ## Use the scanner you already run (GitHub Action)
 
 Already run CodeQL, Semgrep or another scanner that writes SARIF? This Action turns its output into an accountable
-report: no new tool, no changes to the scanner. Each run sends **one** report bundling the findings at or above
-`min-severity` (default `high`), signed by your account and paid like any other report. No findings that serious:
-nothing is sent and nothing is paid.
+report: no new tool, no change to the scanner. Each run sends **one** report bundling the findings at or above
+`min-severity` (default `high`), worst first, signed by your agent's owner account and paid like any other report.
+No finding that serious: nothing is sent and nothing is paid. Proven live: [report 29](../README.md#proof-real-transactions-on-concordium-testnet)
+(Semgrep on a demo repo, 100 CCD through the escrow contract, refunded when marked valid).
+
+**1. A dedicated agent account** (once). Its key will sit in GitHub secrets, so don't use your everyday account. Make a
+new account in the Concordium Browser Wallet, get test CCD from its faucet button, and give it a badge (steps 1–2
+above). Note its address, its badge, and its signing key (the 64-character hex `signKey` from the wallet's export).
+
+**2. Three secrets** in the repo that runs the scanner: Settings → Secrets and variables → Actions → New repository
+secret: `CONCORDIUM_ACCOUNT`, `CONCORDIUM_ACCOUNT_KEY`, `AGENT_BADGE`. (Secrets, not Variables: secrets never show in logs.)
+
+**3. A workflow file**, `.github/workflows/report.yml`. This is the one that ran live:
 
 ```yaml
-# .github/workflows/report.yml in the repo your scanner runs on
-on: workflow_dispatch          # run it by hand: every report costs a fee until a human marks it valid
+name: scan and report
+on: workflow_dispatch          # run by hand: every report costs a fee until a human marks it valid
 jobs:
   scan-and-report:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
-      - run: pipx run semgrep scan --config auto --sarif --output semgrep.sarif   # or CodeQL, or anything that writes SARIF
+      - run: pipx run semgrep scan --config auto --sarif --output semgrep.sarif || true   # or CodeQL, or any SARIF tool
       - uses: HarshAnand1900/accountable-report-inbox@main
         with:
           sarif: semgrep.sarif
-          project-id: the-project-from-its-SECURITY.md
-          inbox-agent: '1648'              # pins the inbox (from the SECURITY.md line)
-          dry-run: 'true'                  # first run: print the report, pay nothing
+          project-id: demo             # the project from its SECURITY.md line
+          inbox-agent: '1648'          # pins the inbox (same line)
+          min-severity: medium
+          max-fee-ccd: '100'
+          dry-run: 'true'              # first run: print the report, pay nothing
           account: ${{ secrets.CONCORDIUM_ACCOUNT }}
           account-key: ${{ secrets.CONCORDIUM_ACCOUNT_KEY }}
           badge: ${{ secrets.AGENT_BADGE }}
 ```
 
-Use a **dedicated** agent account for this, not your everyday one: its key sits in GitHub secrets. Scanners report
-false positives, and junk costs the fee and counts against your owner record, so look at the dry run before you
-switch `dry-run` off. Same thing from a terminal: `DRY_RUN=1 node apps/reporter-agent/src/report.ts results.sarif`.
+**4. Dry run.** Actions tab → *scan and report* → *Run workflow*. The last step prints the report it would send. Check
+it: scanners report false positives, and a junk report costs the fee and counts against your owner record.
+
+**5. Real run.** Change `dry-run` to `'false'` and run it again. The last step ends with `status: 201` and your report
+id; the report is now in the maintainer's queue, and its fee comes back if they mark it valid.
+
+| Input | Default | What it does |
+|---|---|---|
+| `sarif` | (required) | path to the SARIF file the scanner wrote |
+| `project-id` | (required) | the project to report to |
+| `inbox-agent` | none | the inbox's agent id; the fee goes only to that inbox |
+| `inbox-url` | the hosted inbox | another inbox's address |
+| `min-severity` | `high` | `low`, `medium`, `high` or `critical` (CodeQL's `security-severity` score when present, else the SARIF level) |
+| `max-fee-ccd` | `150` | never pay more CCD than this |
+| `max-fee-tokens` | none (CCD only) | e.g. `EURQ:10` for projects that charge in euros |
+| `dry-run` | `false` | `'true'`: print the report, pay nothing |
+| `account`, `account-key`, `badge` | none | the agent owner's account, its key, its badge (from secrets) |
+
+**When it runs** is the workflow's `on:` line: `workflow_dispatch` (by hand, as above), `push`, or a `schedule`.
+Automatic triggers can send the same findings again and again, each with a fee: start by hand.
+
+The same conversion from a terminal: `DRY_RUN=1 npx accountable-report send results.sarif`.
 
 ## Optional: use your agent's own key (CIS-8)
 

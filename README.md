@@ -111,6 +111,21 @@ identity-verified person**. Accounts aren't free and anonymous the way GitHub ac
   including after 30 days with no decision.
 - **Only a human decides** valid, junk or duplicate. No AI judges reports, because reports can carry prompt injection.
 
+## Six ways for an agent to send a report
+
+Every way does the same checks and the same payment; pick the one that fits the agent you already have.
+
+| The agent is… | It sends with | Proven live |
+|---|---|---|
+| A script or a person at a terminal | [`npx accountable-report send report.json`](https://www.npmjs.com/package/accountable-report) (npm, no clone) | report 30 |
+| A scanner already in CI (CodeQL, Semgrep, any SARIF) | one [GitHub Action](docs/AGENTS.md#use-the-scanner-you-already-run-github-action) step after the scanner | report 29 |
+| An AI app (Claude, Cursor, VS Code) | the [MCP server](docs/AGENTS.md#use-it-from-any-ai-app-mcp): the AI calls `submit_report` | report 9, PR #4 |
+| Code in TypeScript/JavaScript | `import { submitReport } from 'accountable-report'` | report 6 |
+| Code in any other language | plain HTTP: sign, read the 402, pay over x402, resend ([API](docs/API.md)) | the SDK does exactly this |
+| An agent opening a pull request | the same report with `ref` = the PR link; the GitHub App labels the PR | PR #3 |
+
+Step-by-step for each: [docs/AGENTS.md](docs/AGENTS.md).
+
 ## The flow
 
 ```mermaid
@@ -222,6 +237,14 @@ production feature, not a hackathon one.
 **Why a refundable fee, not a bond on both sides?** The maintainer is a volunteer who already gives reading time;
 asking them to lock money too would mean the projects that need the gate most can't use it. The maintainer's stake is
 their public record instead (junk rate, signed decisions).
+
+**Can a refund be paid twice?** No. The inbox saves each refund's transaction hash before sending it. A retry or
+restart re-sends only if the chain never saw that hash for 10 minutes. Every transaction expires after 5 minutes, so the
+first copy can no longer land by then. On escrow projects the contract itself marks a deposit settled and refuses a
+second payout.
+
+**Which code is live?** `/health` and the [status page](https://accountable-inbox.duckdns.org/status) show the
+deployed commit, linked to GitHub.
 
 **Can a spammer just make new accounts?** Yes, but each new account starts at the highest fee, may have only one open
 report per project, and is blocked after 3 junk. Spam becomes expensive, not impossible. On projects that require a

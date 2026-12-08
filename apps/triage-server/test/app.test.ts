@@ -158,7 +158,9 @@ async function paidReport(s = submission()) {
 
 // ---- checkpoint 1: identity and basic checks, before any payment --------------------------------------------
 test('health', async () => {
-  assert.deepEqual(await (await fetch(`${base}/health`)).json(), { status: 'ok' });
+  const h = await (await fetch(`${base}/health`)).json();
+  assert.equal(h.status, 'ok');
+  assert.match(h.commit, /^[0-9a-f]{7,}$/);
 });
 
 test('unknown project gives 404', async () => {

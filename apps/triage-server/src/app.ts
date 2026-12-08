@@ -2,6 +2,7 @@
 import express, { type Request, type Response } from 'express';
 import { createHash, createHmac, randomBytes, timingSafeEqual } from 'node:crypto';
 import { readFile } from 'node:fs/promises';
+import { execFileSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 import { effectivePolicy, FEE_RULES, policyWithFees, tierFor, type Currency, type FeeSettings, type Tier } from '../../../packages/shared/policy.ts';
 import { verifyEvmSignature } from './evm.ts';
@@ -69,6 +70,9 @@ const ID_PROOF_VALID_MS = 30 * 24 * 60 * 60_000;
 const CREDENTIAL_VALID_MS = 7 * 24 * 60 * 60_000;
 export const sha256 = (s: string) => createHash('sha256').update(s, 'utf8').digest('hex');
 const TIER_ORDER: Record<Tier, number> = { Proven: 0, Trusted: 1, New: 2, Blocked: 3 };
+
+// The deployed commit, so anyone can match /health and /status to the code on GitHub. Undefined outside a git checkout.
+export const COMMIT = (() => { try { return execFileSync('git', ['rev-parse', '--short', 'HEAD'], { cwd: fileURLToPath(new URL('.', import.meta.url)), encoding: 'utf8' }).trim(); } catch { return undefined; } })();
 
 export function createApp(deps: Deps) {
   const { db, chain, checkBadge, ownerOfKey, facilitator, config } = deps;
@@ -352,7 +356,7 @@ export function createApp(deps: Deps) {
   });
 
   app.get('/health', (_req, res) => {
-    res.json({ status: 'ok' });
+    res.json({ status: 'ok', commit: COMMIT });
   });
 
   // Submit a report. Checks identity first; then 402 with the fee; with a payment header, verify + settle + store.

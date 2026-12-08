@@ -23,6 +23,9 @@ inputs:
   max-fee-ccd:
     description: Never pay more than this many CCD.
     default: '150'
+  max-fee-tokens:
+    description: Tokens the agent may pay fees in, with a limit each, e.g. EURQ:10. Empty = CCD only.
+    required: false
   dry-run:
     description: "'true' prints the report and pays nothing."
     default: 'false'
@@ -53,6 +56,7 @@ runs:
         INBOX_AGENT: ${{ inputs.inbox-agent }}
         MIN_SEVERITY: ${{ inputs.min-severity }}
         MAX_FEE_CCD: ${{ inputs.max-fee-ccd }}
+        MAX_FEE_TOKENS: ${{ inputs.max-fee-tokens }}
         DRY_RUN: ${{ inputs.dry-run == 'true' && '1' || '' }}
         SCAN_SOURCE: ${{ github.server_url }}/${{ github.repository }}/commit/${{ github.sha }}
         REPORTER_ACCOUNT: ${{ inputs.account }}

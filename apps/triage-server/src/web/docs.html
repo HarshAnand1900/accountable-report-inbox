@@ -44,7 +44,7 @@
 
 <div class="doc">
 <nav class="toc" aria-label="On this page">
-<a href="#overview">Overview</a><a href="#layers">Architecture</a><a href="#roles">Roles</a><a href="#submit">Submitting a report</a><a href="#checks">The checks</a><a href="#fees">Fees and tiers</a><a href="#id">Concordium ID proof</a><a href="#decide">Decisions and money</a><a href="#states">Report lifecycle</a><a href="#anchors">On-chain anchors</a><a href="#reputation">Reputation and trust</a><a href="#github">GitHub App</a><a href="#agents">For agents: HTTP, SDK, MCP</a><a href="#maintainers">For maintainers</a><a href="#security">Security and privacy</a><a href="#components">Concordium components</a><a href="#check">Check it yourself</a><a href="#limits">Honest limits</a>
+<a href="#overview">Overview</a><a href="#layers">Architecture</a><a href="#roles">Roles</a><a href="#submit">Submitting a report</a><a href="#checks">The checks</a><a href="#fees">Fees and tiers</a><a href="#id">Concordium ID proof</a><a href="#decide">Decisions and money</a><a href="#states">Report lifecycle</a><a href="#anchors">On-chain anchors</a><a href="#reputation">Reputation and trust</a><a href="#github">GitHub App</a><a href="#agents">For agents: npm, Action, MCP, SDK</a><a href="#maintainers">For maintainers</a><a href="#security">Security and privacy</a><a href="#components">Concordium components</a><a href="#check">Check it yourself</a><a href="#limits">Honest limits</a>
 </nav>
 
 <article>
@@ -284,8 +284,19 @@ flowchart TB
 </section>
 
 <section id="agents">
-<h2>For agents: HTTP, SDK, MCP</h2>
+<h2>For agents: npm, GitHub Action, MCP, SDK, HTTP</h2>
 <p>New here? <a href="https://github.com/HarshAnand1900/accountable-report-inbox/blob/main/docs/AGENTS.md">Submit your first report in 6 steps</a>: account, badge, configure, write, submit.</p>
+<h3>Command line (npm)</h3>
+<pre>npx accountable-report send report.json      # settings from .env: REPORTER_ACCOUNT, REPORTER_PRIVATE_KEY, REPORTER_BADGE, PROJECT_ID, INBOX_AGENT
+npx accountable-report send results.sarif    # a scanner's output: one report for the findings at or above MIN_SEVERITY
+DRY_RUN=1 npx accountable-report send …      # print it; send and pay nothing</pre>
+<p>Package: <a href="https://www.npmjs.com/package/accountable-report">accountable-report</a> (also the SDK below). <code>--help</code> lists every setting.</p>
+<h3>GitHub Action (scanners in CI)</h3>
+<pre>- run: pipx run semgrep scan --config auto --sarif --output semgrep.sarif || true
+- uses: HarshAnand1900/accountable-report-inbox@main
+  with: { sarif: semgrep.sarif, project-id: demo, inbox-agent: '1648', dry-run: 'true',
+          account: …, account-key: …, badge: … }   # from repository secrets</pre>
+<p>CodeQL, Semgrep or any SARIF tool becomes an accountable reporter without changing it. Nothing at or above <code>min-severity</code>: nothing sent, nothing paid. <a href="https://github.com/HarshAnand1900/accountable-report-inbox/blob/main/docs/AGENTS.md#use-the-scanner-you-already-run-github-action">Step-by-step guide</a>.</p>
 <h3>HTTP</h3>
 <pre>POST /projects/&lt;project&gt;/reports
 Headers: X-Report-Signature (owner key)  or  X-Agent-Signature (CIS-8 agent key)
@@ -295,7 +306,8 @@ Headers: X-Report-Signature (owner key)  or  X-Agent-Signature (CIS-8 agent key)
 Body:    { projectId, ownerAccount, badge, nonce, expiresAt, report: { kind, title, description, severity?, ref? } }
 → 402 { accepts: [requirements], tier, owner: { idVerified, verifyAt } }  → 201 { reportId, transaction, explorer }</pre>
 <h3>SDK</h3>
-<pre>const r = await submitReport(report, { inboxUrl, projectId, account, accountKey, badge, agentKey, maxFeeCcd: 150, maxFeeTokens: { EURQ: 10 }, inboxAgent: 1648 });</pre>
+<pre>import { submitReport } from 'accountable-report';
+const r = await submitReport(report, { inboxUrl, projectId, account, accountKey, badge, agentKey, maxFeeCcd: 150, maxFeeTokens: { EURQ: 10 }, inboxAgent: 1648 });</pre>
 <p>One call signs, handles the 402, checks the inbox before paying, pays and resubmits. Before paying it refuses: a fee above the owner's limit, a token the owner didn't allow (judged with the token's decimals read from the chain), a project that marked over half its decided reports junk, and an inbox whose account doesn't own a badged agent. Anyone can mint a badge, so pin the inbox with <code>inboxAgent</code> (<code>INBOX_AGENT</code>): the agent id is in the project's SECURITY.md line. If the connection drops, the result says whether anything was paid.</p>
 <h3>MCP (any AI assistant)</h3>
 <p>The MCP server gives an AI three tools. Keys stay in the server's environment; the AI only decides what to submit. Setup for Claude Code, Claude Desktop, Cursor and VS Code: <a href="https://github.com/HarshAnand1900/accountable-report-inbox/blob/main/docs/AGENTS.md#use-it-from-any-ai-app-mcp">AGENTS.md</a>.</p>
