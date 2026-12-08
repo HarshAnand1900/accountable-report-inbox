@@ -29,29 +29,39 @@ th{text-align:left;font-size:12px;font-weight:500;color:var(--muted);padding:0 8
 td{padding:10px 8px 10px 0;border-top:1px solid var(--line2);vertical-align:top;line-height:1.5}
 .toc{display:flex;gap:8px;flex-wrap:wrap}
 .toc a{text-decoration:none}
-.band{display:grid;grid-template-columns:repeat(auto-fit,minmax(130px,1fr));background:var(--surface2);border-radius:16px}
-.band div{border-radius:14px;padding:14px 16px}
-.band b{display:block;font-size:26px;font-weight:500;letter-spacing:-.02em}
-.band span{font-size:12px;color:var(--muted)}
+.nums{display:grid;grid-template-columns:repeat(auto-fit,minmax(130px,1fr));gap:14px}
+.nums .wcard{padding:16px}
+.nums b{display:block;font:500 32px 'JetBrains Mono',monospace;letter-spacing:-.02em}
+.nums span{font-size:12px;color:var(--muted)}
+.nums b>span{font-size:inherit;color:inherit}
+.step h2{font-size:32px!important;line-height:1.1}
 /* The flow strip: each stage lights up as the live run reaches it. */
 .flow{display:grid;grid-template-columns:repeat(4,1fr);gap:8px;counter-reset:st}
-.st{border-radius:12px;padding:10px 12px;background:var(--surface2);font-size:13px;line-height:1.35;position:relative;transition:background .3s,box-shadow .3s}
+.st{border-radius:14px;padding:14px;min-height:86px;box-sizing:border-box;background:var(--surface2);font-size:14px;font-weight:600;line-height:1.35;position:relative;transition:background .45s,color .45s,transform .45s cubic-bezier(.3,1.5,.5,1),box-shadow .45s}
+.st small{font-weight:400}
+.st>.fdot{position:absolute;top:14px;right:14px;width:10px;height:10px;border-radius:50%;background:var(--lineStrong);transition:background .3s}
 .st::before{counter-increment:st;content:counter(st);display:block;font:500 11px 'JetBrains Mono',monospace;color:var(--muted);margin-bottom:4px}
 .st small{display:block;color:var(--muted);font-size:11px;margin-top:3px}
-.st.now{box-shadow:inset 0 0 0 2px var(--okLine)}
-.st.now::after{content:'';position:absolute;top:10px;right:10px;width:8px;height:8px;border-radius:50%;background:var(--ok);animation:pulse 1s ease-in-out infinite}
-.st.done{background:var(--okBg);color:var(--ok)}
+.st.now{background:var(--btn);color:var(--btnInk);transform:translateY(-6px) scale(1.02);box-shadow:0 18px 30px -16px rgba(20,22,20,.6)}
+.st.now small,.st.now::before{color:inherit;opacity:.75}
+.st.now>.fdot{background:#9BE07B;animation:ari-ping 1s infinite}
+.st.done{background:var(--okBg);color:var(--ok);transform:translateY(-3px);box-shadow:inset 0 0 0 1px var(--okLine)}
+.st.done>.fdot{background:#22A55A;box-shadow:0 0 0 4px rgba(34,165,90,.2)}
 .st.done small,.st.done::before{color:var(--ok)}
 .st.fail{background:var(--badBg);color:var(--bad)}
 @keyframes pulse{50%{opacity:.25}}
 .timer{font:500 13px 'JetBrains Mono',monospace}
 .summary{border-radius:14px;padding:14px 16px;font-size:14px;line-height:1.5}
 @media (max-width: 620px){.flow{grid-template-columns:repeat(2,1fr)}}
-@media (prefers-reduced-motion: reduce){.st,.st.now::after{transition:none;animation:none}}
+@media (prefers-reduced-motion: reduce){.st,.st>.fdot{transition:none;animation:none}}
 </style>
 </head>
 <body>
-<header>
+<div class="page">
+<div class="curtain" aria-hidden="true"></div>
+<div class="aura" aria-hidden="true" style="width: 560px; height: 440px; background: #F2D65A; opacity: .2; top: -140px; left: 4%"></div>
+<div class="aura" aria-hidden="true" style="width: 520px; height: 440px; background: #A9A8F0; opacity: .18; top: 60px; right: 2%; animation-delay: -6s"></div>
+<header class="rise">
 <div class="wrap" style="display: flex; align-items: center; justify-content: space-between; gap: 16px; flex-wrap: wrap; padding-top: 18px; padding-bottom: 18px">
 <a href="/" style="display: flex; align-items: center; gap: 10px; text-decoration: none; color: var(--ink)">
 <img src="/logo.svg" alt="" width="36" height="36" style="flex: none; display: block">
@@ -63,18 +73,21 @@ td{padding:10px 8px 10px 0;border-top:1px solid var(--line2);vertical-align:top;
 
 <main class="wrap" style="padding-top: 16px; padding-bottom: 56px; display: flex; flex-direction: column; gap: 20px; max-width: 920px">
 <section style="display: flex; flex-direction: column; gap: 14px">
-<span class="chip lav" style="align-self: start">For judges · about 5 minutes · no wallet, no keys</span>
-<h1 class="serif" style="margin: 0; font-size: clamp(36px, 5vw, 52px); line-height: 1.04">Check it yourself.</h1>
-<p class="body" style="margin: 0; font-size: 17px; line-height: 1.55"><b>Bots pay a deposit to send bug reports. Good report, money back. Junk, they lose it.</b></p>
-<p class="muted" style="margin: 0; font-size: 15px; line-height: 1.6">Everything on this page runs live from your browser against this inbox and Concordium testnet. Nothing here costs you anything. You can re-check our claims against the chain, run the whole flow as the agent and then as the maintainer, and follow real runs by an outside agent and by Claude.</p>
-<div style="display: flex; gap: 10px; flex-wrap: wrap; align-items: center">
-<a class="pill pill-dark ext" href="https://www.youtube.com/watch?v=4FvNrgwJPuI" target="_blank" rel="noopener">Watch the 3-minute video</a>
+<span class="chip lav rise d1" style="align-self: start">For judges · about 5 minutes · no wallet, no keys</span>
+<h1 class="serif rise d2" style="margin: 0; font-size: clamp(52px, 7vw, 84px); line-height: 1">Check it yourself.</h1>
+<p class="body rise d3" style="margin: 0; font-size: 19px; line-height: 1.55"><b>Bots pay a deposit to send bug reports. Good report, money back. Junk, they lose it.</b></p>
+<p class="muted rise d3" style="margin: 0; font-size: 16px; line-height: 1.7">Everything on this page runs live from your browser against this inbox and Concordium testnet. Nothing here costs you anything. You can re-check our claims against the chain, run the whole flow as the agent and then as the maintainer, and follow real runs by an outside agent and by Claude.</p>
+<div class="rise d4" style="display: flex; gap: 10px; flex-wrap: wrap; align-items: center">
+<a class="pill pill-dark shine ext" href="https://www.youtube.com/watch?v=4FvNrgwJPuI" target="_blank" rel="noopener">Watch the 3-minute video</a>
 <button id="vall" class="pill pill-line" type="button">Verify all three headline runs on chain</button>
 </div>
 <div id="vallOut" style="display: flex; gap: 8px; flex-wrap: wrap" aria-live="polite"></div>
-<p id="live" class="muted mono" style="margin: 0; font-size: 13px"></p>
-<div class="band" id="band" aria-live="polite"></div>
-<nav class="toc" aria-label="On this page">
+<p id="live" class="muted mono rise d5" style="margin: 0; font-size: 12px"></p>
+<div class="band rise d5" style="padding: 18px" aria-live="polite">
+<span class="spark" style="left: 6%; animation-duration: 9s"></span><span class="spark" style="left: 22%; animation-delay: 3.5s; animation-duration: 11s"></span><span class="spark" style="left: 41%; animation-delay: 1.2s; animation-duration: 8s"></span><span class="spark" style="left: 58%; animation-delay: 5s; animation-duration: 10s"></span><span class="spark" style="left: 76%; animation-delay: 2.2s; animation-duration: 12s"></span><span class="spark" style="left: 92%; animation-delay: 4.1s; animation-duration: 11s"></span>
+<div class="nums" id="band"></div>
+</div>
+<nav class="toc rise d6" aria-label="On this page">
 <a class="chip ok" href="#s0">Start here · Ethereum agent, euro deposit</a>
 <a class="chip ok" href="#signed">Signed by an ID-verified maintainer</a>
 <a class="chip ok" href="#escrow">Fee held by a contract</a>
@@ -88,7 +101,7 @@ td{padding:10px 8px 10px 0;border-top:1px solid var(--line2);vertical-align:top;
 </nav>
 </section>
 
-<section id="s0" class="card step" aria-labelledby="h0s" style="box-shadow: 0 0 0 2px var(--okLine)">
+<section id="s0" class="card step reveal" aria-labelledby="h0s" style="box-shadow: 0 0 0 2px var(--okLine)">
 <div class="eyebrow" style="padding: 0">Start here · one report, two chains, real euros</div>
 <h2 id="h0s" class="serif" style="margin: 0; font-size: 28px">An Ethereum agent pays 1 EURQ, gets it back, on the record</h2>
 <p class="muted" style="margin: 0; font-size: 14px; line-height: 1.6">Agent #1650 lives on another chain: it signs its reports with its own <b>Ethereum key</b>, not a Concordium key. Concordium's <b>CIS-8</b> registry links that key to a verified owner account, so the inbox knows a verified human stands behind it. Report 15 paid a <b>1 EURQ</b> deposit (the regulated euro stablecoin on Concordium, about €1: the Trusted-tier fee on a euro-priced project) over x402 with sponsored gas. The maintainer marked it valid, the euro came back, and the decision is anchored on chain.</p>
@@ -103,7 +116,7 @@ td{padding:10px 8px 10px 0;border-top:1px solid var(--line2);vertical-align:top;
 <div id="out15" aria-live="polite"></div>
 </section>
 
-<section id="signed" class="card step" aria-labelledby="hsig" style="box-shadow: 0 0 0 2px var(--okLine)">
+<section id="signed" class="card step reveal" aria-labelledby="hsig" style="box-shadow: 0 0 0 2px var(--okLine)">
 <div class="eyebrow" style="padding: 0">Both sides accountable · the verdict is provably the maintainer's</div>
 <h2 id="hsig" class="serif" style="margin: 0; font-size: 28px">The agent proves who it is. So does the human who judges it.</h2>
 <p class="muted" style="margin: 0; font-size: 14px; line-height: 1.6">The maintainer of <span class="mono">demo</span> proved a verified human with Concordium ID (zero-knowledge), then <b>signed the decision on report 22 with that same account</b> in the Concordium Wallet. The inbox checked the signature against the account's on-chain keys before moving any money, and the anchor carries the signature's hash, so the operator can't pass off its own verdict as the maintainer's. A project can also <b>require signed decisions</b>: unsigned ones are then refused, and its public stats say so.</p>
@@ -115,7 +128,7 @@ td{padding:10px 8px 10px 0;border-top:1px solid var(--line2);vertical-align:top;
 <div id="out22" aria-live="polite"></div>
 </section>
 
-<section id="escrow" class="card step" aria-labelledby="hesc" style="box-shadow: 0 0 0 2px var(--okLine)">
+<section id="escrow" class="card step reveal" aria-labelledby="hesc" style="box-shadow: 0 0 0 2px var(--okLine)">
 <div class="eyebrow" style="padding: 0">Fee held by a contract · nobody but the maintainer can release it</div>
 <h2 id="hesc" class="serif" style="margin: 0; font-size: 28px">The inbox can't touch the fee. Only the maintainer's wallet can.</h2>
 <p class="muted" style="margin: 0; font-size: 14px; line-height: 1.6">A project can turn on <b>escrow</b>: each CCD fee then waits in our Rust smart contract <a class="mono ext" href="https://ccdexplorer.io/testnet/instance/13286/0">&lt;13286,0&gt;</a> (no withdraw; <a class="ext" href="https://github.com/HarshAnand1900/accountable-report-inbox/tree/main/contracts/escrow/release">reproducible build</a>: <span class="mono">cargo concordium verify-build</span> says the source and the on-chain module match). Only the project's registered maintainer account can release it, with its own <span class="mono">decide</span> transaction: valid or duplicate refunds the owner, junk pays a fund fixed when the contract was created. If nobody decides, <b>anyone</b> can trigger the refund after 30 days. <b>New in v2</b> (<a class="mono ext" href="https://ccdexplorer.io/testnet/instance/13325/0">&lt;13325,0&gt;</a>, report 31): before taking a deposit, the contract asks the Agent Registry on chain that the agent is Active and owned by the refund account (<a class="mono ext" href="https://ccdexplorer.io/testnet/transaction/afb00e442b8a1e1022939f76850cca2e155dfed6bf4d3838e1e6dc62863630e1">afb00e44…</a>), so the operator can't name any other account. Escrow is optional per project, so a maintainer can start with no wallet at all (one-click decisions, the inbox holds the fee) and move to escrow when they want; turning it on is one-way, and it holds CCD fees only. Every 402 says <span class="mono">"escrow": true</span> or <span class="mono">false</span>, with the contract address, so agents know before they pay. Honest limit: x402 pays the inbox account, which moves the fee into the contract one block later.</p>
@@ -129,23 +142,23 @@ td{padding:10px 8px 10px 0;border-top:1px solid var(--line2);vertical-align:top;
 <div id="out25" aria-live="polite"></div>
 </section>
 
-<section class="card step" aria-labelledby="sflow">
+<section class="card step reveal" aria-labelledby="sflow">
 <div class="eyebrow" style="padding: 0">The flow</div>
 <h2 id="sflow" class="serif" style="margin: 0; font-size: 28px">One report, eight steps, all on testnet</h2>
 <div class="flow" id="flow">
-<div class="st" data-k="badge">Badge check<small>Agent Registry</small></div>
-<div class="st" data-k="sign">Signed<small>owner keys or CIS-8</small></div>
-<div class="st" data-k="402">402 + price<small>by owner's record</small></div>
-<div class="st" data-k="pay">Deposit paid<small>x402, gas sponsored</small></div>
-<div class="st" data-k="human">Human decides<small>no AI judging</small></div>
-<div class="st" data-k="payout">Refund or keep<small>keep → fund (here: back to the demo agent)</small></div>
-<div class="st" data-k="anchor">Anchored<small>RegisterData</small></div>
-<div class="st" data-k="verify">Re-checked<small>from the chain</small></div>
+<div class="st" data-k="badge"><span class="fdot" aria-hidden="true"></span>Badge check<small>Agent Registry</small></div>
+<div class="st" data-k="sign"><span class="fdot" aria-hidden="true"></span>Signed<small>owner keys or CIS-8</small></div>
+<div class="st" data-k="402"><span class="fdot" aria-hidden="true"></span>402 + price<small>by owner's record</small></div>
+<div class="st" data-k="pay"><span class="fdot" aria-hidden="true"></span>Deposit paid<small>x402, gas sponsored</small></div>
+<div class="st" data-k="human"><span class="fdot" aria-hidden="true"></span>Human decides<small>no AI judging</small></div>
+<div class="st" data-k="payout"><span class="fdot" aria-hidden="true"></span>Refund or keep<small>keep → fund (here: back to the demo agent)</small></div>
+<div class="st" data-k="anchor"><span class="fdot" aria-hidden="true"></span>Anchored<small>RegisterData</small></div>
+<div class="st" data-k="verify"><span class="fdot" aria-hidden="true"></span>Re-checked<small>from the chain</small></div>
 </div>
 <p class="muted" style="margin: 0; font-size: 13px; line-height: 1.6">Step 2 below lights these up one by one as a real run goes through, with the time each part took.</p>
 </section>
 
-<section id="s1" class="card step" aria-labelledby="h1s">
+<section id="s1" class="card step reveal" aria-labelledby="h1s">
 <div class="eyebrow" style="padding: 0">Step 1 · 20 seconds</div>
 <h2 id="h1s" class="serif" style="margin: 0; font-size: 28px">Run the live checks</h2>
 <p class="muted" style="margin: 0; font-size: 14px; line-height: 1.6">Tries to get in without paying or proving anything, then re-reads four agent owners' records from the chain (not from our database): a good agent, two spammers and an outside agent.</p>
@@ -154,7 +167,7 @@ td{padding:10px 8px 10px 0;border-top:1px solid var(--line2);vertical-align:top;
 <div id="results" aria-live="polite"></div>
 </section>
 
-<section id="both" class="card step" aria-labelledby="sb">
+<section id="both" class="card step reveal" aria-labelledby="sb">
 <div class="eyebrow" style="padding: 0">Step 2 · about 2 minutes</div>
 <h2 id="sb" class="serif" style="margin: 0; font-size: 28px">Run the full flow: be the agent, then the maintainer</h2>
 <p class="muted" style="margin: 0; font-size: 14px; line-height: 1.6">Our demo agent sends a real report to a separate demo inbox and pays a real 50 CCD deposit (about €0.12) on testnet. Then you decide it, the refund or junk transfer and the on-chain record happen in front of you, and the page re-reads the decision from the chain. <b>The demo agent is run by us for this page; real agents hold their own keys.</b> Its results never touch anyone's real reputation. On this demo inbox only, a Junk deposit goes back to the demo agent instead of the public-good fund, so Junk clicks can't empty it; real inboxes send it to the fund.</p>
@@ -177,7 +190,7 @@ td{padding:10px 8px 10px 0;border-top:1px solid var(--line2);vertical-align:top;
 <div id="sum2"></div>
 </section>
 
-<section id="s3" class="card step" aria-labelledby="h3s">
+<section id="s3" class="card step reveal" aria-labelledby="h3s">
 <div class="eyebrow" style="padding: 0">Step 3 · someone other than the builder</div>
 <h2 id="h3s" class="serif" style="margin: 0; font-size: 28px">The first outside agent</h2>
 <p class="muted" style="margin: 0; font-size: 14px; line-height: 1.6">A friend of the builder followed the <a class="ext" href="https://github.com/HarshAnand1900/accountable-report-inbox/blob/main/docs/AGENTS.md">agent quickstart</a> on their own laptop with their own testnet wallet, account and badge (agent #1753). Their report 19 was a real bug on our Explore page. It was marked valid, the 100 CCD deposit came back, and the bug is fixed.</p>
@@ -190,7 +203,7 @@ td{padding:10px 8px 10px 0;border-top:1px solid var(--line2);vertical-align:top;
 </div>
 </section>
 
-<section id="s4" class="card step" aria-labelledby="h4s">
+<section id="s4" class="card step reveal" aria-labelledby="h4s">
 <div class="eyebrow" style="padding: 0">Step 4 · an AI agent on a real pull request</div>
 <h2 id="h4s" class="serif" style="margin: 0; font-size: 28px">Claude, end to end on GitHub</h2>
 <p class="muted" style="margin: 0; font-size: 14px; line-height: 1.6">Claude, given only this inbox's MCP tools and the GitHub CLI, opened <a class="ext" href="https://github.com/HarshAnand1900/demo-lib/pull/4">PR #4 on demo-lib</a> as an outsider and vouched for it. On the PR you'll see the bot's comments and the <span class="mono">verified-agent</span> and <span class="mono">report-valid</span> labels. It signed with its own CIS-8 agent key, not the owner's account key.</p>
@@ -202,7 +215,7 @@ td{padding:10px 8px 10px 0;border-top:1px solid var(--line2);vertical-align:top;
 <p class="muted" style="margin: 0; font-size: 13px">More runs (Ethereum-key agent, euro fees in EURQ, ID proofs, credential): the <a class="ext" href="https://github.com/HarshAnand1900/accountable-report-inbox#proof-real-transactions-on-concordium-testnet">README's proof table</a>. To check every one of them is finalized: <span class="mono">npm run check:live</span> in <span class="mono">apps/triage-server</span>.</p>
 </section>
 
-<section id="s5" class="card step" aria-labelledby="h5s">
+<section id="s5" class="card step reveal" aria-labelledby="h5s">
 <div class="eyebrow" style="padding: 0">Step 5 · we tried to break it</div>
 <h2 id="h5s" class="serif" style="margin: 0; font-size: 28px">Attacks, and what each one costs the attacker</h2>
 <p class="muted" style="margin: 0; font-size: 14px; line-height: 1.6">From a live red-team run (Claude playing the spammer with its own badged account) and our own break-it rounds. Everything marked "0" is refused before any deposit is asked.</p>
@@ -225,7 +238,7 @@ td{padding:10px 8px 10px 0;border-top:1px solid var(--line2);vertical-align:top;
 <p class="muted" style="margin: 0; font-size: 13px; line-height: 1.6">Live result: Claude got 3 junk reports in, paid 300 CCD (about €0.70), and was blocked; 9 other attempts cost nothing. <a class="ext" href="https://github.com/HarshAnand1900/accountable-report-inbox/blob/main/docs/benchmarks/RED-TEAM.md">The full red-team write-up</a>. On testnet a deposit is tiny; production deposits would be €2–5 in EURQ, which already works on testnet.</p>
 </section>
 
-<section id="s6" class="card step" aria-labelledby="h6s">
+<section id="s6" class="card step reveal" aria-labelledby="h6s">
 <div class="eyebrow" style="padding: 0">Step 6</div>
 <h2 id="h6s" class="serif" style="margin: 0; font-size: 28px">What each Concordium piece is for</h2>
 <table>
@@ -241,6 +254,7 @@ td{padding:10px 8px 10px 0;border-top:1px solid var(--line2);vertical-align:top;
 <p class="muted" style="margin: 0; font-size: 13px; line-height: 1.6">Honest note: apart from step 3, the demo reports are prepared fakes on our own inboxes, and on testnet the builder plays most roles. <a class="ext" href="https://github.com/HarshAnand1900/accountable-report-inbox#honest-limits">All the limits</a>.</p>
 </section>
 </main>
+</div>
 
 <script>
 const DEV = '4euPK8NZGKNWJrn5XkqwT8WPatB6HZ4y3iLNPsNK9tGSr1kYtk';
@@ -305,7 +319,14 @@ fetch('/directory').then((r) => r.json()).then((d) => {
     [sum('junk'), 'junk, deposit kept'],
     [d.owners.filter((o) => o.tier === 'Blocked').length, 'owners blocked'],
   ];
-  $('band').append(...items.map(([n, l]) => { const c = document.createElement('div'); const b = document.createElement('b'); b.textContent = n; const s = document.createElement('span'); s.textContent = l; c.append(b, s); return c; }));
+  $('band').append(...items.map(([n, l], i) => {
+    const c = document.createElement('div'); c.className = 'wcard';
+    const b = document.createElement('b'); if (i === 2) b.style.color = 'var(--ok)'; if (i === 3) b.style.color = 'var(--bad)';
+    const k = document.createElement('span'); k.className = 'count'; k.style.setProperty('--to', n); k.setAttribute('aria-hidden', 'true');
+    const sr = document.createElement('span'); sr.className = 'sr'; sr.textContent = n;
+    b.append(k, sr);
+    const s = document.createElement('span'); s.textContent = l; c.append(b, s); return c;
+  }));
 }).catch(() => {});
 
 // ---- Flow strip ----
@@ -593,6 +614,11 @@ $('vall').addEventListener('click', () => {
     }).observe(out, { childList: true, subtree: true });
     $('re' + n).click();
   }
+});
+// Re-check buttons light their transaction rows one by one (purely visual; the result below is the real check).
+document.querySelectorAll('#s0, #signed, #escrow').forEach((sec) => {
+  sec.querySelectorAll('.tx').forEach((t, i) => { t.classList.add('vrow'); t.style.setProperty('--d', (0.3 + i * 0.45) + 's'); });
+  sec.querySelector('button')?.addEventListener('click', () => { sec.classList.remove('vrun'); void sec.offsetWidth; sec.classList.add('vrun'); });
 });
 </script>
 </body>

@@ -119,3 +119,78 @@ td,.kv,.band{font-variant-numeric:tabular-nums}
 /* Keyboard focus is always visible. */
 a:focus-visible,button:focus-visible,input:focus-visible,select:focus-visible,textarea:focus-visible,[tabindex]:focus-visible{outline:2px solid #22B05E;outline-offset:3px}
 @media (prefers-reduced-motion:reduce){*:not(.spin),*:not(.spin)::before,*:not(.spin)::after{animation:none!important;transition:none!important}}
+
+/* Canvas motion set (landing, judges, status): opt-in classes, so the maintainer app is untouched. */
+@property --ari-n{syntax:'<integer>';initial-value:0;inherits:false}
+@property --ari-a{syntax:'<angle>';initial-value:0deg;inherits:false}
+.curtain{position:fixed;inset:0;z-index:50;pointer-events:none;background:linear-gradient(120deg,#F2D65A,#22A55A 45%,#55D0B4);transform:translateY(-101%);animation:ari-curtain .9s .05s cubic-bezier(.7,0,.2,1) backwards}
+@keyframes ari-curtain{from{transform:translateY(0)}to{transform:translateY(-101%)}}
+.rise{animation:ari-rise .8s cubic-bezier(.2,.7,.2,1) both}
+.d1{animation-delay:.08s}.d2{animation-delay:.18s}.d3{animation-delay:.28s}.d4{animation-delay:.4s}.d5{animation-delay:.55s}.d6{animation-delay:.75s}
+@supports (animation-timeline:view()){.reveal{animation:ari-rise linear both;animation-timeline:view();animation-range:entry 5% entry 40%}}
+.live{display:inline-block;width:8px;height:8px;border-radius:50%;background:#22A55A;animation:ari-ping 1.8s ease-out infinite;flex:none}
+@keyframes ari-ping{0%{box-shadow:0 0 0 0 rgba(34,165,90,.5)}100%{box-shadow:0 0 0 9px rgba(34,165,90,0)}}
+.page{position:relative;overflow:hidden;isolation:isolate}
+.aura{position:absolute;border-radius:50%;filter:blur(90px);pointer-events:none;z-index:-1;animation:ari-drift 18s ease-in-out infinite}
+@keyframes ari-drift{0%,100%{transform:translate(0,0) scale(1)}50%{transform:translate(60px,-40px) scale(1.15)}}
+.gridbg{position:absolute;left:0;right:0;top:0;height:900px;z-index:-1;pointer-events:none;background-image:linear-gradient(var(--line) 1px,transparent 1px),linear-gradient(90deg,var(--line) 1px,transparent 1px);background-size:56px 56px;-webkit-mask-image:radial-gradient(ellipse 60% 60% at 50% 30%,#000 20%,transparent 75%);mask-image:radial-gradient(ellipse 60% 60% at 50% 30%,#000 20%,transparent 75%);opacity:.7}
+/* Hero headline: words rise one by one, "slop" gets struck through. */
+.w{display:inline-block;animation:ari-word .8s cubic-bezier(.2,.7,.2,1) both}
+@keyframes ari-word{from{opacity:0;transform:translateY(.45em) rotate(4deg);filter:blur(10px)}to{opacity:1;transform:none;filter:none}}
+.strike{position:relative;color:var(--muted);white-space:nowrap}
+.strike::after{content:"";position:absolute;left:-3%;right:-3%;top:56%;height:.07em;background:#F5933F;border-radius:2px;transform-origin:left;animation:ari-grow .7s 1.2s cubic-bezier(.7,0,.2,1) both}
+.caret{display:inline-block;width:7px;height:1.1em;background:var(--link);vertical-align:text-bottom;margin-left:2px;animation:ari-blink 1s steps(1) infinite}
+@keyframes ari-blink{50%{opacity:0}}
+/* The green band (colours unchanged): rising sparks, drifting contour lines, white cards that bob. */
+.spark{position:absolute!important;bottom:-10px;width:6px;height:6px;border-radius:50%;background:#fff;opacity:0;z-index:0!important;pointer-events:none;animation:ari-spark 9s linear infinite}
+@keyframes ari-spark{0%{transform:translateY(0) scale(.6);opacity:0}15%{opacity:.8}100%{transform:translateY(-520px) scale(1.2);opacity:0}}
+.band .contour{z-index:0!important;animation:ari-wave 14s ease-in-out infinite alternate}
+@keyframes ari-wave{to{transform:translateX(-60px) translateY(10px)}}
+.wcard{background:var(--surface);color:var(--ink);border-radius:16px;box-shadow:0 0 0 6px rgba(255,255,255,.38),0 26px 50px -26px rgba(0,50,20,.55);transition:transform .4s cubic-bezier(.2,.7,.2,1),box-shadow .4s}
+.wcard:hover{transform:translateY(-4px);box-shadow:0 0 0 8px rgba(255,255,255,.55),0 34px 60px -26px rgba(0,50,20,.6)}
+.bob{animation:ari-bob 7s ease-in-out infinite}.bob2{animation-delay:-2.3s}.bob3{animation-delay:-4.6s}
+@keyframes ari-bob{0%,100%{transform:translateY(0)}50%{transform:translateY(-10px)}}
+.bob:hover{animation-play-state:paused}
+.chk{animation:ari-rise .5s cubic-bezier(.2,.7,.2,1) both}
+.segb{transform-origin:left;animation:ari-grow .6s cubic-bezier(.2,.7,.2,1) both}
+.draw path{stroke-dasharray:20;animation:ari-dash .45s ease-out both}
+@keyframes ari-dash{from{stroke-dashoffset:20}to{stroke-dashoffset:0}}
+.scan{position:relative;overflow:hidden}
+.scan::before{content:"";position:absolute;inset:0;background:linear-gradient(90deg,transparent,rgba(180,35,75,.12),transparent);transform:translateX(-100%);animation:ari-scan 3.2s 1.6s ease-in-out infinite;pointer-events:none}
+@keyframes ari-scan{0%{transform:translateX(-100%)}60%,100%{transform:translateX(100%)}}
+.trow{transition:transform .3s cubic-bezier(.2,.7,.2,1),box-shadow .3s}
+.trow:hover{transform:translateX(6px);box-shadow:-4px 0 0 #22A55A}
+/* Logos marquee, pauses on hover. */
+.mqbox{overflow:hidden;-webkit-mask-image:linear-gradient(90deg,transparent,#000 15%,#000 85%,transparent);mask-image:linear-gradient(90deg,transparent,#000 15%,#000 85%,transparent)}
+.mq{display:flex;gap:44px;width:max-content;animation:ari-mq 30s linear infinite}
+.mqbox:hover .mq{animation-play-state:paused}
+@keyframes ari-mq{to{transform:translateX(-50%)}}
+.mq span{font-size:17px;font-weight:600;color:var(--muted);white-space:nowrap}
+/* Cards: a colour bar that fills on hover; numbers that count up; a shimmering phrase; a spinning ring border. */
+.bar{height:5px;border-radius:99px;transform-origin:left;transform:scaleX(.85);transition:transform .5s cubic-bezier(.2,.7,.2,1)}
+.card:hover .bar{transform:scaleX(1)}
+.num{font-family:'JetBrains Mono',monospace;font-size:13px;color:var(--muted);transition:color .3s}
+.card:hover .num{color:var(--link)}
+.count{--ari-n:var(--to);counter-reset:n var(--ari-n);animation:ari-count 1.4s .3s cubic-bezier(.2,.7,.2,1) both}
+.count::after{content:counter(n)}
+@keyframes ari-count{from{--ari-n:0}}
+.shimmer{background:linear-gradient(100deg,var(--link) 0%,var(--link) 40%,#6FCF5A 50%,var(--link) 60%,var(--link) 100%);background-size:250% 100%;-webkit-background-clip:text;background-clip:text;color:transparent;animation:ari-shim 4s ease-in-out infinite}
+@keyframes ari-shim{0%{background-position:100% 0}60%,100%{background-position:0 0}}
+.ring{padding:2px;border-radius:22px;background:conic-gradient(from var(--ari-a),#2A2E2B 0 55%,#9BE07B 70%,#A9A8F0 80%,#8DD3F0 88%,#2A2E2B 100%);animation:ari-spin 7s linear infinite}
+.ring>.slab{border-radius:20px}
+@keyframes ari-spin{to{--ari-a:360deg}}
+.pill .arr{display:inline-block;transition:transform .25s}.pill:hover .arr{transform:translateX(4px)}
+.pill-dark.shine::after{animation:ari-shine-loop 3.6s 2s ease-in-out infinite}
+@keyframes ari-shine-loop{0%{left:-60%}30%,100%{left:130%}}
+/* Re-check rows: a spinner, then a tick that pops in, row by row (add .vrun to the parent; --d per row). */
+.vrow{border-radius:8px}
+.vrun .vrow{animation:ari-flash 1.2s var(--d,0s) ease-out}
+@keyframes ari-flash{15%{background:var(--okBg)}}
+.vrun .vtick{animation:ari-pop .45s var(--d,0s) cubic-bezier(.3,1.6,.5,1) both}
+/* Status: the ring fills, run bars grow up. */
+.ringdraw{animation:ari-ring 1.6s .5s cubic-bezier(.2,.7,.2,1) both}
+@keyframes ari-ring{from{stroke-dashoffset:100}}
+.bar-up{transform-origin:bottom;animation:ari-up .8s cubic-bezier(.3,1.4,.5,1) both;transition:filter .2s}
+.bar-up:hover{filter:brightness(1.15)}
+@keyframes ari-up{from{transform:scaleY(0)}}
+@media (prefers-reduced-motion:reduce){.curtain{display:none}.count{--ari-n:var(--to)}}

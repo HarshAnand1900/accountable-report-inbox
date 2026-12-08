@@ -10,67 +10,129 @@
 <script src="/theme.js"></script>
 <style>
 a{color:var(--link)}
-.res{display:flex;gap:12px;align-items:flex-start;padding:11px 0;border-top:1px solid var(--line2);font-size:14px;line-height:1.5}
-.res:first-child{border-top:0}
-.hist .res{align-items:center;flex-wrap:wrap}
+.res{display:flex;gap:12px;align-items:flex-start;padding:11px 8px;border-top:1px solid var(--line2);font-size:14px;line-height:1.5}
+.hist .res{align-items:center;flex-wrap:wrap;padding-left:0;padding-right:0}
+.res .dot{width:22px;height:22px;border-radius:7px;font-size:12px}
+.runs{display:flex;gap:6px;align-items:flex-end;height:110px;margin:18px 0 8px;padding:0 2px;border-bottom:1px solid var(--line)}
+.runs>div{flex:1;display:flex;flex-direction:column;justify-content:flex-end;height:100%}
+.runs>div>div{border-radius:6px 6px 2px 2px}
+.strip{display:flex;gap:4px;margin-top:14px}
+.strip span{flex:1;height:10px;border-radius:4px;animation:ari-pop .5s cubic-bezier(.3,1.6,.5,1) both}
+.gauge{position:relative;width:150px;height:150px;flex:none}
+.gauge>div{position:absolute;inset:0;display:grid;place-items:center;color:#fff;text-align:center}
 </style>
 </head>
 <body>
-<header>
+<div class="page">
+<div class="curtain" aria-hidden="true"></div>
+<div class="aura" aria-hidden="true" style="width: 520px; height: 420px; background: #F2D65A; opacity: .22; top: -120px; left: 10%"></div>
+<div class="aura" aria-hidden="true" style="width: 480px; height: 420px; background: #9BE07B; opacity: .25; top: 0; right: 8%; animation-delay: -7s"></div>
+<header class="rise">
 <div class="wrap" style="display: flex; align-items: center; justify-content: space-between; gap: 16px; flex-wrap: wrap; padding-top: 18px; padding-bottom: 18px">
 <a href="/" style="display: flex; align-items: center; gap: 10px; text-decoration: none; color: var(--ink)">
 <img src="/logo.svg" alt="" width="36" height="36" style="flex: none; display: block">
 <span style="font-weight: 600; font-size: 17px; letter-spacing: -0.01em">accountable</span>
 </a>
-<div style="display: flex; gap: 8px; align-items: center; flex-wrap: wrap"><button type="button" class="pill pill-line pill-sm" data-theme-toggle>Dark</button><a class="pill pill-line pill-sm" href="/docs">Docs</a><a class="pill pill-line pill-sm" href="/judges">For judges</a><a class="pill pill-dark pill-sm" href="/app">Open the app</a></div>
+<div style="display: flex; gap: 8px; align-items: center; flex-wrap: wrap"><button type="button" class="pill pill-line pill-sm" data-theme-toggle>Dark</button><a class="pill pill-line pill-sm" href="/docs">Docs</a><a class="pill pill-line pill-sm" href="/app#explore">Explore</a><a class="pill pill-line pill-sm" href="/judges">For judges</a><a class="pill pill-dark pill-sm" href="/app">Open the app</a></div>
 </div>
 </header>
 
-<main class="wrap" style="padding-top: 16px; padding-bottom: 56px; display: flex; flex-direction: column; gap: 20px; max-width: 880px">
-<section style="display: flex; flex-direction: column; gap: 12px">
-<span class="chip lav" style="align-self: start">Checked every 6 hours · read-only</span>
-<h1 class="serif" style="margin: 0; font-size: clamp(36px, 5vw, 52px); line-height: 1.04">Is it working right now?</h1>
-<p class="muted" style="margin: 0; font-size: 15px; line-height: 1.6">Every 6 hours this server runs the same live checks anyone can run with <span class="mono">npm run check:live</span>: the inbox refuses bad reports before any deposit, agents' records match their on-chain anchors, badges are valid in Concordium's Agent Registry, and every transaction linked in the README is finalized on testnet. The checks only read; they send nothing on chain and move no CCD.</p>
+<main class="wrap" style="padding-top: 16px; padding-bottom: 64px; display: flex; flex-direction: column; gap: 20px; max-width: 880px">
+<section style="display: flex; flex-direction: column; gap: 14px">
+<span class="chip lav rise d1" style="align-self: start">Checked every 6 hours · read-only</span>
+<h1 class="serif rise d2" style="margin: 0; font-size: clamp(44px, 6vw, 68px); line-height: 1">Is it working right now?</h1>
+<p class="muted rise d3" style="margin: 0; font-size: 16px; line-height: 1.7">Every 6 hours this server runs the same live checks anyone can run with <span class="mono" style="font-size: 14px; color: var(--ink); background: var(--surface2); padding: 1px 6px; border-radius: 6px">npm run check:live</span>: the inbox refuses bad reports before any deposit, agents' records match their on-chain anchors, badges are valid in Concordium's Agent Registry, and every transaction linked in the README is finalized on testnet. The checks only read; they send nothing on chain and move no CCD.</p>
 </section>
 
-<section class="card" style="padding: 28px; display: flex; flex-direction: column; gap: 14px" aria-live="polite">
+<section class="band rise d4" style="padding: 24px" aria-live="polite">
+<span class="spark" style="left: 6%; animation-duration: 9s"></span><span class="spark" style="left: 24%; animation-delay: 3.5s; animation-duration: 11s"></span><span class="spark" style="left: 43%; animation-delay: 1.2s; animation-duration: 8s"></span><span class="spark" style="left: 61%; animation-delay: 5s; animation-duration: 10s"></span><span class="spark" style="left: 79%; animation-delay: 2.2s; animation-duration: 12s"></span><span class="spark" style="left: 94%; animation-delay: 4.1s; animation-duration: 11s"></span>
+<div style="display: flex; gap: 28px; align-items: center; flex-wrap: wrap">
+<div class="gauge" id="gauge" hidden>
+<svg viewBox="0 0 120 120" width="150" height="150" aria-hidden="true"><circle cx="60" cy="60" r="50" fill="none" stroke="rgba(255,255,255,.35)" stroke-width="10"/><circle id="arc" class="ringdraw" cx="60" cy="60" r="50" fill="none" stroke="#fff" stroke-width="10" stroke-linecap="round" transform="rotate(-90 60 60)" pathLength="100" stroke-dasharray="100"/></svg>
+<div><div><div class="mono" style="font-size: 34px; font-weight: 500"><span id="gn" class="count" aria-hidden="true"></span><span id="gd"></span></div><div style="font-size: 12px; opacity: .9">checks</div></div></div>
+</div>
+<div class="wcard" style="flex: 1 1 360px; padding: 22px">
 <div id="head" class="muted">Loading the latest run…</div>
+<div id="strip" class="strip" hidden></div>
+<div id="stripk" class="muted" style="display: flex; justify-content: space-between; font-size: 11px; margin-top: 6px" hidden><span id="oldest"></span><span>now</span></div>
+</div>
+</div>
+</section>
+
+<section class="card reveal" id="checkCard" style="padding: 24px">
+<div style="display: flex; justify-content: space-between; align-items: center; gap: 12px; flex-wrap: wrap; margin-bottom: 8px">
+<h2 id="checksH" style="margin: 0; font-size: 18px; font-weight: 600">The checks</h2>
+<button id="replay" type="button" class="pill pill-line pill-sm" hidden><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" aria-hidden="true"><path d="M20 12a8 8 0 11-2.3-5.6M20 4v5h-5"/></svg>Replay the last run</button>
+</div>
 <div id="checks"></div>
 </section>
 
-<section class="card" style="padding: 28px; display: flex; flex-direction: column; gap: 12px">
-<h2 class="serif" style="margin: 0; font-size: 24px">Recent runs</h2>
+<section class="card reveal" style="padding: 24px; display: flex; flex-direction: column; gap: 4px">
+<div style="display: flex; justify-content: space-between; align-items: baseline; gap: 12px; flex-wrap: wrap"><h2 class="serif" style="margin: 0; font-size: 28px">Recent runs</h2><span class="muted" style="font-size: 12px">Seconds per run, oldest → newest</span></div>
+<div id="bars" class="runs" aria-hidden="true"></div>
 <div id="hist" class="hist" role="list" aria-label="Recent runs, newest first"></div>
-<p class="muted" style="margin: 0; font-size: 13px; line-height: 1.6">Newest first. A run that fails is tried once more a minute later before it counts as red; a red run usually means Concordium's public testnet node was briefly unreachable. Want to see it happen live instead? <a class="ext" href="/judges">Run the full flow on the judges page</a>.</p>
+<p class="muted" style="margin: 10px 0 0; font-size: 13px; line-height: 1.6">Newest first. A run that fails is tried once more a minute later before it counts as red; a red run usually means Concordium's public testnet node was briefly unreachable. Want to see it happen live instead? <a class="ext" href="/judges">Run the full flow on the judges page</a>.</p>
 </section>
 </main>
+</div>
 
 <script>
 const $ = (id) => document.getElementById(id);
 const ago = (t) => { const m = Math.round((Date.now() - t) / 60_000); return m < 60 ? `${m} min ago` : m < 48 * 60 ? `${Math.round(m / 60)} h ago` : `${Math.round(m / 1440)} days ago`; };
 const el = (tag, cls, text) => { const e = document.createElement(tag); if (cls) e.className = cls; if (text !== undefined) e.textContent = text; return e; };
+const green = (x) => x.failed === 0 && x.passed > 0;
 
 fetch('/status.json').then(async (r) => {
   if (!r.ok) { $('head').textContent = 'No live check has run on this server yet.'; return; }
   const { runs } = await r.json();
   const last = runs[0];
-  const ok = last.failed === 0 && last.passed > 0;
+  const ok = green(last);
+  const total = last.passed + last.failed;
+  // Gauge: share of checks that passed in the last run.
+  $('gauge').hidden = false;
+  $('gauge').setAttribute('role', 'img');
+  $('gauge').setAttribute('aria-label', `${last.passed} of ${total} checks passed`);
+  $('arc').style.strokeDashoffset = String(100 - (100 * last.passed) / Math.max(total, 1));
+  $('gn').style.setProperty('--to', last.passed);
+  $('gd').textContent = '/' + total;
+  // Summary card.
   $('head').textContent = '';
-  const big = el('div', 'serif', ok ? `All ${last.passed} checks passed` : `${last.failed} of ${last.passed + last.failed} checks failed`);
-  big.style.cssText = 'font-size:32px;line-height:1.1;color:' + (ok ? 'var(--ok)' : 'var(--bad)');
-  const sub = el('div', 'muted', `Last run ${ago(last.at)} (${new Date(last.at).toLocaleString()}), took ${Math.round(last.durationMs / 1000)} s. ${runs.filter((x) => x.failed === 0 && x.passed > 0).length} of the last ${runs.length} runs were all green.`);
-  sub.style.cssText = 'font-size:14px;margin-top:6px';
+  const big = el('div', 'serif', ok ? `All ${last.passed} checks passed` : `${last.failed} of ${total} checks failed`);
+  big.style.cssText = 'font-size:36px;line-height:1.1;color:' + (ok ? 'var(--ok)' : 'var(--bad)');
+  const sub = el('p', 'muted', `Last run ${ago(last.at)} (${new Date(last.at).toLocaleString()}), took ${Math.round(last.durationMs / 1000)} s. ${runs.filter(green).length} of the last ${runs.length} runs were all green.`);
+  sub.style.cssText = 'font-size:13px;line-height:1.6;margin:8px 0 0';
   if (last.commit) { sub.append(' Code at commit '); const c = el('a', 'mono', last.commit); c.href = `https://github.com/HarshAnand1900/accountable-report-inbox/commit/${last.commit}`; sub.append(c, '.'); }
   $('head').append(big, sub);
-  for (const c of last.checks) {
-    const row = el('div', 'res');
-    const dot = el('span', 'dot ' + (c.ok ? 'ok' : 'bad'), c.ok ? '✓' : '✕');
+  // Run strip, oldest → newest.
+  const shown = runs.slice(0, 20).reverse();
+  $('strip').hidden = false; $('stripk').hidden = false;
+  $('strip').setAttribute('aria-label', `Last ${shown.length} runs: ${shown.filter(green).length} green`);
+  shown.forEach((x, i) => { const s = el('span'); s.style.background = green(x) ? '#22A55A' : '#E5484D'; s.style.animationDelay = (0.8 + i * 0.05) + 's'; $('strip').append(s); });
+  $('oldest').textContent = ago(shown[0].at);
+  // The checks of the last run, ticked off one by one (Replay runs the animation again; it does not re-run the checks).
+  $('checksH').textContent = `The ${total} checks`;
+  last.checks.forEach((c, i) => {
+    const row = el('div', 'res vrow');
+    row.style.setProperty('--d', (0.5 + i * 0.16) + 's');
+    const dot = el('span', 'dot vtick ' + (c.ok ? 'ok' : 'bad'), c.ok ? '✓' : '✕');
     dot.setAttribute('aria-label', c.ok ? 'pass' : 'fail');
     row.append(dot, el('div', null, c.name));
     $('checks').append(row);
-  }
+  });
+  $('checkCard').classList.add('vrun');
+  $('replay').hidden = false;
+  $('replay').addEventListener('click', () => { const c = $('checkCard'); c.classList.remove('vrun'); void c.offsetWidth; c.classList.add('vrun'); });
+  // Bar chart of run times, oldest → newest.
+  const max = Math.max(...shown.map((x) => x.durationMs), 1);
+  shown.forEach((x, i) => {
+    const col = el('div'); col.title = `${new Date(x.at).toLocaleString()} · ${Math.round(x.durationMs / 1000)} s`;
+    const b = el('div', 'bar-up');
+    b.style.cssText = `height:${Math.max(6, (100 * x.durationMs) / max)}%;animation-delay:${0.6 + i * 0.06}s;background:${green(x) ? 'linear-gradient(180deg,#9BE07B,#22A55A)' : 'linear-gradient(180deg,#FF94AA,#E5484D)'}`;
+    col.append(b); $('bars').append(col);
+  });
+  // History list, newest first.
   for (const x of runs.slice(0, 20)) {
-    const good = x.failed === 0 && x.passed > 0;
+    const good = green(x);
     const row = el('div', 'res');
     row.setAttribute('role', 'listitem');
     const dot = el('span', 'dot ' + (good ? 'ok' : 'bad'), good ? '✓' : '✕');
@@ -78,7 +140,7 @@ fetch('/status.json').then(async (r) => {
     const when = el('div', null, `${new Date(x.at).toLocaleString()} · ${ago(x.at)}`);
     when.style.flex = '1';
     const what = el('div', 'muted mono', `${x.passed} passed${x.failed ? `, ${x.failed} failed` : ''} · ${Math.round(x.durationMs / 1000)} s`);
-    what.style.fontSize = '13px';
+    what.style.fontSize = '12px';
     row.append(dot, when, what);
     $('hist').append(row);
   }

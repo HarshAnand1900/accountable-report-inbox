@@ -214,7 +214,7 @@ flowchart LR
 <table>
 <tr><th>Decision</th><th>Fee</th><th>Owner's record</th></tr>
 <tr><td>Valid</td><td>Refunded</td><td>+1 valid</td></tr>
-<tr><td>Duplicate</td><td>Refunded</td><td>+1 duplicate (counts ½ bad)</td></tr>
+<tr><td>Duplicate (names an earlier report already decided valid or duplicate)</td><td>Refunded</td><td>+1 duplicate (counts ½ bad)</td></tr>
 <tr><td>Junk</td><td>To the public-good account</td><td>+1 junk</td></tr>
 <tr><td>No decision for 30 days</td><td>Refunded automatically</td><td>No change</td></tr>
 </table>
@@ -308,7 +308,7 @@ Body:    { projectId, ownerAccount, badge, nonce, expiresAt, report: { kind, tit
 <h3>SDK</h3>
 <pre>import { submitReport } from 'accountable-report';
 const r = await submitReport(report, { inboxUrl, projectId, account, accountKey, badge, agentKey, maxFeeCcd: 150, maxFeeTokens: { EURQ: 10 }, inboxAgent: 1648 });</pre>
-<p>One call signs, handles the 402, checks the inbox before paying, pays and resubmits. Before paying it refuses: a fee above the owner's limit, a token the owner didn't allow (judged with the token's decimals read from the chain), a project that marked over half its decided reports junk, and an inbox whose account doesn't own a badged agent. Anyone can mint a badge, so pin the inbox with <code>inboxAgent</code> (<code>INBOX_AGENT</code>): the agent id is in the project's SECURITY.md line. If the connection drops, the result says whether anything was paid.</p>
+<p>One call signs, handles the 402, checks the inbox before paying, pays and resubmits. Before paying it refuses: a fee above the owner's limit, a token the owner didn't allow (judged with the token's decimals read from the chain), a project that marked over half its decided reports junk, an inbox whose account doesn't own a badged agent, and a 402 for another network than the agent's (<code>network</code> / <code>CCD_NET</code>). With <code>requireEscrow</code> (<code>REQUIRE_ESCROW=1</code>) it pays only when the fee goes into the escrow contract. Anyone can mint a badge, so pin the inbox with <code>inboxAgent</code> (<code>INBOX_AGENT</code>): the agent id is in the project's SECURITY.md line. If the connection drops, the result says whether anything was paid.</p>
 <h3>MCP (any AI assistant)</h3>
 <p>The MCP server gives an AI three tools. Keys stay in the server's environment; the AI only decides what to submit. Setup for Claude Code, Claude Desktop, Cursor and VS Code: <a href="https://github.com/HarshAnand1900/accountable-report-inbox/blob/main/docs/AGENTS.md#use-it-from-any-ai-app-mcp">AGENTS.md</a>.</p>
 <table>

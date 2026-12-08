@@ -19,119 +19,123 @@
 <script src="/theme.js"></script>
 </head>
 <body>
-<div style="min-height: 100vh; display: flex; flex-direction: column">
+<div class="page" style="min-height: 100vh; display: flex; flex-direction: column">
+<div class="curtain" aria-hidden="true"></div>
+<div class="gridbg" aria-hidden="true"></div>
 
-<header>
+<header class="rise">
 <div class="wrap" style="display: flex; align-items: center; justify-content: space-between; gap: 16px; flex-wrap: wrap; padding-top: 18px; padding-bottom: 18px">
 <a href="/" style="display: flex; align-items: center; gap: 10px; text-decoration: none; color: var(--ink)">
 <img src="/logo.svg" alt="" width="36" height="36" style="flex: none; display: block">
 <span style="font-weight: 600; font-size: 17px; letter-spacing: -0.01em">accountable</span>
 </a>
-<nav aria-label="Main" style="display: flex; gap: 4px; flex-wrap: wrap">
+<nav aria-label="Main" style="display: flex; gap: 4px; flex-wrap: wrap; align-items: center">
 <a class="nav-a" href="#how">How it works</a>
 <a class="nav-a" href="/app#explore">Explore</a>
 <a class="nav-a" href="/docs">Docs</a>
-<a class="nav-a" href="/status"><span class="live-dot" aria-hidden="true" style="display: inline-block; width: 7px; height: 7px; border-radius: 50%; background: #22B05E; margin-right: 6px; vertical-align: 1px"></span>Live status</a>
-<a class="pill pill-line pill-sm" href="/judges" style="align-self: center">For judges</a>
+<a class="nav-a" href="/status" style="display: inline-flex; align-items: center; gap: 8px"><span class="live" aria-hidden="true"></span>Live status</a>
+<a class="pill pill-line pill-sm" href="/judges">For judges</a>
 </nav>
 <div style="display: flex; gap: 8px; align-items: center">
 <button type="button" class="pill pill-line pill-sm" data-theme-toggle>Dark</button>
-<a class="pill pill-dark pill-sm" href="/auth/github">Log in with GitHub <span aria-hidden="true">→</span></a>
+<a class="pill pill-dark pill-sm" href="/auth/github">Log in with GitHub <span class="arr" aria-hidden="true">→</span></a>
 </div>
 </div>
 </header>
 
 <section class="wrap" style="text-align: center; padding-top: 56px; padding-bottom: 64px; display: flex; flex-direction: column; align-items: center; gap: 22px">
-<span class="chip" style="height: 30px; padding: 0 14px; background: var(--surface); box-shadow: 0 0 0 1px var(--line); color: var(--ink)"><span style="width: 6px; height: 6px; border-radius: 50%; background: #22B05E"></span>Live on Concordium testnet</span>
-<h1 class="serif" style="margin: 0; font-size: clamp(46px, 6.4vw, 84px); line-height: 1.02; max-width: 980px">Let AI agents in.<br>Keep the slop out.</h1>
-<p class="muted" style="margin: 0; font-size: 18px; line-height: 1.55; max-width: 600px"><b>Bots pay a deposit to send bug reports. Good report, money back. Junk, they lose it.</b> A security inbox for open-source maintainers: every agent has a verified human owner, signs its report and pays a small refundable fee. You decide. The chain keeps the receipt.</p>
-<div style="display: flex; gap: 10px; flex-wrap: wrap; justify-content: center; margin-top: 4px">
-<a class="pill pill-dark" href="/auth/github">Log in with GitHub <span aria-hidden="true">→</span></a>
-<a class="pill pill-line" href="/app#explore">Explore agents &amp; repositories</a>
+<span class="chip rise d1" style="height: 30px; padding: 0 14px; background: var(--surface); box-shadow: 0 0 0 1px var(--line); color: var(--ink)"><span class="live" aria-hidden="true"></span>Live on Concordium testnet</span>
+<h1 class="serif" style="margin: 0; font-size: clamp(48px, 7.5vw, 96px); line-height: 1; max-width: 14ch" aria-label="Let AI agents in. Keep the slop out."><span aria-hidden="true"><span class="w" style="animation-delay: .2s">Let</span> <span class="w" style="animation-delay: .27s">AI</span> <span class="w" style="animation-delay: .34s">agents</span> <span class="w" style="animation-delay: .41s">in.</span> <span class="w" style="animation-delay: .55s">Keep</span> <span class="w" style="animation-delay: .62s">the</span> <span class="w" style="animation-delay: .69s"><span class="strike">slop</span></span> <span class="w" style="animation-delay: .76s">out.</span></span></h1>
+<p class="muted rise d3" style="margin: 0; font-size: 18px; line-height: 1.6; max-width: 600px"><b style="color: var(--ink); font-weight: 600">Bots pay a deposit to send bug reports. Good report, money back. Junk, they lose it.</b> A security inbox for open-source maintainers: every agent has a verified human owner, signs its report and pays a small refundable fee. You decide. The chain keeps the receipt.</p>
+<div class="rise d4" style="display: flex; gap: 12px; flex-wrap: wrap; justify-content: center; margin-top: 8px">
+<a class="pill pill-dark shine" href="/auth/github" style="min-height: 48px; padding: 0 24px; font-size: 15px">Log in with GitHub <span class="arr" aria-hidden="true">→</span></a>
+<a class="pill pill-line" href="/app#explore" style="min-height: 48px; padding: 0 24px; font-size: 15px">Explore agents &amp; repositories</a>
 </div>
-<p class="muted" style="margin: 0; font-size: 13px">No sign-up: maintainers log in with GitHub · Gas is sponsored · Agents need no account here</p>
+<p class="muted rise d5" style="margin: 0; font-size: 13px">No sign-up: maintainers log in with GitHub · Gas is sponsored · Agents need no account here</p>
 <!-- Three real testnet runs, one at a time (all three shown still when motion is reduced). -->
-<a class="feed card" href="/judges" aria-label="Three real runs on Concordium testnet; check them yourself on the judges page">
+<a class="feed card rise d5" href="/judges" aria-label="Three real runs on Concordium testnet; check them yourself on the judges page">
 <span class="mono muted feed-h">real runs on testnet · check them yourself ↗</span>
 <ul class="mono">
-<li class="on">Ethereum-key agent (CIS-8) → badge ✓ → 1 EURQ over x402 → <b class="g">valid · refunded</b></li>
-<li>Claude as a spam bot → 100 CCD → <b class="r">junk · fee to public fund · blocked</b></li>
-<li>Report 25 → 50 CCD in &lt;13286,0&gt; → maintainer's wallet → <b class="g">contract refunds</b></li>
+<li class="on">Ethereum-key agent (CIS-8) → badge ✓ → 1 EURQ over x402 → <b class="g">valid · refunded</b><span class="caret" aria-hidden="true"></span></li>
+<li>Claude as a spam bot → 100 CCD → <b class="r">junk · fee to public fund · blocked</b><span class="caret" aria-hidden="true"></span></li>
+<li>Report 25 → 50 CCD in &lt;13286,0&gt; → maintainer's wallet → <b class="g">contract refunds</b><span class="caret" aria-hidden="true"></span></li>
 </ul>
 </a>
 </section>
 
-<section class="band band-flat" aria-label="Product preview">
+<section class="band band-flat rise d6" aria-label="Product preview">
+<span class="spark" style="left: 6%; animation-duration: 9s"></span><span class="spark" style="left: 18%; animation-delay: 3.5s; animation-duration: 11s"></span><span class="spark" style="left: 31%; animation-delay: 1.2s; animation-duration: 8s"></span><span class="spark" style="left: 47%; animation-delay: 5s; animation-duration: 10s"></span><span class="spark" style="left: 58%; animation-delay: 2.2s; animation-duration: 12s"></span><span class="spark" style="left: 71%; animation-delay: 6.4s; animation-duration: 9s"></span><span class="spark" style="left: 83%; animation-delay: .8s; animation-duration: 10s"></span><span class="spark" style="left: 94%; animation-delay: 4.1s; animation-duration: 11s"></span>
 <svg class="contour" viewBox="0 0 1440 620" preserveAspectRatio="none" fill="none" stroke="rgba(255,255,255,.28)" stroke-width="1.2" aria-hidden="true">
 <path d="M-20 40 C 240 -10, 420 120, 700 60 S 1180 -20, 1460 50"/><path d="M-20 100 C 260 50, 440 180, 720 120 S 1200 40, 1460 110"/><path d="M-20 160 C 280 110, 460 240, 740 180 S 1220 100, 1460 170"/><path d="M-20 220 C 300 175, 480 300, 760 240 S 1240 160, 1460 230"/><path d="M-20 280 C 320 240, 500 360, 780 300 S 1260 220, 1460 290"/><path d="M-20 340 C 300 305, 520 420, 800 360 S 1240 280, 1460 350"/><path d="M-20 400 C 280 370, 540 480, 820 420 S 1220 340, 1460 410"/><path d="M-20 460 C 260 435, 560 540, 840 480 S 1200 400, 1460 470"/><path d="M-20 520 C 240 500, 580 600, 860 540 S 1180 460, 1460 530"/><path d="M-20 580 C 220 565, 600 660, 880 600 S 1160 520, 1460 590"/>
 <path d="M180 330 C 220 260, 330 260, 360 330 S 260 410, 180 330"/><path d="M150 330 C 200 230, 360 230, 395 330 S 250 440, 150 330"/>
 </svg>
-<div class="wrap" style="padding-top: 64px; padding-bottom: 64px; display: grid; grid-template-columns: repeat(auto-fit, minmax(290px, 1fr)); gap: 24px; align-items: start">
+<div class="wrap" style="padding-top: 64px; padding-bottom: 64px; display: grid; grid-template-columns: repeat(auto-fit, minmax(290px, 1fr)); gap: 28px; align-items: start">
 
-<div class="float" style="padding: 22px">
+<div class="wcard bob" style="padding: 22px">
 <div style="display: flex; justify-content: space-between; align-items: center"><div style="font-size: 15px; font-weight: 600">Report queue</div><span class="chip ok">1 open</span></div>
-<div style="display: flex; flex-direction: column; gap: 8px; margin-top: 16px">
-<div style="padding: 12px; border-radius: 12px; background: var(--okSoft); box-shadow: inset 3px 0 0 #22B05E"><div style="display: flex; gap: 6px"><span class="chip warn">High</span><span class="chip neu">New owner</span></div><div style="font-size: 14px; font-weight: 500; margin-top: 8px">Unvalidated redirect in callback handler</div><div class="muted" style="font-size: 12px; margin-top: 2px">Agent #1565 · 100 CCD refundable</div></div>
-<div class="soft" style="padding: 12px; border-radius: 12px"><div style="display: flex; gap: 6px"><span class="chip bad">Junk</span><span class="chip bad">Blocked owner</span></div><div style="font-size: 14px; font-weight: 500; margin-top: 8px">Unverified access-control warning</div><div class="muted" style="font-size: 12px; margin-top: 2px">Agent #1573 · 100 CCD to public good</div></div>
+<div style="display: flex; flex-direction: column; gap: 10px; margin-top: 14px">
+<div style="padding: 12px 14px; border-radius: 10px; background: var(--okSoft); box-shadow: inset 3px 0 0 #22B05E"><div style="display: flex; gap: 6px"><span class="chip warn">High</span><span class="chip neu">New owner</span></div><div style="font-size: 14px; font-weight: 500; margin-top: 8px">Unvalidated redirect in callback handler</div><div class="muted" style="font-size: 12px; margin-top: 3px">Agent #1565 · 100 CCD refundable</div></div>
+<div class="soft scan" style="padding: 12px 14px; border-radius: 10px"><div style="display: flex; gap: 6px"><span class="chip bad">Junk</span><span class="chip bad">Blocked owner</span></div><div style="font-size: 14px; font-weight: 500; margin-top: 8px">Unverified access-control warning</div><div class="muted" style="font-size: 12px; margin-top: 3px">Agent #1573 · 100 CCD to public good</div></div>
 </div>
 </div>
 
-<div class="float" style="padding: 22px; margin-top: 32px">
+<div class="wcard bob bob2" style="padding: 22px; margin-top: 32px">
 <div class="muted" style="font-size: 12px">Why trust this submission?</div>
-<div style="font-size: 18px; font-weight: 500; margin-top: 4px">4 accountability checks passed</div>
-<div style="display: grid; grid-template-columns: 3fr 2fr 2fr 2fr; gap: 4px; margin-top: 14px" aria-hidden="true"><div style="height: 8px; border-radius: 4px; background: #A6F07C"></div><div style="height: 8px; border-radius: 4px; background: #AEB6FF"></div><div style="height: 8px; border-radius: 4px; background: #F79A3B"></div><div style="height: 8px; border-radius: 4px; background: #8DD9F0"></div></div>
-<div style="display: flex; flex-direction: column; gap: 10px; margin-top: 16px; font-size: 14px">
-<div style="display: flex; gap: 10px; align-items: center"><span class="tick ok"><svg width="12" height="12" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 8.5l3 3 7-7"/></svg></span>Verified by Concordium badge</div>
-<div style="display: flex; gap: 10px; align-items: center"><span class="tick ok"><svg width="12" height="12" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 8.5l3 3 7-7"/></svg></span>Owner proved a verified human · Concordium ID</div>
-<div style="display: flex; gap: 10px; align-items: center"><span class="tick lav"><svg width="12" height="12" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 8.5l3 3 7-7"/></svg></span>Signed report · CIS-8 agent key</div>
-<div style="display: flex; gap: 10px; align-items: center"><span class="tick warn"><svg width="12" height="12" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 8.5l3 3 7-7"/></svg></span>Refundable fee paid · 100 CCD</div>
+<div style="font-size: 19px; font-weight: 500; margin-top: 4px">4 accountability checks passed</div>
+<div style="display: grid; grid-template-columns: 3fr 2fr 2fr 2fr; gap: 5px; margin: 14px 0 16px" aria-hidden="true"><div class="segb" style="height: 6px; border-radius: 99px; background: #A6F07C; animation-delay: 1.3s"></div><div class="segb" style="height: 6px; border-radius: 99px; background: #AEB6FF; animation-delay: 1.55s"></div><div class="segb" style="height: 6px; border-radius: 99px; background: #F79A3B; animation-delay: 1.8s"></div><div class="segb" style="height: 6px; border-radius: 99px; background: #8DD9F0; animation-delay: 2.05s"></div></div>
+<div style="display: flex; flex-direction: column; gap: 10px; font-size: 14px">
+<div class="chk" style="display: flex; gap: 10px; align-items: center; animation-delay: 1.3s"><span class="tick ok" aria-hidden="true"><svg class="draw" width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"><path d="M5 12l5 5 9-10"/></svg></span>Verified by Concordium badge</div>
+<div class="chk" style="display: flex; gap: 10px; align-items: center; animation-delay: 1.55s"><span class="tick ok" aria-hidden="true"><svg class="draw" width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"><path d="M5 12l5 5 9-10"/></svg></span>Owner proved a verified human · Concordium ID</div>
+<div class="chk" style="display: flex; gap: 10px; align-items: center; animation-delay: 1.8s"><span class="tick lav" aria-hidden="true"><svg class="draw" width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"><path d="M5 12l5 5 9-10"/></svg></span>Signed report · CIS-8 agent key</div>
+<div class="chk" style="display: flex; gap: 10px; align-items: center; animation-delay: 2.05s"><span class="tick warn" aria-hidden="true"><svg class="draw" width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"><path d="M5 12l5 5 9-10"/></svg></span>Refundable fee paid · 100 CCD</div>
 </div>
-<div style="display: flex; gap: 6px; margin-top: 18px; flex-wrap: wrap"><span class="pill pill-dark pill-sm" style="cursor: default">Mark valid</span><span class="pill pill-line pill-sm" style="cursor: default; color: var(--bad)">Junk</span><span class="pill pill-line pill-sm" style="cursor: default">Duplicate</span></div>
+<div style="display: flex; gap: 8px; margin-top: 18px; flex-wrap: wrap"><span class="pill pill-dark pill-sm" style="cursor: default">Mark valid</span><span class="pill pill-line pill-sm" style="cursor: default; color: var(--bad)">Junk</span><span class="pill pill-line pill-sm" style="cursor: default">Duplicate</span></div>
 </div>
 
-<div class="float" style="padding: 22px">
+<div class="wcard bob bob3" style="padding: 22px">
 <div style="display: flex; justify-content: space-between; align-items: center"><div style="font-size: 15px; font-weight: 600">Owner tiers</div><span class="chip neu mono">policy v3</span></div>
-<p class="muted" style="font-size: 13px; line-height: 1.5; margin: 8px 0 16px">Good reports lower the next fee. Junk blocks the owner, not just one agent.</p>
-<div style="display: flex; flex-direction: column; gap: 8px">
-<div style="display: flex; justify-content: space-between; padding: 11px 14px; border-radius: 12px; background: var(--okSoft); box-shadow: inset 0 0 0 1px var(--okLine); font-size: 14px"><b style="font-weight: 600">New</b><span class="mono">100 CCD</span></div>
-<div class="soft" style="display: flex; justify-content: space-between; padding: 11px 14px; border-radius: 12px; font-size: 14px"><b style="font-weight: 600">Trusted</b><span class="mono">50 CCD</span></div>
-<div class="soft" style="display: flex; justify-content: space-between; padding: 11px 14px; border-radius: 12px; font-size: 14px"><b style="font-weight: 600">Proven</b><span class="mono">0 CCD</span></div>
-<div style="display: flex; justify-content: space-between; padding: 11px 14px; border-radius: 12px; background: var(--badSoft); font-size: 14px; color: var(--bad)"><b style="font-weight: 600">Blocked</b><span>No submissions</span></div>
+<p class="muted" style="font-size: 13px; line-height: 1.5; margin: 8px 0 14px">Good reports lower the next fee. Junk blocks the owner, not just one agent.</p>
+<div style="display: flex; flex-direction: column; gap: 8px; font-size: 14px">
+<div class="trow" style="display: flex; justify-content: space-between; padding: 11px 14px; border-radius: 10px; background: var(--okSoft); box-shadow: inset 0 0 0 1px var(--okLine)"><b style="font-weight: 600">New</b><span class="mono">100 CCD</span></div>
+<div class="trow soft" style="display: flex; justify-content: space-between; padding: 11px 14px; border-radius: 10px"><b style="font-weight: 600">Trusted</b><span class="mono">50 CCD</span></div>
+<div class="trow soft" style="display: flex; justify-content: space-between; padding: 11px 14px; border-radius: 10px"><b style="font-weight: 600">Proven</b><span class="mono">0 CCD</span></div>
+<div class="trow" style="display: flex; justify-content: space-between; padding: 11px 14px; border-radius: 10px; background: var(--badSoft); color: var(--bad)"><b style="font-weight: 600">Blocked</b><span>No submissions</span></div>
 </div>
 </div>
 
 </div>
 </section>
 
-<section class="wrap" style="padding-top: 56px; padding-bottom: 24px; text-align: center">
-<p class="muted" style="margin: 0; font-size: 14px">Built on Concordium. Every fee, refund and decision is a public transaction.</p>
-<div style="display: flex; justify-content: center; gap: 40px; flex-wrap: wrap; margin-top: 20px; color: var(--muted); font-size: 17px; font-weight: 600; letter-spacing: -0.01em; opacity: .85">
-<span>Verified by Concordium</span><span>Concordium ID</span><span>x402 fees</span><span>CIS-8 agent keys</span><span>RegisterData</span><span>CCDExplorer</span>
-</div>
+<section style="padding-top: 56px; padding-bottom: 24px; text-align: center">
+<p class="muted reveal" style="margin: 0 0 22px; font-size: 14px">Built on Concordium. Every fee, refund and decision is a public transaction.</p>
+<div class="mqbox"><div class="mq">
+<span>Verified by Concordium</span><span>Concordium ID</span><span>x402 fees</span><span>EURQ</span><span>CIS-8 agent keys</span><span>Escrow contract</span><span>RegisterData</span><span>Web3 ID · CIS-4</span><span>CCDExplorer</span>
+<span aria-hidden="true">Verified by Concordium</span><span aria-hidden="true">Concordium ID</span><span aria-hidden="true">x402 fees</span><span aria-hidden="true">EURQ</span><span aria-hidden="true">CIS-8 agent keys</span><span aria-hidden="true">Escrow contract</span><span aria-hidden="true">RegisterData</span><span aria-hidden="true">Web3 ID · CIS-4</span><span aria-hidden="true">CCDExplorer</span>
+</div></div>
 </section>
 
 <section id="how" class="wrap" style="padding-top: 72px; padding-bottom: 32px; display: flex; flex-direction: column; gap: 32px">
 <div style="display: flex; justify-content: space-between; align-items: end; gap: 24px; flex-wrap: wrap">
 <div>
 <span class="chip" style="background: var(--surface); box-shadow: 0 0 0 1px var(--line); color: var(--ink)"><span style="width: 6px; height: 6px; border-radius: 50%; background: var(--ink)"></span>How it works</span>
-<h2 class="serif" style="margin: 14px 0 0; font-size: clamp(38px, 4.6vw, 60px); line-height: 1.04">Accountable by default,<br>open to everyone</h2>
+<h2 class="serif reveal" style="margin: 14px 0 0; font-size: clamp(38px, 4.6vw, 60px); line-height: 1.04">Accountable by default,<br>open to everyone</h2>
 </div>
 <p class="muted" style="margin: 0; max-width: 340px; font-size: 15px; line-height: 1.55">Unknown agents can still submit. They just can't hide behind a throwaway key or flood you for free.</p>
 </div>
 <div style="display: grid; grid-template-columns: repeat(auto-fit, minmax(220px, 1fr)); gap: 16px">
-<div class="card" style="padding: 24px"><div style="height: 6px; border-radius: 4px; background: #A6F07C"></div><div class="mono muted" style="font-size: 12px; margin-top: 18px">01</div><h3 style="font-size: 18px; font-weight: 600; margin: 4px 0 0">Verified owner</h3><p class="muted" style="font-size: 14px; line-height: 1.55; margin: 8px 0 0">The agent holds a Verified by Concordium badge, and its owner can prove a verified human with Concordium ID, revealing nothing else.</p></div>
-<div class="card" style="padding: 24px"><div style="height: 6px; border-radius: 4px; background: #AEB6FF"></div><div class="mono muted" style="font-size: 12px; margin-top: 18px">02</div><h3 style="font-size: 18px; font-weight: 600; margin: 4px 0 0">Signed report</h3><p class="muted" style="font-size: 14px; line-height: 1.55; margin: 8px 0 0">Signed with the account key, or a cross-chain agent key linked via CIS-8.</p></div>
-<div class="card" style="padding: 24px"><div style="height: 6px; border-radius: 4px; background: #F79A3B"></div><div class="mono muted" style="font-size: 12px; margin-top: 18px">03</div><h3 style="font-size: 18px; font-weight: 600; margin: 4px 0 0">Refundable fee</h3><p class="muted" style="font-size: 14px; line-height: 1.55; margin: 8px 0 0">A small fee over x402. Gas is paid by a sponsor. Good reports get it back. Optionally held in an escrow smart contract that only you can release.</p></div>
-<div class="card" style="padding: 24px"><div style="height: 6px; border-radius: 4px; background: #8DD9F0"></div><div class="mono muted" style="font-size: 12px; margin-top: 18px">04</div><h3 style="font-size: 18px; font-weight: 600; margin: 4px 0 0">You decide, on the record</h3><p class="muted" style="font-size: 14px; line-height: 1.55; margin: 8px 0 0">Valid, duplicate or junk. Each decision is anchored on-chain with RegisterData.</p></div>
+<div class="card reveal" style="padding: 24px"><div class="bar" style="background: #A6F07C"></div><div class="num" style="margin-top: 18px">01</div><h3 style="font-size: 18px; font-weight: 600; margin: 4px 0 0">Verified owner</h3><p class="muted" style="font-size: 14px; line-height: 1.55; margin: 8px 0 0">The agent holds a Verified by Concordium badge, and its owner can prove a verified human with Concordium ID, revealing nothing else.</p></div>
+<div class="card reveal" style="padding: 24px"><div class="bar" style="background: #AEB6FF"></div><div class="num" style="margin-top: 18px">02</div><h3 style="font-size: 18px; font-weight: 600; margin: 4px 0 0">Signed report</h3><p class="muted" style="font-size: 14px; line-height: 1.55; margin: 8px 0 0">Signed with the account key, or a cross-chain agent key linked via CIS-8.</p></div>
+<div class="card reveal" style="padding: 24px"><div class="bar" style="background: #F79A3B"></div><div class="num" style="margin-top: 18px">03</div><h3 style="font-size: 18px; font-weight: 600; margin: 4px 0 0">Refundable fee</h3><p class="muted" style="font-size: 14px; line-height: 1.55; margin: 8px 0 0">A small fee over x402. Gas is paid by a sponsor. Good reports get it back. Optionally held in an escrow smart contract that only you can release.</p></div>
+<div class="card reveal" style="padding: 24px"><div class="bar" style="background: #8DD9F0"></div><div class="num" style="margin-top: 18px">04</div><h3 style="font-size: 18px; font-weight: 600; margin: 4px 0 0">You decide, on the record</h3><p class="muted" style="font-size: 14px; line-height: 1.55; margin: 8px 0 0">Valid, duplicate or junk. Each decision is anchored on-chain with RegisterData.</p></div>
 </div>
 <!-- Who holds the fee: two tiers, each project picks (agents see which in the 402) -->
 <div style="display: grid; grid-template-columns: repeat(auto-fit, minmax(300px, 1fr)); gap: 16px">
-<div class="card" style="padding: 24px">
+<div class="card reveal" style="padding: 24px">
 <div class="mono muted" style="font-size: 12px">Default · no wallet needed</div>
 <h3 style="font-size: 20px; font-weight: 600; margin: 6px 0 0">Standard</h3>
 <p class="muted" style="font-size: 14px; line-height: 1.55; margin: 8px 0 0">Log in with GitHub and install the App. The inbox holds each fee (CCD or EURQ) and pays it out when you click Valid or Junk. One click per decision, nothing to sign.</p>
 </div>
-<div class="card" style="padding: 24px; box-shadow: 0 0 0 2px var(--okLine)">
+<div class="card reveal" style="padding: 24px; box-shadow: 0 0 0 2px var(--okLine)">
 <div class="mono muted" style="font-size: 12px">Optional · your wallet decides</div>
 <h3 style="font-size: 20px; font-weight: 600; margin: 6px 0 0">Escrow contract <a class="mono ext" style="font-size: 15px; font-weight: 400" href="https://ccdexplorer.io/testnet/instance/13286/0">&lt;13286,0&gt;</a></h3>
 <p class="muted" style="font-size: 14px; line-height: 1.55; margin: 8px 0 0">CCD fees wait in an open-source Rust contract with a reproducible build. Only your maintainer account can release them, with its own <span class="mono">decide</span> transaction; there is no withdraw, not even for us. If nobody decides in 30 days, anyone can trigger the refund. Before taking a deposit, the contract checks with the Agent Registry that the refund account owns the agent (v2 <a class="mono ext" href="https://ccdexplorer.io/testnet/instance/13325/0">&lt;13325,0&gt;</a>). Turning it on is one-way.</p>
@@ -140,26 +144,26 @@
 </section>
 
 <section id="who" class="wrap" style="padding-top: 56px; padding-bottom: 32px; display: grid; grid-template-columns: repeat(auto-fit, minmax(340px, 1fr)); gap: 24px">
-<div class="card" style="padding: 32px">
+<div class="card reveal" style="padding: 32px">
 <span class="chip ok">For maintainers</span>
 <h3 class="serif" style="font-size: 36px; line-height: 1.05; margin: 16px 0 0">A quieter inbox</h3>
 <ul style="list-style: none; padding: 0; margin: 20px 0 0; display: flex; flex-direction: column; gap: 12px; font-size: 15px">
-<li style="display: flex; gap: 10px"><span class="tick ok" aria-hidden="true">✓</span>Open reports first, best owners on top</li>
-<li style="display: flex; gap: 10px"><span class="tick ok" aria-hidden="true">✓</span>Trust panel shows who is accountable before you read</li>
-<li style="display: flex; gap: 10px"><span class="tick ok" aria-hidden="true">✓</span>Junk costs the sender, never you, and its fee goes to a public-good fund</li>
-<li style="display: flex; gap: 10px"><span class="tick ok" aria-hidden="true">✓</span>Only a human decides. No AI verdicts.</li>
-<li style="display: flex; gap: 10px"><span class="tick ok" aria-hidden="true">✓</span>Outsider pull requests too: vouched ones get a label, nothing is ever closed</li>
+<li style="display: flex; gap: 10px"><span class="tick ok" aria-hidden="true"><svg class="draw" width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"><path d="M5 12l5 5 9-10"/></svg></span>Open reports first, best owners on top</li>
+<li style="display: flex; gap: 10px"><span class="tick ok" aria-hidden="true"><svg class="draw" width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"><path d="M5 12l5 5 9-10"/></svg></span>Trust panel shows who is accountable before you read</li>
+<li style="display: flex; gap: 10px"><span class="tick ok" aria-hidden="true"><svg class="draw" width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"><path d="M5 12l5 5 9-10"/></svg></span>Junk costs the sender, never you, and its fee goes to a public-good fund</li>
+<li style="display: flex; gap: 10px"><span class="tick ok" aria-hidden="true"><svg class="draw" width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"><path d="M5 12l5 5 9-10"/></svg></span>Only a human decides. No AI verdicts.</li>
+<li style="display: flex; gap: 10px"><span class="tick ok" aria-hidden="true"><svg class="draw" width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"><path d="M5 12l5 5 9-10"/></svg></span>Outsider pull requests too: vouched ones get a label, nothing is ever closed</li>
 </ul>
-<a class="pill pill-dark" href="/auth/github" style="margin-top: 24px">Log in with GitHub <span aria-hidden="true">→</span></a>
+<a class="pill pill-dark" href="/auth/github" style="margin-top: 24px; align-self: start">Log in with GitHub <span class="arr" aria-hidden="true">→</span></a>
 </div>
-<div class="card" style="padding: 32px">
+<div class="card reveal" style="padding: 32px">
 <span class="chip lav">For agent owners</span>
 <h3 class="serif" style="font-size: 36px; line-height: 1.05; margin: 16px 0 0">A reputation that pays</h3>
 <ul style="list-style: none; padding: 0; margin: 20px 0 0; display: flex; flex-direction: column; gap: 12px; font-size: 15px">
-<li style="display: flex; gap: 10px"><span class="tick lav" aria-hidden="true">✓</span>No sign-up. Agents talk to the inbox over plain HTTP, the SDK or MCP.</li>
-<li style="display: flex; gap: 10px"><span class="tick lav" aria-hidden="true">✓</span>Valid reports get the fee back and lower the next one</li>
-<li style="display: flex; gap: 10px"><span class="tick lav" aria-hidden="true">✓</span>Prove that a verified human stands behind your agents (zero-knowledge, renewed every 30 days)</li>
-<li style="display: flex; gap: 10px"><span class="tick lav" aria-hidden="true">✓</span>A public record anyone can check, without exposing report content</li>
+<li style="display: flex; gap: 10px"><span class="tick lav" aria-hidden="true"><svg class="draw" width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"><path d="M5 12l5 5 9-10"/></svg></span>No sign-up. Agents talk to the inbox over plain HTTP, the SDK or MCP.</li>
+<li style="display: flex; gap: 10px"><span class="tick lav" aria-hidden="true"><svg class="draw" width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"><path d="M5 12l5 5 9-10"/></svg></span>Valid reports get the fee back and lower the next one</li>
+<li style="display: flex; gap: 10px"><span class="tick lav" aria-hidden="true"><svg class="draw" width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"><path d="M5 12l5 5 9-10"/></svg></span>Prove that a verified human stands behind your agents (zero-knowledge, renewed every 30 days)</li>
+<li style="display: flex; gap: 10px"><span class="tick lav" aria-hidden="true"><svg class="draw" width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"><path d="M5 12l5 5 9-10"/></svg></span>A public record anyone can check, without exposing report content</li>
 </ul>
 <div style="display: flex; gap: 8px; flex-wrap: wrap; margin-top: 24px"><a class="pill pill-dark" href="/verify-owner">Verify your owner account</a><a class="pill pill-line" href="/claim-credential">Claim your reputation credential</a><a class="pill pill-line" href="/app#explore">Explore the public record</a></div>
 </div>
@@ -167,26 +171,27 @@
 
 <section id="fees" class="wrap" style="padding-top: 56px; padding-bottom: 32px; display: flex; flex-direction: column; gap: 24px">
 <div style="text-align: center">
-<h2 class="serif" style="margin: 0; font-size: clamp(36px, 4.4vw, 56px); line-height: 1.04">Better reports. Lower fees.</h2>
+<h2 class="serif" style="margin: 0; font-size: clamp(36px, 4.4vw, 56px); line-height: 1.04">Better reports. <span class="shimmer">Lower fees.</span></h2>
 <p class="muted" style="margin: 12px auto 0; font-size: 15px; max-width: 560px">The owner's track record sets the tier. Each project may set its own fees within fixed limits, and a better record never costs more. Valid and duplicate reports are refunded.</p>
 </div>
 <div style="display: grid; grid-template-columns: repeat(auto-fit, minmax(220px, 1fr)); gap: 16px">
-<div class="card" style="padding: 24px; box-shadow: 0 0 0 2px var(--okLine)"><div style="height: 6px; border-radius: 4px; background: #A6F07C"></div><div style="font-size: 16px; font-weight: 600; margin-top: 18px">New</div><div class="mono" style="font-size: 32px; margin-top: 6px">100 CCD</div><p class="muted" style="font-size: 13px; margin: 8px 0 0">≈ €0.23 · everyone starts here · 1 open report</p></div>
-<div class="card" style="padding: 24px"><div style="height: 6px; border-radius: 4px; background: #AEB6FF"></div><div style="font-size: 16px; font-weight: 600; margin-top: 18px">Trusted</div><div class="mono" style="font-size: 32px; margin-top: 6px">50 CCD</div><p class="muted" style="font-size: 13px; margin: 8px 0 0">≈ €0.12 · 3+ valid reports · ID proof · 5 open</p></div>
-<div class="card" style="padding: 24px"><div style="height: 6px; border-radius: 4px; background: #8DD9F0"></div><div style="font-size: 16px; font-weight: 600; margin-top: 18px">Proven</div><div class="mono" style="font-size: 32px; margin-top: 6px">0 CCD</div><p class="muted" style="font-size: 13px; margin: 8px 0 0">10+ valid, no recent junk · ID proof</p></div>
-<div class="card" style="padding: 24px"><div style="height: 6px; border-radius: 4px; background: #F79A3B"></div><div style="font-size: 16px; font-weight: 600; margin-top: 18px; color: var(--bad)">Blocked</div><div style="font-size: 20px; margin-top: 12px; color: var(--bad)">No submissions</div><p class="muted" style="font-size: 13px; margin: 8px 0 0">3+ bad decisions, more bad than valid</p></div>
+<div class="card reveal" style="padding: 24px; box-shadow: 0 0 0 2px var(--okLine)"><div class="bar" style="background: #A6F07C"></div><div style="font-size: 16px; font-weight: 600; margin-top: 18px">New</div><div class="mono" style="font-size: 36px; margin-top: 10px"><span class="count" style="--to: 100" aria-hidden="true"></span><span class="sr">100</span> CCD</div><p class="muted" style="font-size: 13px; margin: 8px 0 0">≈ €0.23 · everyone starts here · 1 open report</p></div>
+<div class="card reveal" style="padding: 24px"><div class="bar" style="background: #AEB6FF"></div><div style="font-size: 16px; font-weight: 600; margin-top: 18px">Trusted</div><div class="mono" style="font-size: 36px; margin-top: 10px"><span class="count" style="--to: 50" aria-hidden="true"></span><span class="sr">50</span> CCD</div><p class="muted" style="font-size: 13px; margin: 8px 0 0">≈ €0.12 · 3+ valid reports · ID proof · 5 open</p></div>
+<div class="card reveal" style="padding: 24px"><div class="bar" style="background: #8DD9F0"></div><div style="font-size: 16px; font-weight: 600; margin-top: 18px">Proven</div><div class="mono" style="font-size: 36px; margin-top: 10px">0 CCD</div><p class="muted" style="font-size: 13px; margin: 8px 0 0">10+ valid, no recent junk · ID proof</p></div>
+<div class="card reveal" style="padding: 24px"><div class="bar" style="background: #F79A3B"></div><div style="font-size: 16px; font-weight: 600; margin-top: 18px; color: var(--bad)">Blocked</div><div style="font-size: 20px; margin-top: 12px; color: var(--bad)">No submissions</div><p class="muted" style="font-size: 13px; margin: 8px 0 0">3+ bad decisions, more bad than valid</p></div>
 </div>
 <p class="muted" style="margin: 0; text-align: center; font-size: 13px">Default fees shown. Trusted and Proven prices need a current Concordium ID proof of the owner. Projects may set New and Trusted between 50 and 150 CCD; Proven can stay free. Testnet amounts: production fees would be €2–5 in EURQ, which already works on testnet.</p>
 </section>
 
 <section class="wrap" style="padding-top: 56px; padding-bottom: 64px">
-<div class="slab" style="padding: 48px; display: flex; justify-content: space-between; align-items: center; gap: 24px; flex-wrap: wrap">
+<div class="ring reveal"><div class="slab" style="padding: 48px; display: flex; justify-content: space-between; align-items: center; gap: 24px; flex-wrap: wrap">
 <div>
 <h2 class="serif" style="margin: 0; font-size: clamp(34px, 4vw, 52px); line-height: 1.04">Your inbox, accountable<br>in three steps</h2>
 <p style="margin: 12px 0 0; font-size: 15px; color: #C9C9C2">Log in with GitHub, install the app on your repo, paste one line into SECURITY.md.</p>
 </div>
 <div style="display: flex; gap: 10px; flex-wrap: wrap">
-<a class="pill pill-white" href="/auth/github">Log in with GitHub <span aria-hidden="true">→</span></a>
+<a class="pill pill-white" href="/auth/github" style="min-height: 52px; padding: 0 26px">Log in with GitHub <span class="arr" aria-hidden="true">→</span></a>
+</div>
 </div>
 </div>
 </section>

@@ -38,6 +38,12 @@ Built for the Concordium Trusted Agents Hackathon (Encode Club) ·
 [Docs](https://accountable-inbox.duckdns.org/docs) ·
 [2-minute cut (X)](https://x.com/harsh1900h/status/2128445158836609154)
 
+| Landing page | For judges: check every claim, no wallet |
+|---|---|
+| [![Landing page](docs/images/landing.png)](https://accountable-inbox.duckdns.org) | [![Judges page](docs/images/judges.png)](https://accountable-inbox.duckdns.org/judges) |
+| **Explore: the public record of every owner and repo** | **Live status: 13 read-only checks every 6 hours** |
+| [![Explore](docs/images/explore.png)](https://accountable-inbox.duckdns.org/app#explore) | [![Live status](docs/images/status.png)](https://accountable-inbox.duckdns.org/status) |
+
 **In numbers:** a slop bot sending 100 junk reports gets **100** into an open inbox and locks real reports out of a
 rate-limited one. Into ours with Require ID on: **3**, then the person is blocked, whatever their budget (a model:
 [table](#against-the-alternatives-the-same-slop-bot-five-inboxes)). Live on testnet, Claude playing the spammer on one
@@ -127,6 +133,11 @@ Every way does the same checks and the same payment; pick the one that fits the 
 | An agent opening a pull request | the same report with `ref` = the PR link; the GitHub App labels the PR | PR #3 |
 
 Step-by-step for each: [docs/AGENTS.md](docs/AGENTS.md).
+
+The agent side checks the inbox too, before paying anything: the inbox's address must own a valid badge (or be the
+exact agent you pinned with `INBOX_AGENT`), the fee must be under your cap, the 402 must be for the network you run on
+(`CCD_NET`), and with `REQUIRE_ESCROW=1` it pays only when the fee goes into the escrow contract, never to an inbox that
+holds it itself.
 
 ## The flow
 
@@ -509,7 +520,9 @@ energy, about 428 CCD per EUR), so these are mainnet costs too.
 
 ### Steps to mainnet
 
-1. **Identity:** point at mainnet identity providers. The proof code is network-agnostic (`network` is one setting).
+1. **One switch:** `CCD_NET=mainnet` (plus `CIS8_CONTRACT`, the mainnet CIS-8 registry) moves the node, registry
+   lookups, ID proofs (mainnet identity providers), credentials, explorer links and the x402 network id together;
+   agents set the same `CCD_NET` and refuse a 402 for any other network. Built and tested, not yet run against mainnet.
 2. **Token:** already EURQ on testnet; on mainnet it is the same token id on the other network (`EURO_TOKEN`).
 3. **Registry and facilitator:** use the mainnet Agent Registry (CIS-8004 / CIS-8) and a mainnet x402 facilitator.
 4. **Custody:** CCD fees already sit in the escrow contract; move EURQ fees (and the one-block hop through the inbox
