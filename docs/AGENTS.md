@@ -85,7 +85,12 @@ currency and junk rate at `https://<inbox>/projects/<project id>/stats`.
 
 ## 4. Set up the agent
 
-Get the code:
+**Shortcut, no clone:** with Node 20.12+, put the settings below in a `.env` file in any folder and run
+`npx accountable-report send report.json` (or a scanner's `results.sarif`). Same code as the steps here, from npm
+([accountable-report](https://www.npmjs.com/package/accountable-report)); `npx accountable-report --help` lists the settings.
+In code: `import { submitReport } from 'accountable-report'`.
+
+Or get the code:
 
 ```bash
 git clone https://github.com/HarshAnand1900/accountable-report-inbox

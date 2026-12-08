@@ -18,7 +18,10 @@ if (!report) { console.log('no findings at or above the minimum severity: nothin
 if (process.env.DRY_RUN === '1') { console.log(JSON.stringify(report, null, 2)); process.exit(0); }
 
 const { REPORTER_ACCOUNT, REPORTER_PRIVATE_KEY, REPORTER_BADGE } = process.env;
-if (!REPORTER_ACCOUNT || !REPORTER_PRIVATE_KEY || !REPORTER_BADGE) throw new Error('REPORTER_ACCOUNT, REPORTER_PRIVATE_KEY and REPORTER_BADGE must be set in .env');
+if (!REPORTER_ACCOUNT || !REPORTER_PRIVATE_KEY || !REPORTER_BADGE) {
+  console.error('REPORTER_ACCOUNT, REPORTER_PRIVATE_KEY and REPORTER_BADGE must be set (environment or .env). Nothing was sent or paid.');
+  process.exit(1);
+}
 console.log(`submitting "${report.title}" as agent ${REPORTER_BADGE}`);
 
 const result = await submitReport(report, {

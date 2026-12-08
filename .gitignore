@@ -3,3 +3,4 @@ CLAUDE.md
 .env.*
 !.env.example
 *.db
+apps/reporter-agent/dist
