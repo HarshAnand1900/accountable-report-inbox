@@ -79,3 +79,43 @@ td,.kv,.band{font-variant-numeric:tabular-nums}
 .menu{position:absolute;left:0;right:0;z-index:5;padding:6px;background:var(--surface);border-radius:16px;box-shadow:0 0 0 1px var(--line),0 16px 32px -12px rgba(0,0,0,.35)}
 .sr{position:absolute;width:1px;height:1px;overflow:hidden;clip:rect(0 0 0 0);white-space:nowrap}
 @media (max-width:720px){.h1{font-size:40px}.wrap{padding-left:16px;padding-right:16px}}
+
+/* Polish layer (from the "Report Inbox UI Redesign" canvas): entrances, lift, press, sheen and focus rings. Colours are
+   unchanged, the green band's included. All motion stops under prefers-reduced-motion; the final state still shows. */
+@keyframes ari-rise{from{opacity:0;transform:translateY(16px);filter:blur(6px)}to{opacity:1;transform:none;filter:none}}
+@keyframes ari-pop{from{opacity:0;transform:scale(.7)}to{opacity:1;transform:none}}
+@keyframes ari-grow{from{transform:scaleX(0)}to{transform:scaleX(1)}}
+@keyframes ari-sweep{0%{left:-40%}35%,100%{left:130%}}
+@keyframes ari-shine{from{left:-60%}to{left:130%}}
+/* Entrances: each page's blocks rise in a step apart; in the app, every new screen does. */
+.wrap>*,#main>*{animation:ari-rise .7s cubic-bezier(.2,.7,.2,1) both}
+.wrap>:nth-child(2),#main>:nth-child(2){animation-delay:.07s}
+.wrap>:nth-child(3),#main>:nth-child(3){animation-delay:.14s}
+.wrap>:nth-child(4),#main>:nth-child(4){animation-delay:.21s}
+.wrap>:nth-child(n+5),#main>:nth-child(n+5){animation-delay:.28s}
+/* Further down a page, cards rise as they scroll into view (browsers without view timelines just show them). */
+@supports (animation-timeline:view()){.wrap .card,.wrap .float{animation:ari-rise linear both;animation-timeline:view();animation-range:entry 0% entry 35%}}
+/* Lift and press. Big containers (judges' sections, the app's panels) stay put; small cards and tiles lift. */
+.card,.float,.pill,.nav-a,.row{transition:transform .3s cubic-bezier(.2,.7,.2,1),box-shadow .3s,background .2s,color .2s}
+.wrap div.card:hover,a.card:hover{transform:translateY(-4px);box-shadow:0 0 0 1px var(--okLine),0 28px 50px -30px rgba(31,122,63,.35)}
+.float:hover{transform:translateY(-3px)}
+.stat-n{animation:ari-pop .5s .2s cubic-bezier(.3,1.6,.5,1) both}
+.stat-bar{transform-origin:left;animation:ari-grow .7s .25s cubic-bezier(.2,.7,.2,1) both}
+.pill:not(:disabled):hover{transform:translateY(-2px)}
+.pill:not(:disabled):active{transform:scale(.96)}
+.pill-dark{position:relative;overflow:hidden}
+.pill-dark::after{content:"";position:absolute;top:0;bottom:0;left:-60%;width:40%;background:linear-gradient(100deg,transparent,rgba(255,255,255,.3),transparent);pointer-events:none}
+.pill-dark:not(:disabled):hover::after{animation:ari-shine .8s ease-in-out}
+/* Nav links: an underline grows on hover. */
+.nav-a{position:relative}
+.nav-a::after{content:"";position:absolute;left:14px;right:14px;bottom:5px;height:2px;border-radius:2px;background:#22B05E;transform:scaleX(0);transform-origin:left;transition:transform .3s cubic-bezier(.2,.7,.2,1)}
+.nav-a:hover::after{transform:scaleX(1)}
+/* Queue rows: a green edge on hover. */
+.row:hover{background:var(--surface3);box-shadow:inset 3px 0 0 #22B05E}
+/* The green band: same colours, with a slow light sweep across it. */
+.band{isolation:isolate}
+.band>*{z-index:1}
+.band::after{content:"";position:absolute;top:0;bottom:0;left:-40%;width:30%;background:linear-gradient(100deg,transparent,rgba(255,255,255,.22),transparent);transform:skewX(-18deg);animation:ari-sweep 7s 1.5s ease-in-out infinite;pointer-events:none}
+/* Keyboard focus is always visible. */
+a:focus-visible,button:focus-visible,input:focus-visible,select:focus-visible,textarea:focus-visible,[tabindex]:focus-visible{outline:2px solid #22B05E;outline-offset:3px}
+@media (prefers-reduced-motion:reduce){*:not(.spin),*:not(.spin)::before,*:not(.spin)::after{animation:none!important;transition:none!important}}
