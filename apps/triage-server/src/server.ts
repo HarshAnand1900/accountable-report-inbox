@@ -41,7 +41,7 @@ try {
 
 const escrowAt = process.env.ESCROW_CONTRACT?.match(/^<?(\d+),\s*(\d+)>?$/);
 if (process.env.ESCROW_CONTRACT && !escrowAt) throw new Error('ESCROW_CONTRACT must look like <index,subindex>');
-const escrowV1At = process.env.ESCROW_CONTRACT_V1?.match(/^<?(d+),s*(d+)>?$/);
+const escrowV1At = process.env.ESCROW_CONTRACT_V1?.match(/^<?(\d+),\s*(\d+)>?$/);
 if (process.env.ESCROW_CONTRACT_V1 && !escrowV1At) throw new Error('ESCROW_CONTRACT_V1 must look like <index,subindex>');
 const chain = concordiumChain({
   host: env('CCD_GRPC_HOST', 'grpc.testnet.concordium.com'),
