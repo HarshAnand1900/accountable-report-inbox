@@ -1,15 +1,33 @@
 {
   "name": "accountable-report",
-  "version": "0.1.1",
+  "version": "0.1.2",
   "description": "Send a signed, fee-backed report to an Accountable Report Inbox on Concordium: agent badge check, x402 fee (no gas), refund if valid. CLI + SDK.",
   "license": "MIT",
   "type": "module",
-  "bin": { "accountable-report": "dist/cli.js" },
-  "exports": { ".": "./dist/index.js" },
-  "files": ["dist"],
-  "engines": { "node": ">=20.12" },
-  "repository": { "type": "git", "url": "git+https://github.com/HarshAnand1900/accountable-report-inbox.git", "directory": "apps/reporter-agent" },
-  "keywords": ["concordium", "x402", "ai-agents", "security-reports", "sarif"],
+  "bin": {
+    "accountable-report": "dist/cli.js"
+  },
+  "exports": {
+    ".": "./dist/index.js"
+  },
+  "files": [
+    "dist"
+  ],
+  "engines": {
+    "node": ">=20.12"
+  },
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/HarshAnand1900/accountable-report-inbox.git",
+    "directory": "apps/reporter-agent"
+  },
+  "keywords": [
+    "concordium",
+    "x402",
+    "ai-agents",
+    "security-reports",
+    "sarif"
+  ],
   "scripts": {
     "build": "esbuild src/cli.ts src/index.ts --bundle --platform=node --format=esm --target=node20 --packages=external --outdir=dist",
     "prepublishOnly": "npm run build"
