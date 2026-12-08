@@ -49,7 +49,8 @@ no-escrow mode. Not yet run live.
 **Fee custody, step by step:**
 
 1. **Today:**
-   - CCD fees can sit in our escrow contract `<13286,0>`. Only the maintainer's own transaction releases them, the
+   - CCD fees can sit in our escrow contract `<13325,0>`, which checks with the Agent Registry on chain that the
+     refund account owns the reporting agent. Only the maintainer's own transaction releases them, the
      contract has no withdraw, and anyone can trigger the 30-day refund.
    - EURQ fees are held by the inbox account until the decision.
 2. **Before mainnet:** the escrow's maintainer handoff becomes two-step: the current maintainer proposes, the new account

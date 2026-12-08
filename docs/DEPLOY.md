@@ -227,18 +227,24 @@ Build on the laptop (WSL; the VPS is too small), from the repo root:
 ```bash
 cd contracts/escrow
 cargo concordium build --schema-embed --out concordium-out/module.wasm.v1   # cargo-concordium + toolchain 1.85 with wasm32v1-none
-cargo test                                                                  # 6 tests on a simulated chain
+cargo concordium build --out concordium-out/mock-registry.wasm.v1 -- --features mock-registry   # test-only registry stand-in
+cargo test                                                                  # 8 tests: real registry answer + simulated chain
+# for the module you deploy, use a reproducible build with an embedded source link (Docker running):
+cargo concordium build --verifiable --source-link <raw URL of release/v2/module.wasm.v1.tar on GitHub> --out release/v2/module.wasm.v1
 ```
 
-Copy `concordium-out/module.wasm.v1` to the VPS. Then, on the VPS (testnet transactions paid by the triage account,
+Commit `release/v2` and push (the source link must resolve), then pull on the VPS. Then, on the VPS (testnet transactions paid by the triage account,
 which becomes the contract's operator):
 
 ```bash
-node --env-file=.env apps/triage-server/src/deploy-escrow.ts deploy ~/module.wasm.v1
+node --env-file=.env apps/triage-server/src/deploy-escrow.ts deploy contracts/escrow/release/v2/module.wasm.v1   # checks REGISTRY_CONTRACT (default <12802,0>) answers first
 # put the printed ESCROW_CONTRACT=<index,0> in .env, then register each project's maintainer account (once per project):
 # Maintainers normally turn escrow on themselves (Settings → Turn on escrow, POST /projects/:id/escrow).
 # For a token-only project you can also register by hand:
 node --env-file=.env apps/triage-server/src/deploy-escrow.ts maintainer demo <maintainer account>
+# Moving from an older contract: set ESCROW_CONTRACT_V1=<old index,0> too (old reports are read and decided there),
+# and copy each escrow project's maintainer (no account = read from the old contract):
+node --env-file=.env apps/triage-server/src/deploy-escrow.ts maintainer demo
 sudo systemctl restart report-inbox
 ```
 

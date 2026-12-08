@@ -135,8 +135,9 @@ flowchart LR
 Fees are paid in CCD or EURQ (a euro stablecoin, a Protocol-Level Token); each report is refunded in what it paid.
 
 **With escrow on** (optional per project, CCD fees only), the fee waits in the `ari_escrow` smart contract
-([`contracts/escrow`](../contracts/escrow/src/lib.rs), testnet `<13286,0>`) and only the maintainer's own wallet can
-release it:
+([`contracts/escrow`](../contracts/escrow/src/lib.rs), testnet `<13325,0>`; reports before Dec 8 in v1 `<13286,0>`) and only the maintainer's own wallet can
+release it. On every deposit, v2 asks the Agent Registry contract (CIS-8004) on chain that the agent is Active and
+owned by the refund account:
 
 ```mermaid
 flowchart LR

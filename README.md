@@ -415,6 +415,40 @@ info, including the archive hash `ffb7fbca…`, is in the module.)
 | Maintainer's wallet calls `decide` (valid) → **the contract** refunds 50 CCD | [`cb67951d…`](https://ccdexplorer.io/testnet/transaction/cb67951d27ad0def67a17084e6a374be194ca41ebcdd9e34576d4c152becd9f8) |
 | Decision anchored (RegisterData) | [`266a9026…`](https://ccdexplorer.io/testnet/transaction/266a9026e8ee38b4977fb2cc8bc33e17245d58a169990e27acee8d90d2fa59aa) |
 
+**Escrow v2: the contract asks the Agent Registry itself.** In v1 the inbox told the contract who gets the refund,
+and the contract trusted it. In [escrow v2 `<13325,0>`](https://ccdexplorer.io/testnet/instance/13325/0), every
+deposit names the reporting agent, and the contract calls Concordium's Agent Registry (CIS-8004 `<12802,0>`, fixed
+when the contract was created) on chain before accepting it:
+
+- the agent must exist and be Active;
+- its owner must be the account named for the refund.
+
+So the operator can only name a refund account that owns a live registered agent. The deposit's own events show the
+call: the escrow pauses, the registry answers, the escrow resumes (`Interrupted → Updated → Resumed → Updated`).
+Reports from before v2 stay in `<13286,0>` and still verify. Report 31 (Dev's agent #1565, 50 CCD, Trusted, sent
+with `npx accountable-report`):
+
+| Step | Transaction |
+|---|---|
+| Escrow v2 created (registry and fund fixed, no withdraw) | [`dbf62944…`](https://ccdexplorer.io/testnet/transaction/dbf62944e42b6710e5ea20475a95310584ea286302a32197bc7d6e74eca2c28b) |
+| Demo's maintainer copied over from v1 | [`8aed23de…`](https://ccdexplorer.io/testnet/transaction/8aed23deaf3d853afc0153273dbf3af11959e3b7960438becf8da1d01ea7c487) |
+| Agent pays 50 CCD over x402 (sponsored) | [`10ef8b03…`](https://ccdexplorer.io/testnet/transaction/10ef8b03553fe0ecd2a3d00354d46babc48bbe54c1dc3104b57414a113e39055) |
+| Inbox deposits it; **the contract checks agent #1565's owner with the registry** | [`afb00e44…`](https://ccdexplorer.io/testnet/transaction/afb00e442b8a1e1022939f76850cca2e155dfed6bf4d3838e1e6dc62863630e1) |
+| Maintainer's wallet calls `decide` (valid) → the contract refunds 50 CCD | [`964882e7…`](https://ccdexplorer.io/testnet/transaction/964882e79693b50d8e46fa4e9192896d466c1153141d63818e12f9a1e6be39f7) |
+| Decision anchored (RegisterData) | [`ad5ff0f3…`](https://ccdexplorer.io/testnet/transaction/ad5ff0f3058f4d2298e1b14395b7740c9a48a4ee4f8943729f5bf0baf3dbf135) |
+
+v2 module [`78301fbd…`](https://ccdexplorer.io/testnet/module/78301fbd7e163bcf51a4e98c7de360e291aa2cf2eb0221b0e20654fe24600fae)
+is a reproducible build whose source link is embedded in the module (archive hash `9a806137…`); the module and source
+archive are in [`contracts/escrow/release/v2`](contracts/escrow/release/v2):
+
+```bash
+cd contracts/escrow && cargo concordium verify-build --module release/v2/module.wasm.v1
+# → Source and module match.  (fetches the archive from the embedded link)
+```
+
+The registry check is tested against the registry's real testnet answer for agent #1565, and on a simulated chain
+(unknown agent, revoked agent, wrong owner all refused).
+
 More runs (fees were 2–5 CCD then; the first refund predates readable memos, so the explorer shows its memo as `b'R'`;
 reports 10 and 12 paid in EUDemo, the test euro token we used before switching to EURQ):
 

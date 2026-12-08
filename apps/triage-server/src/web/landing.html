@@ -134,7 +134,7 @@
 <div class="card" style="padding: 24px; box-shadow: 0 0 0 2px var(--okLine)">
 <div class="mono muted" style="font-size: 12px">Optional · your wallet decides</div>
 <h3 style="font-size: 20px; font-weight: 600; margin: 6px 0 0">Escrow contract <a class="mono ext" style="font-size: 15px; font-weight: 400" href="https://ccdexplorer.io/testnet/instance/13286/0">&lt;13286,0&gt;</a></h3>
-<p class="muted" style="font-size: 14px; line-height: 1.55; margin: 8px 0 0">CCD fees wait in an open-source Rust contract with a reproducible build. Only your maintainer account can release them, with its own <span class="mono">decide</span> transaction; there is no withdraw, not even for us. If nobody decides in 30 days, anyone can trigger the refund. Turning it on is one-way.</p>
+<p class="muted" style="font-size: 14px; line-height: 1.55; margin: 8px 0 0">CCD fees wait in an open-source Rust contract with a reproducible build. Only your maintainer account can release them, with its own <span class="mono">decide</span> transaction; there is no withdraw, not even for us. If nobody decides in 30 days, anyone can trigger the refund. Before taking a deposit, the contract checks with the Agent Registry that the refund account owns the agent (v2 <a class="mono ext" href="https://ccdexplorer.io/testnet/instance/13325/0">&lt;13325,0&gt;</a>). Turning it on is one-way.</p>
 </div>
 </div>
 </section>
