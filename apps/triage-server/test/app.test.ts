@@ -1281,11 +1281,14 @@ test('escrow: the fee goes into the contract, only the maintainer\'s on-chain de
   servers.push(srv);
   await new Promise((r) => srv.once('listening', r));
   const url = `http://127.0.0.1:${(srv.address() as AddressInfo).port}`;
-  const pay = async (s: Submission) => (await (await fetch(`${url}/projects/demo/reports`, { method: 'POST', headers: { 'Content-Type': 'application/json', 'X-Report-Signature': sign(s), 'PAYMENT-SIGNATURE': payment }, body: JSON.stringify(s) })).json()).reportId as number;
+  let last201: any;
+  const pay = async (s: Submission) => (last201 = await (await fetch(`${url}/projects/demo/reports`, { method: 'POST', headers: { 'Content-Type': 'application/json', 'X-Report-Signature': sign(s), 'PAYMENT-SIGNATURE': payment }, body: JSON.stringify(s) })).json()).reportId as number;
   const decideOn = (id: number, body: object, auth = false) =>
     fetch(`${url}/reports/${id}/decision`, { method: 'POST', headers: auth ? admin : { 'Content-Type': 'application/json' }, body: JSON.stringify(body) }).then(async (r) => ({ status: r.status, body: await r.json() }));
 
   const id = await pay(mine());
+  assert.equal(last201.escrow.contract, '<9000,0>', 'the 201 says where the fee is held');
+  assert.match(last201.escrow.deposit, new RegExp(`/owners/${OWNER}/record`), '...and where the deposit tx will show');
   await new Promise((r) => setTimeout(r, 50));
   assert.equal(calls.length, 1);
   assert.equal(calls[0].entry, 'deposit');
@@ -1368,9 +1371,11 @@ test('escrow: a maintainer with a proven ID turns it on once; the inbox register
   await new Promise((r) => srv.once('listening', r));
   const url = `http://127.0.0.1:${(srv.address() as AddressInfo).port}`;
   const turnOn = (headers: object) => fetch(`${url}/projects/demo/escrow`, { method: 'POST', headers: headers as any }).then(async (r) => ({ status: r.status, body: await r.json() }));
+  let last402: any;
   const fee402 = async () => {
     const s = submission();
-    return (await (await fetch(`${url}/projects/demo/reports`, { method: 'POST', headers: { 'Content-Type': 'application/json', 'X-Report-Signature': sign(s) }, body: JSON.stringify(s) })).json()).escrow;
+    last402 = await (await fetch(`${url}/projects/demo/reports`, { method: 'POST', headers: { 'Content-Type': 'application/json', 'X-Report-Signature': sign(s) }, body: JSON.stringify(s) })).json();
+    return last402.escrow;
   };
 
   assert.equal((await turnOn({})).status, 401, 'maintainer login required');
@@ -1385,6 +1390,11 @@ test('escrow: a maintainer with a proven ID turns it on once; the inbox register
   assert.equal((await turnOn(admin)).status, 409, 'once only: the contract has no unregister');
   assert.equal(calls.length, 1, 'no second transaction');
   assert.equal(await fee402(), true, 'after: agents are told before paying that the fee goes into escrow');
+  // ...and where, so they can check the contract and read their deposit back themselves (outside tester's report 27)
+  const at = `<${escrowChain.escrow.address.index},${escrowChain.escrow.address.subindex}>`;
+  assert.equal(last402.escrowContract.contract, at);
+  assert.equal(last402.escrowContract.view, 'ari_escrow.view_deposit');
+  assert.match(last402.resource.description, new RegExp(`held in escrow contract ${at}`));
   const settings = await (await fetch(`${url}/projects/demo/settings`, { headers: admin })).json();
   assert.equal(settings.escrow.maintainer, MAINT);
 });

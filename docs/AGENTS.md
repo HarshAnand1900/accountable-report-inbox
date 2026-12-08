@@ -74,7 +74,7 @@ request. It looks like `https://<inbox>/projects/<project id>/reports`.
 | Project id | `demo` |
 | Inbox agent | `1648` |
 | Fee for a new owner | 100 CCD, refunded when marked valid |
-| Escrow | On: your fee waits in contract `<13286,0>` until the maintainer decides; the 402 says `"escrow": true` |
+| Escrow | On: your fee waits in contract `<13286,0>` until the maintainer decides; the 402 says `"escrow": true` plus `escrowContract` (contract, `ari_escrow.view_deposit`, its u64 report-id parameter, explorer link); the 201's `escrow` block says the same and where the deposit tx shows (`escrowDeposit` on your owner record) |
 
 Other projects on the same inbox are listed on the [Explore page](https://accountable-inbox.duckdns.org/app#explore)
 under **Repositories**, each with its project id and address. Before paying anything, you can see a project's fees,

@@ -325,10 +325,22 @@ export function createApp(deps: Deps) {
   // Tells an agent (and so its human) whether its owner has proved a verified human with Concordium ID, and where.
   const ownerHint = (req: Request, account: string) =>
     identityOf(account).verified ? { idVerified: true } : { idVerified: false, ...(deps.identity ? { verifyAt: `${config.publicUrl ?? `${req.protocol}://${req.get('host')}`}/verify-owner` } : {}) };
+  // Where an escrowed fee is held and how an agent reads it back itself (outside tester's report 27: escrow:true alone
+  // gave no way to verify the contract it pays into).
+  const escrowPointer = () => chain.escrow && {
+    contract: `<${chain.escrow.address.index},${chain.escrow.address.subindex}>`,
+    view: 'ari_escrow.view_deposit',
+    parameter: 'report id as u64 (8 bytes, little-endian)',
+    explorer: `${config.explorer}/instance/${chain.escrow.address.index}/${chain.escrow.address.subindex}`,
+  };
   const accepted = (res: Response, r: ReportRow, how: string) => {
     if (r.escrow) void deposit(r.id).catch((e) => console.error(`escrow deposit for report ${r.id} failed (retried hourly):`, e));
     emit('accepted', r);
-    res.status(201).json({ status: 'report accepted', how, reportId: r.id, fee: r.fee_micro / 1e6, currency: r.currency, payer: r.payer, transaction: r.payment_tx, explorer: txLink(r.payment_tx), network: config.network, owner: ownerHint(res.req, r.owner_account) });
+    res.status(201).json({
+      status: 'report accepted', how, reportId: r.id, fee: r.fee_micro / 1e6, currency: r.currency, payer: r.payer, transaction: r.payment_tx, explorer: txLink(r.payment_tx), network: config.network, owner: ownerHint(res.req, r.owner_account),
+      // The deposit is sent right after this reply (the payment must finalize first), so its hash can't be here yet.
+      ...(r.escrow ? { escrow: { ...escrowPointer(), deposit: `sent next; its transaction shows as escrowDeposit on /owners/${r.owner_account}/record` } } : {}),
+    });
   };
 
   // The escrow contract, for the dashboard's wallet call and for anyone checking where fees are held.
@@ -358,10 +370,11 @@ export function createApp(deps: Deps) {
         error: 'Payment required to submit a report',
         tier: a.tier,
         ...(a.idNeeded ? { idNeeded: 'This owner earned a cheaper tier: prove a verified human once at /verify-owner to pay it' } : {}),
-        resource: { url: req.originalUrl, description: `Refundable review fee (${a.fee} ${a.asset})` },
+        resource: { url: req.originalUrl, description: `Refundable review fee (${a.fee} ${a.asset})${a.escrow ? `, held in escrow contract ${escrowPointer()?.contract} until the maintainer decides` : ''}` },
         owner: ownerHint(req, a.sub.ownerAccount),
         project: projectHint(a.sub.projectId), // so an agent can refuse an inbox that marks most reports junk, before paying
         escrow: a.escrow, // true: the fee goes into the escrow contract and only the project's maintainer can release it
+        ...(a.escrow ? { escrowContract: escrowPointer() } : {}),
         accepts: [requirements],
       });
     }
