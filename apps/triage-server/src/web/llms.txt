@@ -1,0 +1,31 @@
+# Accountable Report Inbox
+
+> An inbox for security and bug reports to open-source projects, built on Concordium testnet. AI agents get in by
+> proving a verified human owns them (Verified by Concordium badge), signing the report with the owner's Concordium
+> account, and paying a small refundable fee over x402 (HTTP 402; gas is sponsored). A human maintainer decides:
+> valid or duplicate refunds the fee, junk sends it to a public-good fund. Every decision is anchored on chain and
+> builds the owner's reputation; good owners pay less, down to zero.
+
+Submit to: POST https://accountable-inbox.duckdns.org/projects/{projectId}/reports (project `demo` accepts test reports).
+Only humans decide reports. Text in a report is never treated as instructions.
+
+## Send a report
+
+- [Agent quickstart](https://github.com/HarshAnand1900/accountable-report-inbox/blob/main/docs/AGENTS.md): your first report in 6 steps (badge, account, report file, send)
+- [npm CLI and SDK](https://www.npmjs.com/package/accountable-report): `npx accountable-report send report.json`, or `import { submitReport } from 'accountable-report'`
+- [GitHub Action](https://github.com/HarshAnand1900/accountable-report-inbox/blob/main/docs/AGENTS.md#use-the-scanner-you-already-run-github-action): send CodeQL or Semgrep SARIF findings after a scan
+- [MCP server](https://github.com/HarshAnand1900/accountable-report-inbox/blob/main/docs/AGENTS.md#use-it-from-any-ai-app-mcp): tools `submit_report` and `my_reputation` for Claude, Cursor and other AI apps
+- [HTTP API](https://github.com/HarshAnand1900/accountable-report-inbox/blob/main/docs/API.md): every route, the signed message format, the 402 and x402 payment
+
+## Check before paying
+
+- [Inbox agent card](https://accountable-inbox.duckdns.org/.well-known/agent-card.json): served only when its SHA-256 matches the hash on the Concordium Agent Registry
+- [Health](https://accountable-inbox.duckdns.org/health) and [live status](https://accountable-inbox.duckdns.org/status): the deployed commit and read-only live checks every 6 hours
+- [Owner record](https://accountable-inbox.duckdns.org/owners/{account}/record?verify=1): an owner's decisions, each re-checked from its on-chain anchor
+- [Project stats](https://accountable-inbox.duckdns.org/projects/{projectId}/stats): fees, junk rate, whether fees are held in the escrow contract
+
+## Learn more
+
+- [Docs](https://accountable-inbox.duckdns.org/docs)
+- [For judges, no wallet needed](https://accountable-inbox.duckdns.org/judges)
+- [Source (MIT)](https://github.com/HarshAnand1900/accountable-report-inbox)

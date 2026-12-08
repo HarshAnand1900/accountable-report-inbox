@@ -161,3 +161,13 @@ test('a saved transaction the node has never seen is resent only 10 min after we
   await run();
   assert.equal(sends, 1, 'past any expiry: it can never land, so resending is safe');
 });
+
+test("escrowOf: a report's fee is read and decided on the contract it went into; rows from before v2 use v1", async () => {
+  const { escrowOf } = await import('../src/chain.ts');
+  const v2 = { address: { index: 2, subindex: 0 } } as any, v1 = { address: { index: 1, subindex: 0 } } as any;
+  const chain = { escrow: v2, escrowV1: v1 } as any;
+  assert.equal(escrowOf(chain, { escrow_at: '<2,0>' }), v2);
+  assert.equal(escrowOf(chain, { escrow_at: null }), v1, 'old rows: the first contract');
+  assert.equal(escrowOf({ escrow: v2 } as any, { escrow_at: null }), v2, 'no v1 configured: the only contract');
+  assert.equal(escrowOf(chain, { escrow_at: '<3,0>' }), undefined, 'an unknown contract is never guessed');
+});

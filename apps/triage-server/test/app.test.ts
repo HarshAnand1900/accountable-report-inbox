@@ -1312,7 +1312,9 @@ test('escrow: the fee goes into the contract, only the maintainer\'s on-chain de
   assert.equal(calls.length, 1);
   assert.equal(calls[0].entry, 'deposit');
   assert.equal(calls[0].micro, 100_000_000, 'the whole New fee goes into the contract');
-  assert.equal(calls[0].param, escrowParams.deposit(id, 'demo', OWNER).toString('hex'), 'for this report, refunds to the owner who paid');
+  assert.equal(calls[0].param, escrowParams.deposit(id, 'demo', OWNER, 1565).toString('hex'), 'for this report and agent: the contract asks the registry that the owner owns it');
+  assert.ok(calls[0].param.endsWith('1d06000000000000'), 'agent 1565 last, as u64 little-endian');
+  assert.equal(db.report(id)!.escrow_at, '<9000,0>', 'the report records which contract holds its fee');
   assert.equal(db.report(id)!.escrow_tx, calls[0].hash);
   assert.equal((await (await fetch(`${url}/escrow`)).json()).decideSchema, 'c2NoZW1h');
 

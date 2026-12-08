@@ -30,6 +30,9 @@ jobs:
       - name: Build the contract (toolchain 1.85 from rust-toolchain.toml)
         run: cargo concordium build --out concordium-out/module.wasm.v1
         working-directory: contracts/escrow
+      - name: Build the test-only Agent Registry stand-in
+        run: cargo concordium build --out concordium-out/mock-registry.wasm.v1 -- --features mock-registry
+        working-directory: contracts/escrow
       - name: Contract tests (simulated chain)
         run: cargo test
         working-directory: contracts/escrow

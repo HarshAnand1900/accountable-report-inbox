@@ -41,6 +41,8 @@ try {
 
 const escrowAt = process.env.ESCROW_CONTRACT?.match(/^<?(\d+),\s*(\d+)>?$/);
 if (process.env.ESCROW_CONTRACT && !escrowAt) throw new Error('ESCROW_CONTRACT must look like <index,subindex>');
+const escrowV1At = process.env.ESCROW_CONTRACT_V1?.match(/^<?(d+),s*(d+)>?$/);
+if (process.env.ESCROW_CONTRACT_V1 && !escrowV1At) throw new Error('ESCROW_CONTRACT_V1 must look like <index,subindex>');
 const chain = concordiumChain({
   host: env('CCD_GRPC_HOST', 'grpc.testnet.concordium.com'),
   port: Number(env('CCD_GRPC_PORT', '20000')),
@@ -48,6 +50,8 @@ const chain = concordiumChain({
   senderKey: process.env.TRIAGE_PRIVATE_KEY, // only needed to send refunds, keeps and anchors
   // Optional: the escrow contract (contracts/escrow, deployed by deploy-escrow.ts) that holds CCD fees until the maintainer decides.
   escrow: escrowAt ? { index: Number(escrowAt[1]), subindex: Number(escrowAt[2]) } : undefined,
+  // After moving to the v2 contract: the first one, for reports whose fees were deposited there (read and decide only).
+  escrowV1: escrowV1At ? { index: Number(escrowV1At[1]), subindex: Number(escrowV1At[2]) } : undefined,
 });
 
 // Concordium ID proofs for owners (zero-knowledge, verified against the chain).

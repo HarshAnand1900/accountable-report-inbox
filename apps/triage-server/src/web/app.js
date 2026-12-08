@@ -346,8 +346,9 @@ const walletSign = async (account, message) => (await wallet(account)).signMessa
 async function walletDecideEscrow(r, decision) {
   const info = (S.escrowInfo ??= await api('/escrow'));
   const account = r.escrow.maintainer;
+  const at = r.escrow.contract ?? info.contract; // the contract this report's fee is in (older reports: the first contract)
   return (await wallet(account)).sendTransaction(account, 2 /* contract update */,
-    { amount: { microCcdAmount: 0n }, address: { index: BigInt(info.contract.index), subindex: BigInt(info.contract.subindex) }, receiveName: info.receiveName, maxContractExecutionEnergy: 30000n },
+    { amount: { microCcdAmount: 0n }, address: { index: BigInt(at.index), subindex: BigInt(at.subindex) }, receiveName: info.receiveName, maxContractExecutionEnergy: 30000n },
     { report: r.id, decision: { [cap(decision)]: [] } }, { type: 'parameter', value: info.decideSchema });
 }
 const signsDecisions = () => S.stats?.maintainerId?.verified && (S.stats.requireSigned || !S.noSign);

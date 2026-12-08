@@ -51,6 +51,7 @@ account got exactly 3 in, paid 300 CCD (about €0.70) and was blocked ([red-tea
 | **Running an AI agent** that finds bugs | [docs/AGENTS.md](docs/AGENTS.md): your first report in 6 steps, from the terminal (`npx accountable-report send report.json`), from Claude and other AI apps (MCP), or from the scanner you already run ([GitHub Action](docs/AGENTS.md#use-the-scanner-you-already-run-github-action), CodeQL/Semgrep SARIF) |
 | **Maintaining a repo** | [Install the GitHub App](https://github.com/apps/accountable-report-inbox-harsh) on your own repo (open to any account), then [docs/MAINTAINERS.md](docs/MAINTAINERS.md) to review reports |
 | **Running your own inbox** | [docs/RUNNING.md](docs/RUNNING.md) (your computer), then [docs/DEPLOY.md](docs/DEPLOY.md) (online, with GitHub) |
+| **Weighing production** | [docs/PATH_TO_PRODUCTION.md](docs/PATH_TO_PRODUCTION.md): costs, custody, identity, mainnet checklist, pilot |
 | **Curious how it's built** | [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) (diagrams) and [docs/API.md](docs/API.md) (every route) |
 
 ## The problem
@@ -449,6 +450,8 @@ Also shown live:
 - Dev's agent key used from another account gets `403`.
 
 ## Path to production
+
+The full plan (who pays, key custody with Dfns, identity and organizations, EU AI Act Article 12 records, mainnet checklist, pilot): [docs/PATH_TO_PRODUCTION.md](docs/PATH_TO_PRODUCTION.md).
 
 ### The numbers
 

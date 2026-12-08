@@ -1,7 +1,9 @@
 //! Escrow for the Accountable Report Inbox: holds each report's CCD review fee until the project's maintainer decides.
 //!
 //! - `deposit`: the inbox (the operator, who created this contract) puts a report's fee in, naming the report, its
-//!   project and the agent owner who paid. Only projects with a registered maintainer accept deposits.
+//!   project, the reporting agent and its owner. Only projects with a registered maintainer accept deposits. The
+//!   contract itself asks Concordium's Agent Registry (CIS-8004) about the agent: it must exist, be Active, and be
+//!   owned by the named owner. So the operator can only name a refund account that owns a live registered agent.
 //! - `decide`: only that project's maintainer account. Valid or duplicate → the fee goes back to the owner; junk → to
 //!   the public-good fund fixed when the contract was created. Nobody can name any other destination.
 //! - `refund_expired`: anyone, once `refund_after` has passed without a decision → the fee goes back to the owner.
@@ -30,6 +32,57 @@ pub struct Deposit {
     pub amount: Amount,
     pub at: Timestamp,
     pub settled: Option<Decision>,
+    /// The CIS-8004 agent (token id) the registry confirmed `owner` owns. Last, so v1 readers of the fields above still work.
+    pub agent: u64,
+}
+
+/// CIS-8004's `agentOf` answer, in the registry's own field order, read up to `status`; the fields after it are not
+/// needed and are left unread.
+#[derive(Serialize, SchemaType, Clone, PartialEq, Eq, Debug)]
+pub struct RegistryAgent {
+    #[concordium(size_length = 1)]
+    pub token_id: Vec<u8>,
+    pub owner_account: AccountAddress,
+    pub agent_uri: Option<String>,
+    pub metadata_hash: Option<[u8; 32]>,
+    pub external_reference: Option<ExternalReference>,
+    pub agent_wallet: Option<AccountAddress>,
+    pub status: AgentStatus,
+}
+
+#[derive(Serialize, SchemaType, Clone, PartialEq, Eq, Debug)]
+pub struct ExternalReference {
+    pub contract_address: ContractAddress,
+    pub kind: ExternalKind,
+}
+
+#[derive(Serialize, SchemaType, Clone, PartialEq, Eq, Debug)]
+pub enum ExternalKind {
+    Cis8(Cis8Key),
+}
+
+#[derive(Serialize, SchemaType, Clone, PartialEq, Eq, Debug)]
+pub struct Cis8Key {
+    pub namespace: String,
+    pub key_type: String,
+    pub public_key: Vec<u8>,
+}
+
+#[derive(Serialize, SchemaType, Clone, Copy, PartialEq, Eq, Debug)]
+pub enum AgentStatus {
+    Active,
+    Revoked,
+}
+
+/// A CIS-8004 token id: the agent number as u64 little-endian, sent with a one-byte length.
+#[derive(Serialize, SchemaType)]
+pub struct TokenId {
+    #[concordium(size_length = 1)]
+    pub id: Vec<u8>,
+}
+
+impl TokenId {
+    pub fn of(agent: u64) -> TokenId { TokenId { id: agent.to_le_bytes().to_vec() } }
 }
 
 #[derive(Serial, DeserialWithState)]
@@ -38,6 +91,7 @@ pub struct State<S = StateApi> {
     operator: AccountAddress,
     fund: AccountAddress,
     refund_after: Duration,
+    registry: ContractAddress,
     maintainers: StateMap<String, AccountAddress, S>,
     deposits: StateMap<ReportId, Deposit, S>,
 }
@@ -48,6 +102,8 @@ pub struct InitParams {
     pub fund: AccountAddress,
     /// How long a deposit waits for a decision before anyone may refund it to the owner.
     pub refund_after: Duration,
+    /// Concordium's Agent Registry (CIS-8004) that deposits are checked against. Fixed forever.
+    pub registry: ContractAddress,
 }
 
 #[derive(Serialize, SchemaType)]
@@ -55,6 +111,7 @@ pub struct DepositParams {
     pub report: ReportId,
     pub project: String,
     pub owner: AccountAddress,
+    pub agent: u64,
 }
 
 #[derive(Serialize, SchemaType)]
@@ -74,12 +131,13 @@ pub struct ContractInfo {
     pub operator: AccountAddress,
     pub fund: AccountAddress,
     pub refund_after: Duration,
+    pub registry: ContractAddress,
 }
 
 #[derive(Serial, SchemaType)]
 #[concordium(repr(u8))]
 pub enum Event {
-    Deposited { report: ReportId, project: String, owner: AccountAddress, amount: Amount },
+    Deposited { report: ReportId, project: String, owner: AccountAddress, amount: Amount, agent: u64 },
     Settled { report: ReportId, decision: Decision, to: AccountAddress, amount: Amount },
     MaintainerSet { project: String, maintainer: AccountAddress },
 }
@@ -101,6 +159,10 @@ pub enum Error {
     NotExpiredYet,
     BadDecision,
     TransferFailed,
+    RegistryFailed,
+    UnknownAgent,
+    AgentRevoked,
+    NotAgentOwner,
 }
 
 pub type ContractResult<T> = core::result::Result<T, Error>;
@@ -112,6 +174,7 @@ fn init(ctx: &InitContext, state_builder: &mut StateBuilder) -> InitResult<State
         operator: ctx.init_origin(),
         fund: p.fund,
         refund_after: p.refund_after,
+        registry: p.registry,
         maintainers: state_builder.new_map(),
         deposits: state_builder.new_map(),
     })
@@ -139,10 +202,23 @@ fn deposit(ctx: &ReceiveContext, host: &mut Host<State>, amount: Amount, logger:
     ensure!(amount.micro_ccd > 0, Error::ZeroAmount);
     ensure!(host.state().maintainers.get(&p.project).is_some(), Error::NoMaintainer);
     ensure!(host.state().deposits.get(&p.report).is_none(), Error::ReportExists);
+    let agent = registry_agent(host, p.agent)?.ok_or(Error::UnknownAgent)?;
+    ensure!(agent.status == AgentStatus::Active, Error::AgentRevoked);
+    ensure!(agent.owner_account == p.owner, Error::NotAgentOwner);
     let at = ctx.metadata().slot_time();
-    let _ = host.state_mut().deposits.insert(p.report, Deposit { project: p.project.clone(), owner: p.owner, amount, at, settled: None });
-    logger.log(&Event::Deposited { report: p.report, project: p.project, owner: p.owner, amount })?;
+    let _ = host.state_mut().deposits.insert(p.report, Deposit { project: p.project.clone(), owner: p.owner, amount, at, settled: None, agent: p.agent });
+    logger.log(&Event::Deposited { report: p.report, project: p.project, owner: p.owner, amount, agent: p.agent })?;
     Ok(())
+}
+
+// Asks the Agent Registry contract about an agent (read-only call: nothing in the registry changes).
+fn registry_agent(host: &Host<State>, agent: u64) -> ContractResult<Option<RegistryAgent>> {
+    let registry = host.state().registry;
+    let answer = host
+        .invoke_contract_read_only(&registry, &TokenId::of(agent), EntrypointName::new_unchecked("agentOf"), Amount::zero())
+        .map_err(|_| Error::RegistryFailed)?;
+    let mut answer = answer.ok_or(Error::RegistryFailed)?;
+    answer.get().map_err(|_| Error::RegistryFailed)
 }
 
 // Marks the deposit settled first, then pays: the state change is what stops a second payout.
@@ -193,5 +269,51 @@ fn view_maintainer(ctx: &ReceiveContext, host: &Host<State>) -> ContractResult<O
 #[receive(contract = "ari_escrow", name = "view", return_value = "ContractInfo", error = "Error")]
 fn view(_ctx: &ReceiveContext, host: &Host<State>) -> ContractResult<ContractInfo> {
     let s = host.state();
-    Ok(ContractInfo { operator: s.operator, fund: s.fund, refund_after: s.refund_after })
+    Ok(ContractInfo { operator: s.operator, fund: s.fund, refund_after: s.refund_after, registry: s.registry })
+}
+
+/// Test-only stand-in for the Agent Registry, built with `--features mock-registry`. Never in the deployed module.
+#[cfg(feature = "mock-registry")]
+pub mod mock_registry {
+    use super::*;
+
+    #[init(contract = "mock_registry")]
+    fn init(_ctx: &InitContext, state_builder: &mut StateBuilder) -> InitResult<StateMap<Vec<u8>, RegistryAgent, StateApi>> {
+        Ok(state_builder.new_map())
+    }
+
+    #[receive(contract = "mock_registry", name = "set", parameter = "RegistryAgent", mutable)]
+    fn set(ctx: &ReceiveContext, host: &mut Host<StateMap<Vec<u8>, RegistryAgent, StateApi>>) -> ReceiveResult<()> {
+        let a: RegistryAgent = ctx.parameter_cursor().get()?;
+        let _ = host.state_mut().insert(a.token_id.clone(), a);
+        Ok(())
+    }
+
+    #[receive(contract = "mock_registry", name = "agentOf", parameter = "TokenId")]
+    fn agent_of(ctx: &ReceiveContext, host: &Host<StateMap<Vec<u8>, RegistryAgent, StateApi>>) -> ReceiveResult<Option<RegistryAgent>> {
+        let t: TokenId = ctx.parameter_cursor().get()?;
+        Ok(host.state().get(&t.id).map(|a| a.clone()))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    // CIS-8004 agentOf for agent #1565 on testnet, read Dec 8 2026: owner 4euPK8…, agent card URL, metadata hash,
+    // a CIS-8 Solana key, agent wallet, Active, then fields this contract doesn't read.
+    const REAL: &str = "01081d06000000000000e126f03a52419ad5e3611d40dcfd724efa65a3e30a4de5f704e6c97015733f6f016000000068747470733a2f2f6167656e7463617264732e736974652f346575504b384e5a474b4e574a726e35586b71775438575061744236485a347933694c4e50734e4b3974475372316b59746b2f623861366562363436313631346538372e6a736f6e01b8a6eb6461614e879938667f59385275e3342736b61d2356bc72a76ac019729d01013200000000000000000000000000000027000000736f6c616e613a457457545241425a61597136694d6665594b6f755275313636565532787161310700000065643235353139200000001909346d6de87cc976726e108dd6346c0d428a15ec8266b1dd9d6d66f9336da401e126f03a52419ad5e3611d40dcfd724efa65a3e30a4de5f704e6c97015733f6f0076cae026a2010000000000000000";
+
+    fn hex(s: &str) -> Vec<u8> { (0..s.len()).step_by(2).map(|i| u8::from_str_radix(&s[i..i + 2], 16).unwrap()).collect() }
+
+    #[test]
+    fn reads_the_real_registry_answer() {
+        let a: Option<RegistryAgent> = Cursor::new(hex(REAL)).get().unwrap(); // trailing fields left unread, as on chain
+        let a = a.expect("Some");
+        assert_eq!(a.token_id, 1565u64.to_le_bytes().to_vec());
+        assert_eq!(a.owner_account, AccountAddress(hex("e126f03a52419ad5e3611d40dcfd724efa65a3e30a4de5f704e6c97015733f6f").try_into().unwrap()));
+        assert_eq!(a.status, AgentStatus::Active);
+        assert_eq!(a.external_reference.unwrap().contract_address, ContractAddress::new(12801, 0));
+        assert_eq!(to_bytes(&TokenId::of(1565)), hex("081d06000000000000"));
+    }
 }

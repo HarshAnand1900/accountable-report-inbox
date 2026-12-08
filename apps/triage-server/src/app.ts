@@ -7,7 +7,7 @@ import { fileURLToPath } from 'node:url';
 import { effectivePolicy, FEE_RULES, policyWithFees, tierFor, type Currency, type FeeSettings, type Tier } from '../../../packages/shared/policy.ts';
 import { verifyEvmSignature } from './evm.ts';
 import { AGENT_KEY, EVM_AGENT_KEY, LIMITS, reportHash, reportProblem, signedMessage, verifyAgentSignature, type Submission } from '../../../packages/shared/submission.ts';
-import { escrowParams, type Chain } from './chain.ts';
+import { escrowKey, escrowOf, escrowParams, type Chain } from './chain.ts';
 import type { Db, Decision, ReportRow } from './db.ts';
 import type { CheckBadge, OwnerOfKey } from './registry.ts';
 import { anchorBytes, decisionMessage, depositReport, finishReport, verifyAnchor, waitFinal } from './payouts.ts';
@@ -139,7 +139,12 @@ export function createApp(deps: Deps) {
     if (!chain.escrow) return Promise.resolve(null);
     const hit = maintainers.get(projectId);
     if (hit && now() - hit.at < 60_000) return hit.account;
-    const account = chain.escrow.maintainer(projectId);
+    const v1 = chain.escrowV1;
+    const account = chain.escrow.maintainer(projectId).then(async (m) => {
+      // Escrow is one-way: a project on in v1 but not yet registered in v2 must not quietly fall back to the normal path.
+      if (!m && v1 && (await v1.maintainer(projectId))) throw new Error('escrow maintainer not yet registered in the current contract');
+      return m;
+    });
     account.catch(() => maintainers.delete(projectId));
     maintainers.set(projectId, { at: now(), account });
     return account;
@@ -318,7 +323,7 @@ export function createApp(deps: Deps) {
       a.sub.nonce,
       a.sub.expiresAt,
     );
-    if (a.escrow) db.setEscrow(id);
+    if (a.escrow) db.setEscrow(id, escrowKey(chain.escrow!.address));
     return db.report(id)!;
   }
 
@@ -436,7 +441,8 @@ export function createApp(deps: Deps) {
       const b = r.status === 'IN_QUEUE' ? await checkBadge(r.badge).catch(() => null) : undefined;
       const badgeNow = b === undefined ? undefined : b === null ? { checked: false } : { checked: true, valid: b.valid && b.ownerAccount === r.owner_account, issues: b.issues };
       const decisionMessages = r.status === 'IN_QUEUE' ? Object.fromEntries((['valid', 'junk', 'duplicate'] as const).map((d) => [d, decisionMessage(r, d)])) : undefined;
-      const escrow = r.escrow ? { deposit: txLink(r.escrow_tx), maintainer: await escrowMaintainer(r.project_id).catch(() => null) } : undefined;
+      const held = r.escrow ? escrowOf(chain, r) : undefined;
+      const escrow = r.escrow ? { contract: held?.address ?? null, deposit: txLink(r.escrow_tx), maintainer: held && held !== chain.escrow ? await held.maintainer(r.project_id).catch(() => null) : await escrowMaintainer(r.project_id).catch(() => null) } : undefined;
       return { ...r, decisionMessages, escrow, ownerRecord: record, ownerTier: tier, ownerIdentity: identityOf(r.owner_account), ownerCredential: credentialOf(r.owner_account), badgeNow, links: { payment: txLink(r.payment_tx), payout: txLink(r.payout_tx), anchor: txLink(r.anchor_tx) } };
     }));
     rows.sort((x, y) => Number(x.status !== 'IN_QUEUE') - Number(y.status !== 'IN_QUEUE') || TIER_ORDER[x.ownerTier] - TIER_ORDER[y.ownerTier] || x.created_at - y.created_at);
@@ -472,13 +478,14 @@ export function createApp(deps: Deps) {
         duplicateOf = earlier.id;
       }
       if (r.escrow) {
-        if (!onChain || !chain.escrow) return void fail(res, 400, "This report's fee is held by the escrow contract: decide it from the project's maintainer account in the Concordium Wallet, then send the transaction hash as escrowTx");
-        const d = await chain.escrow.readDecision(escrowTx);
+        const held = escrowOf(chain, r);
+        if (!onChain || !held) return void fail(res, 400, "This report's fee is held by the escrow contract: decide it from the project's maintainer account in the Concordium Wallet, then send the transaction hash as escrowTx");
+        const d = await held.readDecision(escrowTx);
         if (!d) return void fail(res, 409, 'That transaction is not a finalized decide call on the escrow contract (yet); try again in a minute');
         if (d.report !== r.id || d.decision !== decision) return void fail(res, 400, `That transaction decided report ${d.report} as ${d.decision}, not report ${r.id} as ${decision}`);
         // The contract already paid (and checked the sender is the project's maintainer): saving its hash as the payout
         // makes the payout step only confirm it. The sender is recorded as the one who decided.
-        const to = decision === 'junk' ? await chain.escrow.fund() : r.payer; // where the contract actually sent it
+        const to = decision === 'junk' ? await held.fund() : r.payer; // where the contract actually sent it
         if (db.decide(r.id, decision, to, r.owner_account, now(), { signer: d.sender, sig: null }, duplicateOf)) db.setPayoutTx(r.id, escrowTx);
       } else {
         // Optional: the maintainer signs the decision with the account that proved their Concordium ID for this project.
@@ -777,7 +784,9 @@ export function createApp(deps: Deps) {
   const depositChecks = new Set<number>();
   async function escrowRefundsPayer(r: ReportRow): Promise<boolean | null> {
     if (depositChecks.has(r.id)) return true;
-    const d = await chain.escrow!.deposit(r.id).catch(() => null);
+    const escrow = escrowOf(chain, r);
+    if (!escrow) return null;
+    const d = await escrow.deposit(r.id).catch(() => null);
     if (d === null) return null;
     const ok = !!d && d.owner === r.payer && r.payer === r.owner_account;
     if (ok) depositChecks.add(r.id);
@@ -805,7 +814,7 @@ export function createApp(deps: Deps) {
       const { verified, issue, signatureVerified } = await checkAnchor(r);
       Object.assign(decisions[i], { verified, verifyIssue: issue, signatureVerified });
       // Escrow: the inbox wrote the deposit, so show from the contract itself that it refunds the account that paid.
-      if (r.escrow_tx && chain.escrow) decisions[i].escrowRefundsPayer = await escrowRefundsPayer(r);
+      if (r.escrow_tx && escrowOf(chain, r)) decisions[i].escrowRefundsPayer = await escrowRefundsPayer(r);
       if (!trusted.includes(r.project_id)) continue;
       if (verified) onChain[r.decision as keyof typeof onChain]++;
       else if (verified === false) onChain.unverified++;

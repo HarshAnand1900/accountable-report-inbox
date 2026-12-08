@@ -50,6 +50,7 @@ export interface Chain {
   // A finalized RegisterData transaction's sender and bytes, or null if it isn't one (or isn't finalized).
   readAnchor(txHash: string): Promise<{ sender: string; data: Buffer } | null>;
   escrow?: EscrowChain; // only when ESCROW_CONTRACT is set
+  escrowV1?: EscrowChain; // ESCROW_CONTRACT_V1: the first contract, kept for reports deposited before v2 (read and decide only)
   isAccount?(account: string): boolean; // a well-formed account address (base58check); test fakes leave it out
 }
 
@@ -72,7 +73,8 @@ const DECISIONS: EscrowDecision[] = ['valid', 'junk', 'duplicate', 'expired']; /
 const u64 = (n: number) => { const b = Buffer.alloc(8); b.writeBigUInt64LE(BigInt(n)); return b; };
 const str = (s: string) => { const b = Buffer.from(s, 'utf8'); const l = Buffer.alloc(4); l.writeUInt32LE(b.length); return Buffer.concat([l, b]); };
 export const escrowParams = {
-  deposit: (report: number, project: string, owner: string) => Buffer.concat([u64(report), str(project), Buffer.from(AccountAddress.fromBase58(owner).decodedAddress)]),
+  // v2 adds the agent (CIS-8004 token id) last: the contract asks the Agent Registry that `owner` owns it and it's Active.
+  deposit: (report: number, project: string, owner: string, agent: number) => Buffer.concat([u64(report), str(project), Buffer.from(AccountAddress.fromBase58(owner).decodedAddress), u64(agent)]),
   refund: (report: number) => u64(report),
   maintainer: (project: string) => str(project),
   setMaintainer: (project: string, account: string) => Buffer.concat([str(project), Buffer.from(AccountAddress.fromBase58(account).decodedAddress)]),
@@ -89,6 +91,13 @@ export const escrowParams = {
     return b.length === 9 && DECISIONS[b[8]] ? { report: Number(b.readBigUInt64LE(0)), decision: DECISIONS[b[8]] } : null;
   },
 };
+
+export const escrowKey = (at: { index: number; subindex: number }) => `<${at.index},${at.subindex}>`;
+// The contract holding a report's fee: the one it records, or for rows from before v2 (no record) the v1 contract.
+export function escrowOf(chain: Chain, r: { escrow_at?: string | null }): EscrowChain | undefined {
+  if (!r.escrow_at) return chain.escrowV1 ?? chain.escrow;
+  return [chain.escrow, chain.escrowV1].find((e) => e && escrowKey(e.address) === r.escrow_at);
+}
 
 // The decide call in a finalized update. A decide that pays out logs Interrupted / Transferred / Resumed first and
 // its own Updated event last, so search the events instead of reading the first one.
@@ -124,7 +133,7 @@ export function paymentIn(summary: any, want: { payTo: string; amount: string; a
   return paid > 0n && paid >= BigInt(want.amount) ? { payer: String(summary?.sender), microCcd: Number(paid) } : null;
 }
 
-export function concordiumChain(opts: { host: string; port: number; sender?: string; senderKey?: string; escrow?: { index: number; subindex: number } }): Chain {
+export function concordiumChain(opts: { host: string; port: number; sender?: string; senderKey?: string; escrow?: { index: number; subindex: number }; escrowV1?: { index: number; subindex: number } }): Chain {
   const client = new ConcordiumGRPCNodeClient(opts.host, opts.port, credentials.createSsl());
 
   async function prepare(build: () => ReturnType<typeof Transaction.transfer> | ReturnType<typeof Transaction.registerData> | ReturnType<typeof Transaction.tokenUpdate> | ReturnType<typeof Transaction.updateContract>): Promise<PreparedTx> {
@@ -146,6 +155,7 @@ export function concordiumChain(opts: { host: string; port: number; sender?: str
   const escrow = opts.escrow ? escrowChain(client, opts.escrow, prepare) : undefined;
   return {
     escrow,
+    escrowV1: opts.escrowV1 ? escrowChain(client, opts.escrowV1, prepare) : undefined,
     isAccount(account) {
       try { AccountAddress.fromBase58(account); return true; } catch { return false; }
     },

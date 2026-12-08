@@ -37,6 +37,7 @@ export interface ReportRow {
   duplicate_of: number | null;    // duplicate decisions: the earlier report in the same project it repeats
   escrow: number;                 // 1: the fee goes into the escrow contract; only the maintainer's on-chain decide releases it
   escrow_tx: string | null;       // the deposit transaction into the escrow contract
+  escrow_at: string | null;       // which escrow contract, "<index,subindex>" (null: from before v2, so the v1 contract)
 }
 
 export interface OwnerRecord {
@@ -98,6 +99,7 @@ export function openDb(path: string) {
   addColumn('reports', 'duplicate_of', 'INTEGER'); // duplicate decisions: the earlier report it repeats
   addColumn('reports', 'escrow', 'INTEGER NOT NULL DEFAULT 0'); // 1: fee held by the escrow contract
   addColumn('reports', 'escrow_tx', 'TEXT');        // deposit into the escrow contract
+  addColumn('reports', 'escrow_at', 'TEXT');        // which escrow contract (null: v1)
   addColumn('projects', 'require_id','INTEGER NOT NULL DEFAULT 0'); // 1: only owners with a person-linked ID proof may submit
   addColumn('owner_identity', 'claim', "TEXT NOT NULL DEFAULT 'age'"); // what the ID proof showed: 'age' | 'doc'               // JSON {New, Trusted, Proven} in CCD; null = default policy
 
@@ -161,7 +163,7 @@ export function openDb(path: string) {
     unfinished: db.prepare("SELECT id FROM reports WHERE status IN ('DECIDED', 'PAID_OUT')"),
     decide: db.prepare("UPDATE reports SET status = 'DECIDED', decision = ?, payout_to = ?, decided_at = ?, decision_signer = ?, decision_sig = ?, duplicate_of = ? WHERE id = ? AND status = 'IN_QUEUE'"),
     setPayoutTx: db.prepare('UPDATE reports SET payout_tx = ? WHERE id = ?'),
-    setEscrow: db.prepare('UPDATE reports SET escrow = 1 WHERE id = ?'),
+    setEscrow: db.prepare('UPDATE reports SET escrow = 1, escrow_at = ? WHERE id = ?'),
     setEscrowOff: db.prepare('UPDATE reports SET escrow = 0 WHERE id = ?'),
     setEscrowTx: db.prepare('UPDATE reports SET escrow_tx = ? WHERE id = ?'),
     openEscrow: db.prepare("SELECT id FROM reports WHERE escrow = 1 AND status = 'IN_QUEUE'"),
@@ -272,7 +274,7 @@ export function openDb(path: string) {
       });
     },
     setPayoutTx: (id: number, txHash: string) => s.setPayoutTx.run(txHash, id),
-    setEscrow: (id: number) => s.setEscrow.run(id),
+    setEscrow: (id: number, at: string) => s.setEscrow.run(at, id),
     setEscrowOff: (id: number) => s.setEscrowOff.run(id),
     setEscrowTx: (id: number, txHash: string) => s.setEscrowTx.run(txHash, id),
     openEscrowIds: () => (s.openEscrow.all() as { id: number }[]).map((r) => r.id),
