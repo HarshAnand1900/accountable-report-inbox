@@ -355,6 +355,19 @@ now covers both. [Their public record](https://accountable-inbox.duckdns.org/own
 | Maintainer marks it **valid** → 100 CCD refund | [`80f0ff4a…`](https://ccdexplorer.io/testnet/transaction/80f0ff4a2a60875c46dbd730164b2b0309cfdda4f503d3dcfcaa6d5133e844ee) |
 | Decision anchored (RegisterData) | [`b13a48f7…`](https://ccdexplorer.io/testnet/transaction/b13a48f74e68be2c6041dcc3850a22e16147bde6159d9467a11e377da8493c0e) |
 
+The same builder then attacked the escrow path (reports 27 and 32): every contract negative they simulated was refused
+(double decide, verdict flip, non-maintainer decide, non-operator deposit, unknown agent, owner mismatch, zero amount,
+duplicate deposit). They found three gaps in our checks, all fixed: `?verify=1` now reads the contract (amount, settlement,
+decider → `escrowPayoutVerified`), an early `refund_expired` is recorded instead of blocking the decision, and a refused
+deposit is shown and read back by the SDK. Report 32 after the fixes: every check `true` on
+[their record](https://accountable-inbox.duckdns.org/owners/3rNpVQmdd3LPC7gTtwVbYsfyrNdewHeDiFaPkEsWxJU1hNczat/record?verify=1).
+
+| Step (report 32, escrow) | Transaction |
+|---|---|
+| 100 CCD deposited into `<13325,0>` | [`9712e606…`](https://ccdexplorer.io/testnet/transaction/9712e606e455ba87c021963f600b422dfdf43ed30be19ff87c89888141f36286) |
+| Maintainer's wallet `decide` (valid) → the contract refunds 100 CCD | [`4d8b7757…`](https://ccdexplorer.io/testnet/transaction/4d8b77572fb7a31462e621892377c57676a4da4a1c2c0f76bf90598ca5db14e1) |
+| Decision anchored (RegisterData) | [`4857acfb…`](https://ccdexplorer.io/testnet/transaction/4857acfb97885a32fc9ea38d8d35ad73f5d63d738863d81a948a1f8f9fcd12f9) |
+
 **An AI agent does the whole flow:** Claude, with only the inbox's MCP tools and the GitHub CLI, forked a repo, fixed
 a bug, opened [PR #4](https://github.com/HarshAnand1900/demo-lib/pull/4) as an outsider, and vouched for it. The
 project's bot labelled the PR, and the maintainer's decision was posted back.
