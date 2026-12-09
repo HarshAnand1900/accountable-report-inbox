@@ -78,6 +78,12 @@ export function signedMessage(s: Submission): string {
   return JSON.stringify(['accountable-report-inbox/v1', s.projectId, s.ownerAccount, s.badge, reportHash(s.report), s.nonce, s.expiresAt]);
 }
 
+// A dispute: the report's owner says "this Junk was wrong" with a RegisterData transaction from their own account.
+// It changes no money and no reputation; it is a public mark on the maintainer's side of the record (no arbiter).
+export const DISPUTE_WINDOW_MS = 14 * 24 * 60 * 60_000; // after the Junk decision
+export const disputeBytes = (reportId: number, projectId: string) =>
+  Buffer.from('ARI' + JSON.stringify({ v: 1, x: 'dispute', r: reportId, p: projectId }), 'utf8');
+
 export function sha256(text: string): string {
   return createHash('sha256').update(text).digest('hex');
 }

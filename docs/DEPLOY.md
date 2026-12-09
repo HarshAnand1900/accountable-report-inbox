@@ -248,6 +248,16 @@ node --env-file=.env apps/triage-server/src/deploy-escrow.ts maintainer demo
 sudo systemctl restart report-inbox
 ```
 
+**Mainnet:** the same command with `CCD_NET=mainnet` uses the mainnet node, the mainnet Agent Registry `<10082,0>`
+(CIS-8004, same module as testnet's `<12802,0>`) and mainnet explorer links. Use a separate env file with a mainnet
+operator account, its key and a different `KEEP_ACCOUNT`; deploying the committed `release/v2/module.wasm.v1` gives the
+same module reference as testnet (`78301fbd…`), source link included. A module deploy plus init is roughly 6,000
+energy (about €0.12 at €0.00002 per energy).
+
+```bash
+node --env-file=.env.mainnet apps/triage-server/src/deploy-escrow.ts deploy contracts/escrow/release/v2/module.wasm.v1
+```
+
 - The junk fund is `KEEP_ACCOUNT` at deploy time, fixed in the contract forever.
 - The maintainer decides from the dashboard: Valid / Junk / Duplicate open the Concordium Wallet with a `decide`
   transaction (a little gas, paid by the maintainer). Register the account that proved the project's maintainer ID.

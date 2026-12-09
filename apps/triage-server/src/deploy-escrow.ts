@@ -29,12 +29,17 @@ import { readFileSync } from 'node:fs';
 const REFUND_AFTER_MS = 30 * 24 * 60 * 60_000 - 60 * 60_000; // 30 days, minus an hour so the inbox's own 30-day refund never comes too early
 
 const [cmd, a, b] = process.argv.slice(2);
-const { PAY_TO_ACCOUNT, TRIAGE_PRIVATE_KEY, KEEP_ACCOUNT, ESCROW_CONTRACT, ESCROW_CONTRACT_V1, REGISTRY_CONTRACT = '<12802,0>' } = process.env;
+// CCD_NET=mainnet switches the node, the registry default (mainnet CIS-8004 <10082,0>, read from the registry MCP's
+// contract_info) and the explorer links, like server.ts.
+const MAINNET = process.env.CCD_NET === 'mainnet';
+if (process.env.CCD_NET && !['testnet', 'mainnet'].includes(process.env.CCD_NET)) throw new Error("CCD_NET must be 'testnet' or 'mainnet'");
+const { PAY_TO_ACCOUNT, TRIAGE_PRIVATE_KEY, KEEP_ACCOUNT, ESCROW_CONTRACT, ESCROW_CONTRACT_V1, REGISTRY_CONTRACT = MAINNET ? '<10082,0>' : '<12802,0>' } = process.env;
 if (!PAY_TO_ACCOUNT || !TRIAGE_PRIVATE_KEY) throw new Error('PAY_TO_ACCOUNT and TRIAGE_PRIVATE_KEY must be set');
-const client = new ConcordiumGRPCNodeClient(process.env.CCD_GRPC_HOST || 'grpc.testnet.concordium.com', Number(process.env.CCD_GRPC_PORT || 20000), credentials.createSsl());
+const client = new ConcordiumGRPCNodeClient(process.env.CCD_GRPC_HOST || (MAINNET ? 'grpc.mainnet.concordium.software' : 'grpc.testnet.concordium.com'), Number(process.env.CCD_GRPC_PORT || 20000), credentials.createSsl());
 const sender = AccountAddress.fromBase58(PAY_TO_ACCOUNT);
 const signer = buildBasicAccountSigner(TRIAGE_PRIVATE_KEY);
-const link = (h: string) => `https://ccdexplorer.io/testnet/transaction/${h}`;
+const link = (h: string) => `https://ccdexplorer.io/${MAINNET ? 'mainnet' : 'testnet'}/transaction/${h}`;
+console.log(`Network: ${MAINNET ? 'MAINNET (real CCD)' : 'testnet'}, sender ${PAY_TO_ACCOUNT}`);
 const contractAt = (s?: string) => {
   const m = s?.match(/^<?(\d+),\s*(\d+)>?$/);
   return m ? ContractAddress.create(Number(m[1]), Number(m[2])) : undefined;
@@ -70,6 +75,7 @@ if (cmd === 'deploy') {
   const { index, subindex } = s.contractInitialized.address;
   console.log(`Escrow created: ${link(s.hash)}`);
   console.log(`Put this in .env: ESCROW_CONTRACT=<${index},${subindex}>`);
+  console.log(`Module ${moduleRef.moduleRef} (same bytes as testnet if it starts 78301fbd), registry ${REGISTRY_CONTRACT}`);
 } else if (cmd === 'maintainer') {
   const at = contractAt(ESCROW_CONTRACT);
   if (!at || !a) throw new Error('Usage: deploy-escrow.ts maintainer <project id> [maintainer account] (with ESCROW_CONTRACT in .env)');

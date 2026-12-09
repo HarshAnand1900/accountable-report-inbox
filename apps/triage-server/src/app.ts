@@ -6,7 +6,7 @@ import { execFileSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 import { effectivePolicy, FEE_RULES, policyWithFees, tierFor, type Currency, type FeeSettings, type Tier } from '../../../packages/shared/policy.ts';
 import { verifyEvmSignature } from './evm.ts';
-import { AGENT_KEY, EVM_AGENT_KEY, LIMITS, reportHash, reportProblem, signedMessage, verifyAgentSignature, type Submission } from '../../../packages/shared/submission.ts';
+import { AGENT_KEY, DISPUTE_WINDOW_MS, EVM_AGENT_KEY, LIMITS, disputeBytes, reportHash, reportProblem, signedMessage, verifyAgentSignature, type Submission } from '../../../packages/shared/submission.ts';
 import { escrowKey, escrowOf, escrowParams, type Chain } from './chain.ts';
 import type { Db, Decision, ReportRow } from './db.ts';
 import type { CheckBadge, OwnerOfKey } from './registry.ts';
@@ -440,8 +440,11 @@ export function createApp(deps: Deps) {
       const badgeNow = b === undefined ? undefined : b === null ? { checked: false } : { checked: true, valid: b.valid && b.ownerAccount === r.owner_account, issues: b.issues };
       const decisionMessages = r.status === 'IN_QUEUE' ? Object.fromEntries((['valid', 'junk', 'duplicate'] as const).map((d) => [d, decisionMessage(r, d)])) : undefined;
       const held = r.escrow ? escrowOf(chain, r) : undefined;
-      const escrow = r.escrow ? { contract: held?.address ?? null, deposit: txLink(r.escrow_tx), maintainer: held && held !== chain.escrow ? await held.maintainer(r.project_id).catch(() => null) : await escrowMaintainer(r.project_id).catch(() => null) } : undefined;
-      return { ...r, decisionMessages, escrow, ownerRecord: record, ownerTier: tier, ownerIdentity: identityOf(r.owner_account), ownerCredential: credentialOf(r.owner_account), badgeNow, links: { payment: txLink(r.payment_tx), payout: txLink(r.payout_tx), anchor: txLink(r.anchor_tx) } };
+      // settled: the contract already decided this open report (a decide tx that never reached us): the dashboard asks for
+      // that tx instead of sending a second decide, which would only fail and burn gas.
+      const settled = r.status === 'IN_QUEUE' && held && r.escrow_tx ? (await held.deposit(r.id).catch(() => undefined))?.settled ?? null : null;
+      const escrow = r.escrow ? { contract: held?.address ?? null, deposit: txLink(r.escrow_tx), settled, maintainer: held && held !== chain.escrow ? await held.maintainer(r.project_id).catch(() => null) : await escrowMaintainer(r.project_id).catch(() => null) } : undefined;
+      return { ...r, decisionMessages, escrow, ownerRecord: record, ownerTier: tier, ownerIdentity: identityOf(r.owner_account), ownerCredential: credentialOf(r.owner_account), badgeNow, links: { payment: txLink(r.payment_tx), payout: txLink(r.payout_tx), anchor: txLink(r.anchor_tx), dispute: txLink(r.dispute_tx ?? null) } };
     }));
     rows.sort((x, y) => Number(x.status !== 'IN_QUEUE') - Number(y.status !== 'IN_QUEUE') || TIER_ORDER[x.ownerTier] - TIER_ORDER[y.ownerTier] || x.created_at - y.created_at);
     res.json({ reports: rows });
@@ -490,7 +493,11 @@ export function createApp(deps: Deps) {
         }
         const d = await held.readDecision(escrowTx);
         if (!d) {
-          if ((await Promise.resolve().then(() => chain.txState(escrowTx)).catch(() => null)) === 'failed') return void fail(res, 400, 'That transaction failed on chain; nothing was decided');
+          const state = await Promise.resolve().then(() => chain.txState(escrowTx)).catch(() => null);
+          // A second decide fails on chain once an earlier one settled the report: point at the earlier one, or the
+          // report sits in the queue forever (the hourly job waits for that decide tx).
+          if (state === 'failed') return void fail(res, 400, dep?.settled ? `That transaction failed: the contract already settled this report as ${dep.settled} with an earlier decide. Hand in that earlier transaction (in your wallet's history) as escrowTx` : 'That transaction failed on chain; nothing was decided');
+          if (state === 'finalized') return void fail(res, 400, "That transaction is not a decide call for this report on its escrow contract");
           return void fail(res, 409, 'That transaction is not a finalized decide call on the escrow contract (yet); try again in a minute');
         }
         if (d.report !== r.id || d.decision !== decision) return void fail(res, 400, `That transaction decided report ${d.report} as ${d.decision}, not report ${r.id} as ${decision}`);
@@ -527,6 +534,27 @@ export function createApp(deps: Deps) {
     } catch (e) {
       fail(res, 502, `Decision saved, but a transaction failed: ${(e as Error).message}. Call again to retry.`);
     }
+  });
+
+  // Dispute: the owner disagrees with a Junk. They send RegisterData `disputeBytes(report, project)` from the report's
+  // owner account, then hand in the tx here. Nothing changes hands; the project's dispute count is public (/stats).
+  // Anyone may hand it in (the chain says who sent it); no login.
+  app.post('/reports/:id/dispute', async (req, res) => {
+    if (tooMany(req)) return void fail(res, 429, 'Too many requests from this address; wait a minute');
+    const r = db.report(Number(req.params.id));
+    const tx = req.body?.tx;
+    if (typeof tx !== 'string' || !/^[0-9a-f]{64}$/.test(tx)) return void fail(res, 400, 'tx (64-char hex hash) is required');
+    if (!r || r.decision !== 'junk') return void fail(res, 404, 'No report decided Junk with that id');
+    if (r.dispute_tx === tx) return void res.json({ report: r.id, dispute: txLink(tx) }); // safe retry
+    if (r.dispute_tx) return void fail(res, 409, 'This report is already disputed', { dispute: txLink(r.dispute_tx) });
+    let onChain;
+    try { onChain = await chain.readAnchor(tx); } catch { return void fail(res, 503, 'The chain did not answer; try again in a minute'); }
+    if (!onChain) return void fail(res, 409, 'That transaction is not a finalized RegisterData (yet); try again in a minute');
+    if (onChain.sender !== r.owner_account) return void fail(res, 403, "Only the report's owner account can dispute it");
+    if (!onChain.data.equals(disputeBytes(r.id, r.project_id))) return void fail(res, 400, `The data must be the dispute record for report ${r.id}`);
+    if (now() - (r.decided_at ?? 0) > DISPUTE_WINDOW_MS) return void fail(res, 409, 'Disputes are open for 14 days after the Junk decision');
+    db.setDispute(r.id, tx, now());
+    res.json({ report: r.id, dispute: txLink(tx) });
   });
 
   // Auto-refund: reports with no decision after 30 days get their fee back. Also runs hourly from server.ts.
@@ -842,6 +870,7 @@ export function createApp(deps: Deps) {
       escrowDeposit: r.escrow ? txLink(r.escrow_tx) : null,
       escrowStatus: r.escrow ? (r.escrow_tx ? 'deposited' : 'pending') : r.escrow_tx ? 'failed: the contract refused the deposit, so the inbox holds this fee' : null,
       ...(!r.escrow && r.escrow_tx ? { escrowDepositFailed: txLink(r.escrow_tx) } : {}),
+      ...(r.dispute_tx ? { disputed: txLink(r.dispute_tx) } : {}), // the owner disputed this Junk on chain
     }));
     if (req.query.verify !== '1') return void res.json({ ownerAccount: account, identity: identityOf(account), credential: credentialOf(account), ...record, tier, earnedTier, idNeeded, nextFeeCcd: fee, trustedProjects: trusted, decisions });
 
@@ -862,6 +891,11 @@ export function createApp(deps: Deps) {
         else if (verified === true && parts.includes(null) && r.status === 'ANCHORED') { verified = null; issue = 'Escrow: the node did not answer for the contract (not a mismatch)'; }
       }
       Object.assign(decisions[i], { verified, verifyIssue: issue, signatureVerified });
+      // A dispute: the owner's own RegisterData, re-read (sender and bytes). Null: the node didn't answer.
+      if (r.dispute_tx) {
+        const d = await chain.readAnchor(r.dispute_tx).catch(() => undefined);
+        decisions[i].disputeVerified = d === undefined ? null : !!d && d.sender === r.owner_account && d.data.equals(disputeBytes(r.id, r.project_id));
+      }
       if (!trusted.includes(r.project_id)) continue;
       if (verified) onChain[r.decision as keyof typeof onChain]++;
       else if (verified === false) onChain.unverified++;
@@ -871,7 +905,7 @@ export function createApp(deps: Deps) {
 
   // Public stats for a project, so a maintainer's junk rate is visible too.
   function statsOf(projectId: string) {
-    const counts: Record<string, number> = { open: 0, valid: 0, junk: 0, duplicate: 0, expired: 0, junkFromBlocked: 0 };
+    const counts: Record<string, number> = { open: 0, valid: 0, junk: 0, duplicate: 0, expired: 0, junkFromBlocked: 0, disputed: 0, disputedFromBlocked: 0 };
     // Junk given to an owner the trusted record blocks is spam handled, not a greedy maintainer, so the junk rate agents
     // judge inboxes by leaves it out (else a spam wave makes a good inbox look like a bait inbox). Only trusted
     // projects' decisions can block someone there, so an untrusted bait inbox can't use this to clean its own rate.
@@ -883,6 +917,9 @@ export function createApp(deps: Deps) {
     for (const r of db.projectReports(projectId)) {
       counts[r.decision ?? 'open']++;
       if (r.decision === 'junk' && isBlocked(r.owner_account)) counts.junkFromBlocked++;
+      // Owners who said this project's Junk was wrong, on chain. A blocked spammer disputing all their junk is not a
+      // signal against the maintainer (same reason as junkFromBlocked), so those are counted apart.
+      if (r.dispute_tx) counts[isBlocked(r.owner_account) ? 'disputedFromBlocked' : 'disputed']++;
     }
     const decided = counts.valid + counts.junk + counts.duplicate - counts.junkFromBlocked;
     return { project: projectId, ...counts, junkRate: decided ? (counts.junk - counts.junkFromBlocked) / decided : null, fees: feesOf(policyFor(projectId)), currency: assetOf(projectId), maintainerId: maintainerIdOf(projectId), requireId: !!db.project(projectId)?.require_id, requireSigned: !!db.project(projectId)?.require_signed };

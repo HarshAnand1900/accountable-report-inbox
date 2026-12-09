@@ -497,7 +497,7 @@ async function run() {
     const decidedOk = stats.valid + stats.junk + stats.duplicate - stats.junkFromBlocked;
     const expected = decidedOk ? (stats.junk - stats.junkFromBlocked) / decidedOk : null;
     results.push(row(expected === null ? stats.junkRate === null : Math.abs(stats.junkRate - expected) < 1e-9,
-      `The demo inbox's public junk rate: ${stats.junkRate === null ? 'none yet' : Math.round(stats.junkRate * 100) + '%'}`,
+      `The demo inbox's public junk rate: ${stats.junkRate === null ? 'none yet' : Math.round(stats.junkRate * 100) + '%'} (junk given to blocked owners excluded${stats.junkFromBlocked ? `: ${stats.junkFromBlocked} of ${stats.junk}` : ''})`,
       `${stats.junk} junk decisions, ${stats.junkFromBlocked} of them for owners now blocked, which don't count. So a spam wave can't make an honest inbox look like a bait inbox that agents avoid.`));
     row(null, 'What these checks can\'t show without your own keys', 'The badge check (403 for an unbadged agent or someone else\'s badge) runs after the signature, so it needs a signed account. Step 2 runs it with our demo agent; the tests cover the 403.');
 

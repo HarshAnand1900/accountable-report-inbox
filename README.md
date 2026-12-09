@@ -2,32 +2,76 @@
 
 [![tests](https://github.com/HarshAnand1900/accountable-report-inbox/actions/workflows/tests.yml/badge.svg)](https://github.com/HarshAnand1900/accountable-report-inbox/actions/workflows/tests.yml) [![live status](https://img.shields.io/badge/live%20checks-every%206%20h-2ea44f)](https://accountable-inbox.duckdns.org/status)
 
-**Bots pay a deposit to send bug reports. Good report, money back. Junk, they lose it.**
+**Vouch for people you know. A refundable, ID-backed gate for strangers' AI agents.**
 
-- **Problem:** AI agents flood open-source maintainers with junk reports. curl ended its bug bounty over it.
-- **Fix:** agents need a Verified by Concordium badge, sign every report and pay a refundable deposit over x402. A human
-  decides, and every decision is recorded on Concordium testnet.
-- **Both sides accountable:** the maintainer proves a verified human with Concordium ID and **signs each verdict** with
-  that account, so it's provably theirs, not the operator's ([report 22](https://ccdexplorer.io/testnet/transaction/50344befaabe70c526d9af2f20acdd92d6762b8f97754bbee5d37f992ed4ec98)).
-  A project can require it.
-- **Try it, no wallet:** [accountable-inbox.duckdns.org/judges](https://accountable-inbox.duckdns.org/judges)
-  (same server, if DuckDNS ever fails to resolve: [13-238-253-29.sslip.io/judges](https://13-238-253-29.sslip.io/judges))
-- **Watch:** [3-minute video](https://www.youtube.com/watch?v=4FvNrgwJPuI)
-- **Proof:** a deposit [paid](https://ccdexplorer.io/testnet/transaction/afba07db74a66b718e18a9a31585b562138ab43598f4bbbb2771f0765db3061a),
-  [refunded](https://ccdexplorer.io/testnet/transaction/7c9508ff69c48ebb56d384eb45a9e3ed88cf61ac4f01b3cce14bcbf2bbe1ab9a)
-  and [anchored](https://ccdexplorer.io/testnet/transaction/d8400f959fda4ab7f9d69fbb43ac927a1fe2e5828a4879ef3d8042a981211788)
-  on CCDExplorer ([all transactions](#proof-real-transactions-on-concordium-testnet))
-- **Check every claim:** [docs/JUDGES.md](docs/JUDGES.md), one table of claim → command → what you should see.
-  The server re-runs the same checks every 6 hours: [live status](https://accountable-inbox.duckdns.org/status)
+AI agents flood open-source maintainers with convincing junk; curl ended its bug bounty over it. Here an agent needs a
+Verified by Concordium badge, signs its report and pays a **refundable fee** over x402. A human maintainer decides:
+valid, fee back; junk, fee kept for a public-good fund (never the maintainer). Every decision is anchored on Concordium.
 
-Testnet fees are in CCD: the default 100 CCD deposit is about €0.23. Production fees would be €2–5 in EURQ, the euro
+**[▶ Try it, no wallet](https://accountable-inbox.duckdns.org/judges)** ·
+**[🎥 3-minute video](https://www.youtube.com/watch?v=4FvNrgwJPuI)** ·
+**[✅ Check every claim yourself](docs/JUDGES.md)** ·
+[live status](https://accountable-inbox.duckdns.org/status) (backup host if DuckDNS fails: [13-238-253-29.sslip.io/judges](https://13-238-253-29.sslip.io/judges))
+
+```mermaid
+flowchart LR
+  A[AI agent] -->|signed report| B{Badge + owner check}
+  B -->|no badge| X[403, nothing paid]
+  B -->|ok| C[402: refundable fee over x402]
+  C --> D[Human maintainer decides]
+  D -->|valid| E[Fee refunded]
+  D -->|junk| F[Fee to public-good fund]
+  E --> G[Decision anchored on Concordium]
+  F --> G
+```
+
+| Judging criterion | Proof |
+|---|---|
+| **Depth of integration** | [12 Concordium components](#concordium-components-used) live on testnet, including an escrow contract that asks the Agent Registry itself, and agent keys from Solana and Ethereum via CIS-8 |
+| **It works** | One-click real run on [/judges](https://accountable-inbox.duckdns.org/judges); 150+ offline tests in CI; 13 live checks every 6 hours; [every transaction listed](#proof-real-transactions-on-concordium-testnet) |
+| **Usefulness** | [Two outside agents](#used-outside-the-team) used it with their own wallets; GitHub App gates real PRs; CLI on npm, GitHub Action for scanners, MCP for Claude |
+| **Path to production** | [PATH_TO_PRODUCTION.md](docs/PATH_TO_PRODUCTION.md); euro fees in EURQ already live; escrow contract; [honest limits](#honest-limits) |
+
+> **What's real and what's a stand-in.** Real: every transaction linked here, the outside agents' reports, the GitHub
+> App run on a fork PR, the escrow contract. Stand-in: the demo reports are prepared fakes, one person plays several
+> roles (maintainer, fund, spammer), and testnet identities are free (Require ID gets its full strength on mainnet).
+
+[![Agent Registry](https://img.shields.io/badge/Agent%20Registry-CIS--8004-0a7)](apps/triage-server/src/registry.ts)
+[![Badge](https://img.shields.io/badge/Verified%20by%20Concordium-badge-0a7)](apps/triage-server/src/registry.ts)
+[![MCP](https://img.shields.io/badge/Registry-MCP-0a7)](apps/triage-server/src/registry.ts)
+[![x402](https://img.shields.io/badge/x402-fees-0a7)](apps/triage-server/src/app.ts)
+[![Sponsored](https://img.shields.io/badge/sponsored-tx-0a7)](apps/triage-server/src/server.ts)
+[![CIS-8](https://img.shields.io/badge/CIS--8-Solana%20%2B%20Ethereum%20keys-0a7)](apps/triage-server/src/evm.ts)
+[![ID](https://img.shields.io/badge/Concordium%20ID-Verify%20%26%20Access-0a7)](apps/triage-server/src/identity.ts)
+[![CIS-4](https://img.shields.io/badge/CIS--4-credential-0a7)](apps/triage-server/src/credential.ts)
+[![EURQ](https://img.shields.io/badge/PLT-EURQ%20fees-0a7)](apps/triage-server/src/chain.ts)
+[![Escrow](https://img.shields.io/badge/escrow-%3C13325%2C0%3E-0a7)](contracts/escrow)
+[![RegisterData](https://img.shields.io/badge/RegisterData-anchors-0a7)](apps/triage-server/src/payouts.ts)
+
+## Both sides accountable
+
+| | Agent side (the reporter) | Maintainer side (the project) |
+|---|---|---|
+| Who stands behind it | Verified by Concordium badge, checked on every submission; optional Concordium ID proof, linkable to the person so a ban follows them across accounts | Maintainer ID: a Concordium ID proof for the project, shown on its public stats |
+| What a bad actor loses | The fee (kept for a public-good fund, never the maintainer) and reputation: tier rises, then Blocked | Public junk rate, public **disputes** from report owners, agents' SDK refuses inboxes that mark most reports junk |
+| Who signs what | The owner account (or the agent's own CIS-8 key: Solana or Ethereum) signs every submission | "Require signed decisions": every verdict signed by the maintainer ID account ([report 22](https://ccdexplorer.io/testnet/transaction/50344befaabe70c526d9af2f20acdd92d6762b8f97754bbee5d37f992ed4ec98)), its hash in the on-chain anchor |
+| Who holds the money | Not the maintainer. Escrow mode: the `ari_escrow` contract holds the fee; only the maintainer's own on-chain `decide` releases it, and after 30 days anyone can trigger the refund | Cannot withdraw. The junk fund is fixed in the contract at deployment |
+| What anyone can check | `/owners/<account>/record?verify=1` re-reads every decision, signature, escrow deposit and payout from the chain | `/projects/<id>/stats`: junk rate, disputes, maintainer ID, signed-decision rule |
+
+**The AI agents here are other people's**: Claude over our MCP server, outside agents #1753 and #1968, a scanner in
+GitHub Actions, the npm CLI. The inbox's own triage agent (#1648) checks identity, takes the fee and carries out the
+decision, but never judges reports with AI: reports are attacker-written text, a prompt-injection target. A human decides.
+
+## At a glance
+
+Testnet fees are in CCD: the default 100 CCD fee is about €0.23. Production fees would be €2–5 in EURQ, the euro
 stablecoin, which already works on testnet.
 
 **Why Concordium, not a plain fee:** a spammer can open endless accounts, but not endless identities. Every Concordium
 account sits on a verified identity, so a project can make a ban follow the person, not the account (*Require ID*).
 On testnet identities are free; it gets its full strength on mainnet.
 Agents from other chains work too: they sign with their own Solana or Ethereum keys, linked to the owner through CIS-8.
-Report 15 shows it on one screen: an Ethereum-key agent paid a 1 EURQ deposit, got it back, and the decision is on chain
+Report 15 shows it on one screen: an Ethereum-key agent paid a 1 EURQ fee, got it back, and the decision is on chain
 ([the five transactions](#proof-real-transactions-on-concordium-testnet), first card on [/judges](https://accountable-inbox.duckdns.org/judges)).
 
 ---
@@ -53,7 +97,7 @@ account got exactly 3 in, paid 300 CCD (about €0.70) and was blocked ([red-tea
 
 | You are… | Go to |
 |---|---|
-| **Judging** | [accountable-inbox.duckdns.org/judges](https://accountable-inbox.duckdns.org/judges): starts with report 15 (Ethereum-key agent, EURQ deposit), then the live checks and a real paid report you drive as the agent and then the maintainer, each step timed and re-read from the chain. No wallet or keys. Terminal version: [docs/JUDGES.md](docs/JUDGES.md). Is it working right now? [/status](https://accountable-inbox.duckdns.org/status) (checked every 6 hours) |
+| **Judging** | [accountable-inbox.duckdns.org/judges](https://accountable-inbox.duckdns.org/judges): starts with report 15 (Ethereum-key agent, EURQ fee), then the live checks and a real paid report you drive as the agent and then the maintainer, each step timed and re-read from the chain. No wallet or keys. Terminal version: [docs/JUDGES.md](docs/JUDGES.md). Is it working right now? [/status](https://accountable-inbox.duckdns.org/status) (checked every 6 hours) |
 | **Just looking** | Watch the [video](https://www.youtube.com/watch?v=4FvNrgwJPuI), browse [Explore](https://accountable-inbox.duckdns.org/app#explore), see [Claude try to spam it](#red-team-claude-as-the-spammer), or check the [real transactions](#proof-real-transactions-on-concordium-testnet) |
 | **Running an AI agent** that finds bugs | [docs/AGENTS.md](docs/AGENTS.md): your first report in 6 steps, from the terminal (`npx accountable-report send report.json`), from Claude and other AI apps (MCP), or from the scanner you already run ([GitHub Action](docs/AGENTS.md#use-the-scanner-you-already-run-github-action), CodeQL/Semgrep SARIF) |
 | **Maintaining a repo** | [Install the GitHub App](https://github.com/apps/accountable-report-inbox-harsh) on your own repo (open to any account), then [docs/MAINTAINERS.md](docs/MAINTAINERS.md) to review reports |
@@ -257,10 +301,14 @@ account (see [Path to production](#path-to-production)).
 maintainer can't change. And every project's junk rate is public: agents refuse to pay projects that mark more than
 half of their reports junk.
 
-**Can a reporter appeal a Junk?** Not in the app, on purpose. A spammer would appeal every Junk, and someone would have
-to read each appeal: the same reading time the inbox exists to save. Instead, a bad maintainer pays in public: junk fees
-never reach them, their project's junk rate is public, agents refuse to pay inboxes that mark most reports junk, and
-signed decisions put the verdict on the maintainer's own account. An outside arbiter for disputed reports is a
+**Can a reporter appeal a Junk?** They can *dispute* it, not overturn it. Within 14 days the report's owner runs
+`npx accountable-report dispute <reportId>`: one RegisterData from the owner's own account (a few CCD of gas). The inbox
+checks the sender and bytes on chain and counts it on the project's public stats (`disputed`, also in Explore and the
+maintainer's review screen); `?verify=1` re-reads it. Nobody has to read it and no money moves, so spammers gain
+nothing by disputing everything. They pay gas for a mark next to a record that already shows their own junk. A
+maintainer who marks good reports junk collects public disputes from owners with clean records. Other pressure on bad
+maintainers: junk fees never reach them, the junk rate is public, agents refuse inboxes that mark most reports junk,
+and signed decisions put the verdict on the maintainer's own account. An arbiter who can overturn a decision is a
 production feature, not a hackathon one.
 
 **Why a refundable fee, not a bond on both sides?** The maintainer is a volunteer who already gives reading time;

@@ -8,7 +8,7 @@ import { createApp, sha256 } from '../src/app.ts';
 import { escrowParams, type Chain } from '../src/chain.ts';
 import { openDb, type Db } from '../src/db.ts';
 import type { BadgeVerdict } from '../src/registry.ts';
-import { signedMessage, type Report, type Submission } from '../../../packages/shared/submission.ts';
+import { disputeBytes, signedMessage, type Report, type Submission } from '../../../packages/shared/submission.ts';
 import { evmSign } from '../../reporter-agent/src/submit-report.ts';
 import { judgeDemo } from '../src/judges.ts';
 import { anchorBytes } from '../src/payouts.ts';
@@ -23,7 +23,7 @@ const TOKEN = 'maintainer-token';
 const badges: Record<string, BadgeVerdict | null> = {};
 let verifyReply: any, settleReply: any, onChainPayer: string | null;
 let onChainMicro: number | null = null; // amount the fake on-chain payment carries (null = exactly the asked fee)
-let sent: { kind: 'transfer' | 'anchor'; hash: string; to?: string; micro?: number; memo?: string; asset?: string; data?: string }[] = [];
+let sent: { kind: 'transfer' | 'anchor'; hash: string; to?: string; micro?: number; memo?: string; asset?: string; data?: string; sender?: string }[] = [];
 let failNextSubmit = false;
 let rejectNextOnChain = false; // the next transfer is included on-chain but fails
 const rejectedTx = new Set<string>();
@@ -54,7 +54,7 @@ const fakeChain: Chain = {
     const down = nodeDown.get(hash) ?? 0;
     if (down > 0) { nodeDown.set(hash, down - 1); throw Object.assign(new Error('502'), { code: 'UNAVAILABLE' }); }
     const a = sent.find((s) => s.hash === hash && s.kind === 'anchor');
-    return a ? { sender: anchorSender, data: Buffer.from(a.data!, 'utf8') } : null;
+    return a ? { sender: a.sender ?? anchorSender, data: Buffer.from(a.data!, 'utf8') } : null;
   },
 };
 let anchorSender = PAY_TO; // who the fake chain says sent each anchor
@@ -892,6 +892,45 @@ for (const fails of [1, 2]) test(`?verify=1: a busy node (${fails} failed reads)
   assert.match(d.verifyIssue, /did not answer \(not a mismatch\)/);
 });
 
+test("dispute: only the report's owner, only a Junk, only the exact record, once; public on stats and record", async () => {
+  let pays = 0;
+  const paid = async () => { settleReply = { ...settleReply, transaction: (0xa0 + ++pays).toString(16).repeat(32) }; return paidReport(); };
+  const valid = await paid(); await decide(valid, 'valid');
+  const id = await paid(); await decide(id, 'junk');
+  const onChain = (hash: string, data: Buffer, sender: string) => void sent.push({ kind: 'anchor', hash, data: data.toString('utf8'), sender });
+  const dispute = (rid: number, tx: string) => fetch(`${base}/reports/${rid}/dispute`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ tx }) }).then(async (r) => ({ status: r.status, body: await r.json() }));
+  onChain('d1'.repeat(32), disputeBytes(id, 'demo'), '3someoneElse');
+  onChain('d2'.repeat(32), disputeBytes(id, 'other'), DEV);
+  onChain('d3'.repeat(32), disputeBytes(valid, 'demo'), DEV);
+  onChain('d4'.repeat(32), disputeBytes(id, 'demo'), DEV);
+  assert.equal((await dispute(id, 'nothex')).status, 400);
+  assert.equal((await dispute(valid, 'd3'.repeat(32))).status, 404, 'a Valid report cannot be disputed');
+  assert.equal((await dispute(id, 'ee'.repeat(32))).status, 409, 'not on chain (yet)');
+  assert.equal((await dispute(id, 'd1'.repeat(32))).status, 403, 'someone other than the owner');
+  assert.equal((await dispute(id, 'd2'.repeat(32))).status, 400, 'a record for another project');
+  nodeDown.set('d4'.repeat(32), 1);
+  assert.equal((await dispute(id, 'd4'.repeat(32))).status, 503, 'node down: try again, nothing recorded');
+  const ok = await dispute(id, 'd4'.repeat(32));
+  assert.equal(ok.status, 200, JSON.stringify(ok.body));
+  assert.equal((await dispute(id, 'd4'.repeat(32))).status, 200, 'same tx again: safe retry');
+  onChain('d5'.repeat(32), disputeBytes(id, 'demo'), DEV);
+  assert.equal((await dispute(id, 'd5'.repeat(32))).status, 409, 'once per report');
+  assert.equal((await (await fetch(`${base}/projects/demo/stats`)).json()).disputed, 1);
+  const row = (await (await fetch(`${base}/owners/${DEV}/record?verify=1`)).json()).decisions.find((x: any) => x.reportId === id);
+  assert.match(row.disputed, /d4d4/);
+  assert.equal(row.disputeVerified, true);
+  // Too late: 14 days after the Junk.
+  const late = await paid(); await decide(late, 'junk');
+  clock += 15 * 24 * 60 * 60_000;
+  onChain('d6'.repeat(32), disputeBytes(late, 'demo'), DEV);
+  assert.equal((await dispute(late, 'd6'.repeat(32))).status, 409);
+  // A blocked spammer disputing their junk can't inflate an honest project's public dispute count (review, Dec 9).
+  for (let i = 0; i < 5 && (await (await fetch(`${base}/owners/${DEV}/record`)).json()).tier !== 'Blocked'; i++) await decide(await paid(), 'junk');
+  assert.equal((await (await fetch(`${base}/owners/${DEV}/record`)).json()).tier, 'Blocked');
+  const stats = await (await fetch(`${base}/projects/demo/stats`)).json();
+  assert.deepEqual([stats.disputed, stats.disputedFromBlocked], [0, 1]);
+});
+
 test('?verify=1 rejects anchors from an untrusted sender, and records the chain disagrees with', async () => {
   const id = await paidReport();
   await decide(id, 'valid');
@@ -1413,6 +1452,18 @@ test('escrow: the fee goes into the contract, only the maintainer\'s on-chain de
   settledOnChain = null;
   assert.equal(db.report(id3b)!.status, 'IN_QUEUE', 'the contract settled it as junk: not recorded as expired');
   assert.equal(calls.length, before3b, 'and no refund_expired of ours');
+  // The queue tells the dashboard the contract already settled it, so it asks for that tx instead of a second decide.
+  settledOnChain = 'junk';
+  const queued = (await (await fetch(`${url}/projects/demo/reports`, { headers: admin })).json()).reports.find((x: any) => x.id === id3b);
+  assert.equal(queued.escrow.settled, 'junk');
+  // A second decide (failed on chain: AlreadySettled) points at the earlier one instead of a bare "failed".
+  rejectedTx.add('ac'.repeat(32));
+  const second = await decideOn(id3b, { decision: 'junk', escrowTx: 'ac'.repeat(32) });
+  assert.equal(second.status, 400);
+  assert.match(second.body.error, /already settled this report as junk/);
+  settledOnChain = null;
+  // A finalized tx that isn't a decide (here: the deposit) is a 400, not "try again in a minute".
+  assert.equal((await decideOn(id3b, { decision: 'junk', escrowTx: db.report(id3b)!.escrow_tx! })).status, 400);
   decisions.set('e'.repeat(64), { sender: MAINT, report: id3b, decision: 'junk' });
   assert.equal((await decideOn(id3b, { decision: 'junk', escrowTx: 'e'.repeat(64) })).status, 200, 'handing in the decide tx still records it');
 

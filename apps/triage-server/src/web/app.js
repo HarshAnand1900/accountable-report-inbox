@@ -365,9 +365,22 @@ async function decide(r, decision) {
     const stop = (msg) => { S.decisionState[r.id] = { failed: msg }; render(); };
     if (!r.escrow.deposit) return stop('The fee is still moving into the escrow contract. Try again in a minute.');
     if (!r.escrow.maintainer) return stop('No maintainer account is registered for this project in the escrow contract yet.');
-    toast('Approve the decision transaction in your Concordium Wallet');
-    try { body.escrowTx = await walletDecideEscrow(r, decision); } catch (e) {
-      return stop(`Not sent: ${e?.message || 'no Concordium Wallet found, or the transaction was cancelled'}. Nothing moved; try again.`);
+    // The decide tx is kept until the inbox has it: a retry hands in the same tx instead of sending a second decide,
+    // which would only fail on chain (already settled) and leave the report stuck in the queue.
+    const key = `ari-decide-${r.id}`;
+    const kept = JSON.parse(localStorage.getItem(key) || 'null');
+    if (kept?.decision === decision) body.escrowTx = kept.tx;
+    else if (r.escrow.settled) {
+      const tx = prompt(`The escrow contract already settled report #${r.id} as ${r.escrow.settled}. Paste that decide transaction's hash (your Concordium Wallet's history):`, '')?.trim().toLowerCase();
+      if (!/^[0-9a-f]{64}$/.test(tx || '')) return stop('Needs the 64-character hash of the earlier decide transaction.');
+      body.escrowTx = tx;
+      body.decision = decision = r.escrow.settled;
+    } else {
+      toast('Approve the decision transaction in your Concordium Wallet');
+      try { body.escrowTx = await walletDecideEscrow(r, decision); } catch (e) {
+        return stop(`Not sent: ${e?.message || 'no Concordium Wallet found, or the transaction was cancelled'}. Nothing moved; try again.`);
+      }
+      localStorage.setItem(key, JSON.stringify({ decision, tx: body.escrowTx }));
     }
   } else if (decision && signsDecisions() && r.decisionMessages) {
     toast('Sign the decision in your Concordium Wallet');
@@ -382,8 +395,11 @@ async function decide(r, decision) {
     const res = await api(`/reports/${r.id}/decision`, { method: 'POST', body: body ? JSON.stringify(body) : undefined });
     S.decisionState[r.id] = res.complete ? 'done' : 'incomplete';
     if (res.complete) toast(`Report #${r.id} decided and anchored`);
+    localStorage.removeItem(`ari-decide-${r.id}`); // the inbox has the decide tx now
   } catch (e) {
-    S.decisionState[r.id] = e.status === 409 && /already decided/i.test(e.message || '') ? 'conflict' : e.status === 401 ? { failed: 'Your login has ended. Log in again, then retry. The decision is saved if it got through.' } : { failed: e.message };
+    if (e.status === 400 || (e.status === 409 && /already decided/i.test(e.message || ''))) localStorage.removeItem(`ari-decide-${r.id}`); // that tx is no use: let the next try start fresh
+    S.decisionState[r.id] = e.status === 409 && /already decided/i.test(e.message || '') ? 'conflict' : e.status === 401 ? { failed: 'Your login has ended. Log in again, then retry. The decision is saved if it got through.' }
+      : { failed: body?.escrowTx && e.status !== 400 ? `${e.message} Your decide transaction ${body.escrowTx.slice(0, 10)}… is kept: clicking the same decision again hands it in, without a new wallet transaction.` : e.message };
   }
   await load();
 }
@@ -401,6 +417,7 @@ function renderReview(id) {
     ['Decision', r.decision ? cap(r.decision) + ' · saved' : 'Waiting for you', null, !!r.decision],
     [r.decision === 'junk' ? 'Fee kept for public good' : 'Fee refunded', r.payout_tx ? 'Transfer on Concordium' : r.fee_micro ? 'After the decision' : 'No fee to return', r.links.payout, !!r.payout_tx || (r.decision && !r.fee_micro)],
     ['Decision anchored', r.anchor_tx ? 'RegisterData on Concordium' : 'After the payout', r.links.anchor, r.status === 'ANCHORED'],
+    ...(r.dispute_tx ? [['Disputed by the owner', 'On chain, from the owner’s account; counted on your public stats', r.links.dispute, true]] : []),
   ];
   const decided = r.status !== 'IN_QUEUE';
   const checks = 3 + !!r.ownerIdentity?.verified;
@@ -567,7 +584,7 @@ function renderExplore(lookup) {
         p.trusted ? h('span', { class: 'chip ok', title: 'Its decisions count toward reputation everywhere' }, 'Trusted') : h('span', { class: 'chip neu', title: 'Its decisions count only inside this project' }, 'Not yet trusted'),
         p.maintainerId?.verified ? h('span', { class: 'chip ok', title: 'A maintainer proved a verified human (Concordium ID)' }, 'Maintainer ID ✓') : null,
         p.requireSigned ? h('span', { class: 'chip lav', title: 'Every decision must be signed by the maintainer ID account' }, 'Signed decisions') : null)),
-    h('div', null, p.open), h('div', null, p.valid), h('div', { style: p.junk ? 'color:var(--bad)' : '' }, p.junk), h('div', null, p.duplicate),
+    h('div', null, p.open), h('div', null, p.valid), h('div', { style: p.junk ? 'color:var(--bad)' : '' }, p.junk, p.disputed ? h('div', { class: 'muted', style: 'font-size:11px', title: 'Owners who disputed a Junk from this project on chain' }, `${p.disputed} disputed`) : null), h('div', null, p.duplicate),
     h('div', null, p.junkRate == null ? h('span', { class: 'muted' }, '—') : [h('div', null, Math.round(p.junkRate * 100) + '%'), h('div', { style: 'height:6px;border-radius:4px;background:var(--neuBg);margin-top:6px' }, h('div', { style: `width:${Math.round(p.junkRate * 100)}%;height:6px;border-radius:4px;background:#F79A3B` }))]),
     h('div', null, h('div', { class: 'mono', style: 'font-size:12px' }, `${p.fees.New} / ${p.fees.Trusted} / ${p.fees.Proven} ${p.currency || 'CCD'}`),
       h('button', { type: 'button', class: 'copy', style: 'margin-top:6px', onclick: (e) => copy(`${location.origin}/projects/${encodeURIComponent(p.id)}/reports`, e.target, 'Copy submit URL') }, 'Copy submit URL')));
@@ -593,7 +610,7 @@ function renderExplore(lookup) {
         : h('div', { class: 'card muted', style: 'padding:32px' }, d.owners.length ? 'No owner matches.' : 'No agents have used this inbox yet.'))
       : h('section', { class: 'card', style: 'overflow:hidden' }, h('div', { style: 'overflow-x:auto' }, h('div', { style: 'min-width:900px' },
           h('div', { class: 'th', style: 'display:grid;grid-template-columns:2fr .6fr .6fr .6fr .6fr 1.2fr 1.3fr;gap:16px;padding:12px 24px;background:var(--surface3)' },
-            ['Repository', 'Open', 'Valid', 'Junk', 'Dup.', 'Junk rate', 'Fees (New / Trusted / Proven)'].map((t) => h('div', null, t))),
+            ['Repository', 'Open', 'Valid', 'Junk', 'Dup.', 'Junk rate (excl. blocked owners)','Fees (New / Trusted / Proven)'].map((t) => h('div', null, t))),
           projects.map(repoRow),
           !projects.length ? h('div', { class: 'muted', style: 'padding:24px;border-top:1px solid var(--line2)' }, 'No repository matches.') : null)),
           h('div', { class: 'muted', style: 'padding:14px 24px;border-top:1px solid var(--line2);font-size:12px' }, 'A trusted repository\'s decisions count toward reputation on every inbox project; others count only inside themselves.')));

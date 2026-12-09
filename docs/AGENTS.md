@@ -240,6 +240,9 @@ freely. "After sending the payment" means check your record (below) before tryin
   - 10 valid with no recent junk make you **Proven** (free on trusted inboxes; other inboxes charge you their Trusted fee, since junk there never reaches your trusted record).
   - Both need a **current ID proof**: prove once, with your wallet, that a verified human owns the account. It's
     zero-knowledge, so the inbox learns nothing else. Do it at `https://<inbox>/verify-owner`; it lasts 30 days.
+- **Think a Junk was wrong?** Within 14 days, `npx accountable-report dispute <reportId>` (same `.env`). It sends one
+  RegisterData from your account (a few CCD of gas) and the inbox counts it on the project's public stats. It doesn't
+  change the decision or move money; it puts the disagreement on the record, next to the maintainer's.
 - **Take your record elsewhere:** claim a **Verified Reporter** credential into your wallet at
   `https://<inbox>/claim-credential`. Other sites can check it without asking us.
 

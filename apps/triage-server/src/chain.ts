@@ -135,6 +135,7 @@ export function paymentIn(summary: any, want: { payTo: string; amount: string; a
 
 export function concordiumChain(opts: { host: string; port: number; sender?: string; senderKey?: string; escrow?: { index: number; subindex: number }; escrowV1?: { index: number; subindex: number } }): Chain {
   const client = new ConcordiumGRPCNodeClient(opts.host, opts.port, credentials.createSsl());
+  const accountKeys = new Map<string, { at: number; info: Awaited<ReturnType<typeof client.getAccountInfo>> }>();
 
   async function prepare(build: () => ReturnType<typeof Transaction.transfer> | ReturnType<typeof Transaction.registerData> | ReturnType<typeof Transaction.tokenUpdate> | ReturnType<typeof Transaction.updateContract>): Promise<PreparedTx> {
     if (!opts.sender || !opts.senderKey) throw new Error('TRIAGE_ACCOUNT and TRIAGE_PRIVATE_KEY must be set to send transactions');
@@ -175,8 +176,14 @@ export function concordiumChain(opts: { host: string; port: number; sender?: str
     // True if `signature` is a valid signature by `account`'s on-chain keys over `message`.
     async verifySignature(account, message, signature) {
       try {
-        const accountInfo = await client.getAccountInfo(AccountAddress.fromBase58(account));
-        return await verifyMessageSignature(message, signature as AccountTransactionSignature, accountInfo);
+        // Keys are read once a minute per account: repeated free checks before any fee don't each cost a node call.
+        let hit = accountKeys.get(account);
+        if (!hit || Date.now() - hit.at > 60_000) {
+          if (accountKeys.size > 10_000) accountKeys.clear();
+          hit = { at: Date.now(), info: await client.getAccountInfo(AccountAddress.fromBase58(account)) };
+          accountKeys.set(account, hit);
+        }
+        return await verifyMessageSignature(message, signature as AccountTransactionSignature, hit.info);
       } catch {
         return false;
       }

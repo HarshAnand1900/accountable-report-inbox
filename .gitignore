@@ -4,3 +4,6 @@ CLAUDE.md
 !.env.example
 *.db
 apps/reporter-agent/dist
+
+# temp files left by sed -i from Windows Git Bash
+.msys*

@@ -38,6 +38,8 @@ export interface ReportRow {
   escrow: number;                 // 1: the fee goes into the escrow contract; only the maintainer's on-chain decide releases it
   escrow_tx: string | null;       // the deposit transaction into the escrow contract
   escrow_at: string | null;       // which escrow contract, "<index,subindex>" (null: from before v2, so the v1 contract)
+  dispute_tx?: string | null;     // the owner's on-chain dispute of a Junk decision
+  dispute_at?: number | null;
 }
 
 export interface OwnerRecord {
@@ -100,6 +102,8 @@ export function openDb(path: string) {
   addColumn('reports', 'escrow', 'INTEGER NOT NULL DEFAULT 0'); // 1: fee held by the escrow contract
   addColumn('reports', 'escrow_tx', 'TEXT');        // deposit into the escrow contract
   addColumn('reports', 'escrow_at', 'TEXT');        // which escrow contract (null: v1)
+  addColumn('reports', 'dispute_tx', 'TEXT');       // the owner's RegisterData disputing a Junk decision
+  addColumn('reports', 'dispute_at', 'INTEGER');
   addColumn('projects', 'require_id','INTEGER NOT NULL DEFAULT 0'); // 1: only owners with a person-linked ID proof may submit
   addColumn('owner_identity', 'claim', "TEXT NOT NULL DEFAULT 'age'"); // what the ID proof showed: 'age' | 'doc'               // JSON {New, Trusted, Proven} in CCD; null = default policy
 
@@ -169,6 +173,7 @@ export function openDb(path: string) {
     openEscrow: db.prepare("SELECT id FROM reports WHERE escrow = 1 AND status = 'IN_QUEUE'"),
     setStatus: db.prepare('UPDATE reports SET status = ? WHERE id = ?'),
     setAnchorTx: db.prepare('UPDATE reports SET anchor_tx = ? WHERE id = ?'),
+    setDispute: db.prepare('UPDATE reports SET dispute_tx = ?, dispute_at = ? WHERE id = ? AND dispute_tx IS NULL'),
   };
 
   const tx = <T>(fn: () => T): T => {
@@ -280,6 +285,7 @@ export function openDb(path: string) {
     openEscrowIds: () => (s.openEscrow.all() as { id: number }[]).map((r) => r.id),
     setAnchorTx: (id: number, txHash: string) => s.setAnchorTx.run(txHash, id),
     setStatus: (id: number, status: Status) => s.setStatus.run(status, id),
+    setDispute: (id: number, txHash: string, at: number) => s.setDispute.run(txHash, at, id).changes > 0, // once per report
   };
 }
 
