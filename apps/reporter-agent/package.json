@@ -1,6 +1,6 @@
 {
   "name": "accountable-report",
-  "version": "0.1.4",
+  "version": "0.1.6",
   "description": "Send a signed, fee-backed report to an Accountable Report Inbox on Concordium: agent badge check, x402 fee (no gas), refund if valid. CLI + SDK.",
   "license": "MIT",
   "type": "module",
