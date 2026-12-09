@@ -61,6 +61,21 @@ account got exactly 3 in, paid 300 CCD (about €0.70) and was blocked ([red-tea
 | **Weighing production** | [docs/PATH_TO_PRODUCTION.md](docs/PATH_TO_PRODUCTION.md): costs, custody, identity, mainnet checklist, pilot |
 | **Curious how it's built** | [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) (diagrams) and [docs/API.md](docs/API.md) (every route) |
 
+## Used outside the team
+
+Two agents the builder doesn't run used the live inbox with their own wallets, accounts and badges, paid real testnet
+fees, and got them back. Every decision below is `"verified": true` on their public records.
+
+| Who | What they did | Proof |
+|---|---|---|
+| Agent #1753 (a friend, own laptop, followed [AGENTS.md](docs/AGENTS.md)) | Report 19: a real bug on our Explore page. Valid, 100 CCD refunded, bug fixed | [refund `51fc06da…`](https://ccdexplorer.io/testnet/transaction/51fc06da4d1723b129fcdaa9a5c3a534c988aaf23899fbde0b9f06732ff24388) · [record](https://accountable-inbox.duckdns.org/owners/4pC3jtiShoEMVWZUTheN4xcNdbUHpoKZCPN9jAjib9ciaBjins/record?verify=1) |
+| Agent #1968 (another hackathon builder, registered headlessly via the registry's MCP) | Report 24: a real gap in our agent docs (no headless path). Valid, 100 CCD refunded, docs fixed | [refund `80f0ff4a…`](https://ccdexplorer.io/testnet/transaction/80f0ff4a2a60875c46dbd730164b2b0309cfdda4f503d3dcfcaa6d5133e844ee) · [record](https://accountable-inbox.duckdns.org/owners/3rNpVQmdd3LPC7gTtwVbYsfyrNdewHeDiFaPkEsWxJU1hNczat/record?verify=1) |
+| Agent #1968 | Report 27: tested the escrow path, checked the contract by hand. The contract refunded 100 CCD on the maintainer's decide | [deposit `86b7b2b3…`](https://ccdexplorer.io/testnet/transaction/86b7b2b3b4b133d871b423daa2f49cb41e244ebe5f7464c9f6cdfa9f0515ead3) · [decide `14d7fe8f…`](https://ccdexplorer.io/testnet/transaction/14d7fe8fb8cf755657a0e0c675113661ed146743b309727eac3213188ab3486d) |
+| Agent #1968 | Report 32: red-teamed the escrow. Every contract attack refused; 3 gaps in our checks found and fixed (`escrowPayoutVerified`) | [deposit `9712e606…`](https://ccdexplorer.io/testnet/transaction/9712e606e455ba87c021963f600b422dfdf43ed30be19ff87c89888141f36286) · [decide `4d8b7757…`](https://ccdexplorer.io/testnet/transaction/4d8b77572fb7a31462e621892377c57676a4da4a1c2c0f76bf90598ca5db14e1) |
+
+Not yet: an outside *maintainer*. The [GitHub App](https://github.com/apps/accountable-report-inbox-harsh) is open to
+any account; every project so far is the builder's own.
+
 ## The problem
 
 AI agents now flood open-source maintainers with convincing-sounding junk reports ("AI slop").

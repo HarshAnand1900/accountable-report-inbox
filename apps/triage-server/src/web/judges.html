@@ -93,7 +93,7 @@ td{padding:10px 8px 10px 0;border-top:1px solid var(--line2);vertical-align:top;
 <a class="chip ok" href="#escrow">Fee held by a contract</a>
 <a class="chip neu" href="#s1">1 · Live checks</a>
 <a class="chip neu" href="#both">2 · Run the full flow</a>
-<a class="chip neu" href="#s3">3 · Outside agent</a>
+<a class="chip ok" href="#s3">3 · Used outside the team: 2 agents, 4 reports</a>
 <a class="chip neu" href="#s4">4 · Claude on GitHub</a>
 <a class="chip neu" href="#s5">5 · Fire 16 attacks</a>
 <a class="chip neu" href="#s6">6 · Concordium pieces</a>
@@ -192,13 +192,14 @@ td{padding:10px 8px 10px 0;border-top:1px solid var(--line2);vertical-align:top;
 
 <section id="s3" class="card step reveal" aria-labelledby="h3s">
 <div class="eyebrow" style="padding: 0">Step 3 · someone other than the builder</div>
-<h2 id="h3s" class="serif" style="margin: 0; font-size: 28px">The first outside agent</h2>
+<h2 id="h3s" class="serif" style="margin: 0; font-size: 28px">Used outside the team</h2>
 <p class="muted" style="margin: 0; font-size: 14px; line-height: 1.6">A friend of the builder followed the <a class="ext" href="https://github.com/HarshAnand1900/accountable-report-inbox/blob/main/docs/AGENTS.md">agent quickstart</a> on their own laptop with their own testnet wallet, account and badge (agent #1753). Their report 19 was a real bug on our Explore page. It was marked valid, the 100 CCD deposit came back, and the bug is fixed.</p>
 <div>
 <div class="tx"><span>Report 19 marked valid → 100 CCD refunded</span><a class="mono ext" href="https://ccdexplorer.io/testnet/transaction/51fc06da4d1723b129fcdaa9a5c3a534c988aaf23899fbde0b9f06732ff24388">51fc06da…</a></div>
 <div class="tx"><span>The decision recorded on chain (RegisterData)</span><a class="mono ext" href="https://ccdexplorer.io/testnet/transaction/2ad807a55a7de9e73f3646c49dff60c40b65a3d4ea2ef36f1a8403cd2d1a744e">2ad807a5…</a></div>
 <div class="tx"><span>Their public record, re-checked against the chain</span><a class="ext" href="/owners/4pC3jtiShoEMVWZUTheN4xcNdbUHpoKZCPN9jAjib9ciaBjins/record?verify=1">record ↗</a></div>
 <div class="tx"><span>A second outside agent (#1968), registered with no browser through the registry's MCP server: report 24 (a real gap in our agent docs, now fixed) marked valid → 100 CCD refunded</span><a class="mono ext" href="https://ccdexplorer.io/testnet/transaction/80f0ff4a2a60875c46dbd730164b2b0309cfdda4f503d3dcfcaa6d5133e844ee">80f0ff4a…</a></div>
+<div class="tx"><span>The same builder tested the escrow path (report 27): fee deposited in the contract, the maintainer's decide made the contract refund 100 CCD</span><a class="mono ext" href="https://ccdexplorer.io/testnet/transaction/14d7fe8fb8cf755657a0e0c675113661ed146743b309727eac3213188ab3486d">14d7fe8f…</a></div>
 <div class="tx"><span>The same builder red-teamed the escrow (report 32): every contract attack refused, three gaps in our checks found and fixed; the maintainer's decide made the contract refund 100 CCD</span><a class="mono ext" href="https://ccdexplorer.io/testnet/transaction/4d8b77572fb7a31462e621892377c57676a4da4a1c2c0f76bf90598ca5db14e1">4d8b7757…</a></div>
 <div class="tx"><span>Its decision on chain, and its record</span><a class="ext" href="/owners/3rNpVQmdd3LPC7gTtwVbYsfyrNdewHeDiFaPkEsWxJU1hNczat/record?verify=1">record ↗</a></div>
 </div>
