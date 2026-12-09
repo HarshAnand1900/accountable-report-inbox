@@ -225,6 +225,8 @@ export function createApp(deps: Deps) {
     if (tooMany(req)) return stop(res, 429, 'Too many requests from this address; wait a minute');
     const project = db.project(String(req.params.id));
     if (!project) return stop(res, 404, 'Unknown project');
+    // Its maintainers removed the GitHub App and can no longer decide here: a fee would only wait out the 30-day refund.
+    if (project.closed) return stop(res, 410, 'This project no longer takes reports (the GitHub App was removed from the repo)');
 
     const b = req.body ?? {};
     if (project.id === config.demoProject?.id && b.ownerAccount !== config.demoProject.account) return stop(res, 403, 'This project is only for the judges\' demo agent');
@@ -308,9 +310,11 @@ export function createApp(deps: Deps) {
     return { sub, agentId: badge.agentId, fee, asset, tier, idNeeded, signedVia: agentHeader ? 'cis8-agent-key' : 'account', escrow };
   }
 
-  function accept(a: Admitted, payment: { payer: string | null; tx: string | null }, paidMicro = Math.round(a.fee * 1_000_000)): ReportRow {
+  // null: the payment was used by a parallel request between our check and this write (the DB's unique key caught it).
+  function accept(a: Admitted, payment: { payer: string | null; tx: string | null }, paidMicro = Math.round(a.fee * 1_000_000)): ReportRow | null {
     const r = a.sub.report;
-    const id = db.acceptReport(
+    let id: number;
+    try { id = db.acceptReport(
       {
         project_id: a.sub.projectId, owner_account: a.sub.ownerAccount, badge: a.sub.badge, agent_id: a.agentId,
         kind: r.kind, title: r.title, description: r.description, severity: r.severity ?? null, content_hash: reportHash(r),
@@ -320,7 +324,10 @@ export function createApp(deps: Deps) {
       },
       a.sub.nonce,
       a.sub.expiresAt,
-    );
+    ); } catch (e) {
+      if (payment.tx && db.paymentUsed(payment.tx)) return null;
+      throw e;
+    }
     if (a.escrow) db.setEscrow(id, escrowKey(chain.escrow!.address));
     return db.report(id)!;
   }
@@ -340,7 +347,8 @@ export function createApp(deps: Deps) {
     parameter: 'report id as u64 (8 bytes, little-endian)',
     explorer: `${config.explorer}/instance/${chain.escrow.address.index}/${chain.escrow.address.subindex}`,
   };
-  const accepted = (res: Response, r: ReportRow, how: string) => {
+  const accepted = (res: Response, r: ReportRow | null, how: string) => {
+    if (!r) return void fail(res, 409, 'This payment was already used for a report');
     if (r.escrow) void deposit(r.id).catch((e) => console.error(`escrow deposit for report ${r.id} failed (retried hourly):`, e));
     emit('accepted', r);
     res.status(201).json({

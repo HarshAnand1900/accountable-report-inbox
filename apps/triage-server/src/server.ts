@@ -117,6 +117,7 @@ const github = process.env.GITHUB_APP_ID
       inboxUrl: env('PUBLIC_URL', 'http://localhost:3000'),
       // A private repo's name is never stored, so the public directory and stats can't leak it.
       projectFor: (repo) => db.repoProject(repo.id, repo.private ? 'Private repository' : repo.full_name),
+      closeProject: (repo) => db.closeRepoProject(repo.id),
       clientId: process.env.GITHUB_CLIENT_ID || undefined,
       clientSecret: process.env.GITHUB_CLIENT_SECRET || undefined,
       inboxAgent: INBOX_AGENT,

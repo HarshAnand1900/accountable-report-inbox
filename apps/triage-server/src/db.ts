@@ -104,6 +104,7 @@ export function openDb(path: string) {
   addColumn('reports', 'escrow_at', 'TEXT');        // which escrow contract (null: v1)
   addColumn('reports', 'dispute_tx', 'TEXT');       // the owner's RegisterData disputing a Junk decision
   addColumn('reports', 'dispute_at', 'INTEGER');
+  addColumn('projects', 'closed', 'INTEGER NOT NULL DEFAULT 0'); // 1: GitHub App removed from the repo; no new reports
   addColumn('projects', 'require_id','INTEGER NOT NULL DEFAULT 0'); // 1: only owners with a person-linked ID proof may submit
   addColumn('owner_identity', 'claim', "TEXT NOT NULL DEFAULT 'age'"); // what the ID proof showed: 'age' | 'doc'               // JSON {New, Trusted, Proven} in CCD; null = default policy
 
@@ -119,6 +120,7 @@ export function openDb(path: string) {
     setProjectKeep: db.prepare('UPDATE projects SET keep_account = ? WHERE id = ?'),
     setProjectRepo: db.prepare('UPDATE projects SET github_repo = ? WHERE id = ?'),
     setProjectName: db.prepare('UPDATE projects SET name = ? WHERE id = ?'),
+    setProjectClosed: db.prepare('UPDATE projects SET closed = ? WHERE id = ?'),
     allProjects: db.prepare('SELECT id, name, github_repo FROM projects ORDER BY id'),
     allOwners: db.prepare(`SELECT owner_account AS account, json_group_array(DISTINCT agent_id) AS agents, MAX(created_at) AS last,
       COUNT(*) AS reports FROM reports GROUP BY owner_account ORDER BY last DESC`),
@@ -148,9 +150,6 @@ export function openDb(path: string) {
     owner: db.prepare(`SELECT COUNT(*) FILTER (WHERE decision = 'valid') AS v, COUNT(*) FILTER (WHERE decision = 'junk') AS j,
       COUNT(*) FILTER (WHERE decision = 'duplicate') AS d FROM reports
       WHERE owner_account IN (SELECT value FROM json_each(?2)) AND (?1 IS NULL OR project_id IN (SELECT value FROM json_each(?1)))`),
-    bumpOwner: db.prepare(`INSERT INTO owners (account, valid_count, junk_count, duplicate_count) VALUES (?, ?, ?, ?)
-      ON CONFLICT(account) DO UPDATE SET valid_count = valid_count + excluded.valid_count,
-        junk_count = junk_count + excluded.junk_count, duplicate_count = duplicate_count + excluded.duplicate_count`),
     paymentUsed: db.prepare('SELECT 1 FROM used_payments WHERE tx = ?'),
     usePayment: db.prepare('INSERT INTO used_payments (tx) VALUES (?)'),
     nonceUsed: db.prepare('SELECT 1 FROM used_nonces WHERE nonce = ?'),
@@ -201,8 +200,10 @@ export function openDb(path: string) {
       s.addProject.run(id, fullName, null);
       s.setProjectRepo.run(fullName, id);
       s.setProjectName.run(fullName, id);
+      s.setProjectClosed.run(0, id); // seen through the App again (installed, a PR, a login): open
       return id;
     },
+    closeRepoProject: (repoId: number) => void s.setProjectClosed.run(1, `gh-${Number(repoId)}`),
     // shortcut: whole lists, no paging; page them once an inbox has thousands of owners or projects.
     allProjects: () => s.allProjects.all() as { id: string; name: string; github_repo: string | null }[],
     allOwners: () => (s.allOwners.all() as { account: string; agents: string; last: number; reports: number }[])
@@ -233,7 +234,7 @@ export function openDb(path: string) {
     // Switching currency resets the fees to that currency's defaults (100 CCD is not 100 EUR).
     setProjectCurrency: (id: string, currency: 'CCD' | 'EUR') => s.setProjectCurrency.run(currency, id),
     project: (id: string) =>
-      s.project.get(id) as { id: string; name: string; keep_account: string | null; admin_token_sha256: string | null; github_repo: string | null; fees: string | null; currency: 'CCD' | 'EUR'; require_id: number; require_signed: number } | undefined,
+      s.project.get(id) as { id: string; name: string; keep_account: string | null; admin_token_sha256: string | null; github_repo: string | null; fees: string | null; currency: 'CCD' | 'EUR'; require_id: number; require_signed: number; closed: number } | undefined,
     // Reputation counts only decisions from `projects` (omitted = all). The inbox passes its trusted projects plus the
     // one being submitted to, so a self-run project can't farm a reputation that counts anywhere else.
     recentDecisions: (account: string, limit: number, projects?: string[]) =>
@@ -268,15 +269,10 @@ export function openDb(path: string) {
     expiredReportIds: (before: number) => (s.expired.all(before) as { id: number }[]).map((r) => r.id),
     unfinishedReportIds: () => (s.unfinished.all() as { id: number }[]).map((r) => r.id),
 
-    // Save the maintainer's decision and update the owner's record, once. Returns false if it was already decided.
-    decide(id: number, decision: Decision, payoutTo: string | null, ownerAccount: string, at = Date.now(), signed?: { signer: string; sig: string | null }, duplicateOf: number | null = null): boolean {
-      return tx(() => {
-        const changed = s.decide.run(decision, payoutTo, at, signed?.signer ?? null, signed?.sig ?? null, duplicateOf, id).changes > 0;
-        if (changed && decision !== 'expired') {
-          s.bumpOwner.run(ownerAccount, decision === 'valid' ? 1 : 0, decision === 'junk' ? 1 : 0, decision === 'duplicate' ? 1 : 0);
-        }
-        return changed;
-      });
+    // Save the maintainer's decision, once. Returns false if it was already decided. The owner's record is computed from
+    // `reports` (ownerRecord), so nothing else to update. `ownerAccount` stays for callers; the old `owners` table is unused.
+    decide(id: number, decision: Decision, payoutTo: string | null, _ownerAccount: string, at = Date.now(), signed?: { signer: string; sig: string | null }, duplicateOf: number | null = null): boolean {
+      return s.decide.run(decision, payoutTo, at, signed?.signer ?? null, signed?.sig ?? null, duplicateOf, id).changes > 0;
     },
     setPayoutTx: (id: number, txHash: string) => s.setPayoutTx.run(txHash, id),
     setEscrow: (id: number, at: string) => s.setEscrow.run(at, id),

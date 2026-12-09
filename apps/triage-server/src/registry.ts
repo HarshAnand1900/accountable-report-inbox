@@ -73,6 +73,7 @@ export function registryClient(baseUrl: string, network: string, cacheMs = 60_00
     if (hit && Date.now() - hit.at < cacheMs) return hit.verdict;
     let verdict = await viaMcp(badge).catch(() => null);
     verdict ??= await viaRest(badge).catch(() => null);
+    if (cache.size > 10_000) cache.clear(); // badge strings come from requests: bound memory under made-up ones
     if (verdict) cache.set(badge, { at: Date.now(), verdict });
     return verdict;
   };

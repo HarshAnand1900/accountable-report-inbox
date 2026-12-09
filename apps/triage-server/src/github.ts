@@ -21,6 +21,8 @@ export interface GithubConfig {
   // The repo's project id, created on first use. Keyed by GitHub's permanent repo id, not its name: a renamed account's
   // old name can be claimed by someone else, who must never inherit the old project's reports.
   projectFor: (repo: Repo) => string;
+  // The App was removed from the repo: its maintainers can't log in to decide any more, so the inbox stops taking fees.
+  closeProject?: (repo: Repo) => void;
   // "Log in with GitHub" for the maintainer dashboard (the App's client id/secret). Off unless both are set.
   clientId?: string;
   clientSecret?: string;
@@ -132,6 +134,12 @@ export function githubAdapter(cfg: GithubConfig) {
         if (added) {
           const projects = (added as Repo[]).filter((r) => served(r.full_name)).map((r) => cfg.projectFor(r));
           return void res.json({ handled: 'projects', projects });
+        }
+        const removed = event === 'installation' && payload.action === 'deleted' ? payload.repositories
+          : event === 'installation_repositories' && payload.action === 'removed' ? payload.repositories_removed : null;
+        if (removed) {
+          for (const r of (removed ?? []) as Repo[]) cfg.closeProject?.(r);
+          return void res.json({ handled: 'closed projects', repos: (removed as Repo[]).length });
         }
         const repo = payload.repository?.full_name;
         if (event !== 'pull_request' || !served(repo)) return void res.json({ handled: false });

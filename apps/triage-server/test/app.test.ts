@@ -364,6 +364,27 @@ test('confirm route: accepts a known on-chain payment once, only from the owner'
   assert.equal((await submit(submission(), { path, extra: { transaction: 'd'.repeat(64) } })).status, 409);
 });
 
+test('confirm route: a parallel request using the same payment first gets a clean 409, not a 500', async () => {
+  // The parallel winner stores the payment while this request reads the chain (between its check and its write).
+  const racing = createApp({ ...lastDeps, chain: { ...fakeChain, findPayment: async (tx: string, req: any) => { const p = await fakeChain.findPayment(tx, req); db.markPaymentUsed(tx); return p; } } }).app.listen(0);
+  servers.push(racing);
+  await new Promise((r) => racing.once('listening', r));
+  const s = submission();
+  const res = await fetch(`http://127.0.0.1:${(racing.address() as AddressInfo).port}/projects/demo/reports/confirm`, { method: 'POST', headers: { 'Content-Type': 'application/json', 'X-Report-Signature': sign(s) }, body: JSON.stringify({ ...s, transaction: 'd7'.repeat(32) }) });
+  assert.equal(res.status, 409, await res.text());
+  assert.equal(db.openReports(DEV, 'demo'), 0, 'nothing stored');
+});
+
+test('a project whose GitHub App was removed takes no reports, before any fee; installing again reopens it', async () => {
+  const id = db.repoProject(555, 'maria/gone');
+  db.closeRepoProject(555);
+  const s = submission({ projectId: id });
+  const res = await fetch(`${base}/projects/${id}/reports`, { method: 'POST', headers: { 'Content-Type': 'application/json', 'X-Report-Signature': sign(s) }, body: JSON.stringify(s) });
+  assert.equal(res.status, 410);
+  db.repoProject(555, 'maria/gone');
+  assert.equal(db.project(id)!.closed, 0);
+});
+
 // ---- checkpoint 3: decisions, money, anchors, reputation -------------------------------------------------------
 test('maintainer routes need the token', async () => {
   assert.equal((await fetch(`${base}/projects/demo/reports`)).status, 401);

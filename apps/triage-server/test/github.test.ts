@@ -61,7 +61,8 @@ const created = new Set<string>(); // projects the adapter asked the inbox to cr
 const projectFor = (repo: Repo) => { const id = `gh-${repo.id}`; created.add(id); return id; };
 const PROJECT = 'gh-101';
 // No allowlist: every repo the App is installed on is served (one server, many projects).
-const config = { appId: '123', privateKey: pem, webhookSecret: 'shh', inboxUrl: 'https://inbox.example', projectFor, api: fakeUrl, web: fakeUrl };
+const closed = new Set<number>(); // repos the adapter told the inbox to close
+const config = { appId: '123', privateKey: pem, webhookSecret: 'shh', inboxUrl: 'https://inbox.example', projectFor, closeProject: (r: Repo) => void closed.add(r.id), api: fakeUrl, web: fakeUrl };
 const gh = githubAdapter({ ...config, clientId: 'cid', clientSecret: 'csecret' });
 const app = express();
 gh.mount(app);
@@ -117,6 +118,12 @@ test('installing the App on repos creates their projects right away', async () =
   const added = await deliver('installation_repositories', { action: 'added', repositories_added: [{ id: 103, full_name: 'maria/third' }] });
   assert.deepEqual(added.body.projects, ['gh-103']);
   assert.deepEqual([...created], ['gh-101', 'gh-102', 'gh-103']);
+});
+
+test('removing the App closes its projects (its maintainers can no longer log in to decide)', async () => {
+  await deliver('installation_repositories', { action: 'removed', repositories_removed: [{ id: 103, full_name: 'maria/third' }] });
+  await deliver('installation', { action: 'deleted', repositories: [{ id: 101, full_name: REPO }] });
+  assert.deepEqual([...closed].sort(), [101, 103]);
 });
 
 test('new commits after the agent vouched remove the verified-agent label', async () => {
