@@ -534,6 +534,13 @@ export function createApp(deps: Deps) {
     const ids = db.expiredReportIds(now() - AUTO_REFUND_MS);
     for (const id of ids) {
       const r = db.report(id)!;
+      // Escrow: ask the contract first. A maintainer's decide that never reached the inbox must not become "expired"
+      // (outside tester, report 34): leave it open until that decide tx is handed in. Node down: try next hour.
+      const held = r.escrow && r.escrow_tx ? escrowOf(chain, r) : undefined;
+      if (held) {
+        const d = await held.deposit(id).catch(() => null);
+        if (d === null || (d?.settled && d.settled !== 'expired')) continue;
+      }
       db.decide(id, "expired", r.payer, r.owner_account, now());
     }
     for (const id of db.openEscrowIds()) await deposit(id).catch(() => {});

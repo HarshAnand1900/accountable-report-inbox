@@ -1280,7 +1280,7 @@ test('an agent that hangs up mid-settle keeps its lock: a retry cannot pay twice
   assert.equal(db.openReports(DEV, 'demo'), 1, 'the hung-up request still stored its report, once');
 });
 
-let settledOnChain: 'expired' | null = null;
+let settledOnChain: 'expired' | 'junk' | null = null;
 let escrowDown = false;
 const CONTRACT_FUND = '4contractFund';
 test('escrow: the fee goes into the contract, only the maintainer\'s on-chain decide releases it, expiry refunds through it', async () => {
@@ -1400,6 +1400,21 @@ test('escrow: the fee goes into the contract, only the maintainer\'s on-chain de
   settledOnChain = null;
   assert.equal(calls.length, before, 'no refund_expired of ours: it would only fail');
   assert.equal(db.report(id3)!.status, 'ANCHORED');
+
+  // The maintainer decided on chain, but the decide tx never reached the inbox (outside tester, report 34): day 30 must
+  // not overwrite that decision with "expired". The report waits for the decide tx to be handed in.
+  settleReply = { ...settleReply, transaction: 'c6'.repeat(32) };
+  const id3b = await pay(mine());
+  await new Promise((r) => setTimeout(r, 50));
+  settledOnChain = 'junk';
+  clock += 31 * 24 * 60 * 60_000;
+  const before3b = calls.length;
+  await made.expireOld();
+  settledOnChain = null;
+  assert.equal(db.report(id3b)!.status, 'IN_QUEUE', 'the contract settled it as junk: not recorded as expired');
+  assert.equal(calls.length, before3b, 'and no refund_expired of ours');
+  decisions.set('e'.repeat(64), { sender: MAINT, report: id3b, decision: 'junk' });
+  assert.equal((await decideOn(id3b, { decision: 'junk', escrowTx: 'e'.repeat(64) })).status, 200, 'handing in the decide tx still records it');
 
   // A decide that failed on chain is a plain 400; one handed in after someone's early refund_expired is recorded as expired.
   settleReply = { ...settleReply, transaction: 'c4'.repeat(32) };

@@ -127,7 +127,8 @@ export async function finishReport(db: Db, chain: Chain, id: number, waitMs = 60
       // Anyone may call refund_expired on the contract (the owner too, an hour before the inbox's own 30 days). If someone
       // already did, the fee is back with the owner: sending ours would only fail, so this step is done.
       const held = escrow && r.decision === 'expired' ? await escrow.deposit(r.id) : undefined;
-      const refundedOnChain = !!held?.settled;
+      if (held?.settled && held.settled !== 'expired') throw new Error(`report ${r.id}: the contract settled it as ${held.settled}, not expired; hand in the maintainer's decide tx`);
+      const refundedOnChain = held?.settled === 'expired';
       // The contract counts 30 days (less an hour) from the deposit, the inbox from the report. A deposit that landed late
       // (node down, retried hourly) would make our refund_expired fail on chain and stick there: wait until it is due.
       if (held && !refundedOnChain && !r.payout_tx && held.at !== undefined && now() < held.at + ESCROW_REFUND_AFTER_MS) return r;

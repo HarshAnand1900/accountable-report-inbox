@@ -32,6 +32,7 @@ export interface SubmitOptions {
   tokenDecimals?: (tokenId: string) => Promise<number>; // default: read from the chain
   requireEscrow?: boolean; // pay only fees the 402 says go into the escrow contract (the inbox can't move them itself), then read the deposit back from the contract
   escrowWaitMs?: number;   // requireEscrow: how long to wait for the deposit to appear (default 2 min)
+  escrowContracts?: string[]; // requireEscrow: the only contracts trusted to hold the fee, as "<index,subindex>" (default: the inbox's escrow v2 on testnet)
   readEscrowDeposit?: (contract: string, reportId: number) => Promise<{ owner: string; amount: bigint } | undefined>; // default: the chain
   maxJunkRate?: number;    // refuse a project that marked more than this share of its decided reports junk (default 0.5, from 3 decisions)
   registryUrl?: string;
@@ -56,6 +57,10 @@ const NETWORKS = {
   testnet: { id: 'ccd:4221332d34e1694168c2a0c0b3fd0f27', grpc: 'grpc.testnet.concordium.com' },
   mainnet: { id: 'ccd:9dd9ca4d19e9393877d2c44b70f89acb', grpc: 'grpc.mainnet.concordium.software' },
 };
+// requireEscrow trusts only these contracts, never the one an inbox names: a look-alike inbox could name its own contract
+// whose view_deposit says whatever it likes. Same code isn't enough either (the junk fund is set at init).
+const ESCROW_CONTRACTS: Record<keyof typeof NETWORKS, string[]> = { testnet: ['<13325,0>'], mainnet: [] };
+const knownEscrow = (c: unknown, o: SubmitOptions) => (o.escrowContracts ?? ESCROW_CONTRACTS[o.network ?? 'testnet']).includes(String(c));
 async function chainDecimals(tokenId: string, network: keyof typeof NETWORKS): Promise<number> {
   const grpc = new ConcordiumGRPCNodeClient(NETWORKS[network].grpc, 20000, credentials.createSsl());
   return (await grpc.getTokenInfo(TokenId.fromString(tokenId))).state.decimals;
@@ -139,6 +144,8 @@ async function send(report: Report, o: SubmitOptions, step: { paying: boolean })
   if (proj && proj.decided >= 3 && proj.junkRate > (o.maxJunkRate ?? 0.5))
     return refuse(`project ${proj.id} marked ${Math.round(proj.junkRate * 100)}% of ${proj.decided} decided reports junk (limit ${Math.round((o.maxJunkRate ?? 0.5) * 100)}%)`);
   if (o.requireEscrow && firstBody.escrow !== true) return refuse('this inbox would hold the fee itself, not in the escrow contract (requireEscrow is on)');
+  if (o.requireEscrow && !knownEscrow(firstBody.escrowContract?.contract, o))
+    return refuse(`the inbox names escrow contract ${JSON.stringify(firstBody.escrowContract?.contract ?? null)}, not one this agent trusts (escrowContracts)`);
   if (proj && !proj.trusted) log(`note: project ${proj.id} is not on this inbox's trusted list; its decisions count only there`);
   let inboxAgent: number | null = null;
   if (o.verifyInbox !== false) {
@@ -178,6 +185,7 @@ async function send(report: Report, o: SubmitOptions, step: { paying: boolean })
 export async function watchDeposit(body: any, owner: string, amount: bigint, o: SubmitOptions, log: (m: string) => void): Promise<NonNullable<SubmitResult['escrowDeposit']>> {
   const m = /^<(\d+),(\d+)>$/.exec(String(body?.escrow?.contract ?? ''));
   if (!m || !Number.isSafeInteger(body?.reportId)) return { ok: false, problem: 'the inbox accepted the report but named no escrow contract' };
+  if (!knownEscrow(m[0], o)) return { ok: false, contract: m[0], problem: `${m[0]} is not an escrow contract this agent trusts (escrowContracts)` };
   const read = o.readEscrowDeposit ?? ((c: string, id: number) => viewDeposit(c, id, o.network ?? 'testnet'));
   const deadline = Date.now() + (o.escrowWaitMs ?? 120_000);
   for (;;) {

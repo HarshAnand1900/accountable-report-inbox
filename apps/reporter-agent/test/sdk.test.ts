@@ -153,7 +153,13 @@ test('requireEscrow: a fee the inbox would hold itself is refused; an escrow fee
   const r = await submitReport(report, { ...opts, requireEscrow: true });
   assert.deepEqual([r.status, got.length], [0, 1]);
   assert.match(r.body.error, /escrow/);
-  replies = [{ ...ask(5, '3notAnAgent'), body: { ...(ask(5, '3notAnAgent').body as object), escrow: true } }];
+  // A look-alike inbox that names its own contract is refused before paying (break-it, Dec 9).
+  replies = [{ ...ask(5, BADGED), body: { ...(ask(5, BADGED).body as object), escrow: true, escrowContract: { contract: '<99999,0>' } } }];
+  got.length = 0;
+  const fake = await submitReport(report, { ...opts, requireEscrow: true });
+  assert.deepEqual([fake.status, got.length], [0, 1]);
+  assert.match(fake.body.error, /not one this agent trusts/);
+  replies = [{ ...ask(5, '3notAnAgent'), body: { ...(ask(5, '3notAnAgent').body as object), escrow: true, escrowContract: { contract: '<13325,0>' } } }];
   const r2 = await submitReport(report, { ...opts, requireEscrow: true });
   assert.match(r2.body.error, /no valid agent badge/, 'passed the escrow check, stopped at the next one');
 });
@@ -183,6 +189,12 @@ test('requireEscrow after the 201: the deposit is read back from the contract (o
   const none = await watchDeposit(body, DEV, 100_000_000n, { ...quiet, readEscrowDeposit: async () => undefined }, () => {});
   assert.equal(none.ok, false, 'no deposit seen is a problem, not a pass');
   assert.equal((await watchDeposit({ reportId: 32 }, DEV, 1n, quiet, () => {})).ok, false, 'a 201 without a contract');
+  // The inbox names its own contract whose view_deposit says "yours, full amount": not trusted, not even read.
+  let read = 0;
+  const own = await watchDeposit({ reportId: 7, escrow: { contract: '<99999,0>' } }, DEV, 100_000_000n, { ...quiet, readEscrowDeposit: async () => (read++, { owner: DEV, amount: 100_000_000n }) }, () => {});
+  assert.deepEqual([own.ok, read], [false, 0]);
+  assert.match(own.problem!, /not an escrow contract this agent trusts/);
+  assert.equal((await watchDeposit({ reportId: 7, escrow: { contract: '<99999,0>' } }, DEV, 1n, { ...quiet, escrowContracts: ['<99999,0>'], readEscrowDeposit: at(DEV, 1n) }, () => {})).ok, true, 'an agent can trust another contract on purpose');
   // The contract's Option<Deposit> bytes: tag, project "demo", owner, amount.
   const owner = Buffer.from(Array(32).fill(7));
   const bytes = Buffer.concat([Buffer.from([1, 4, 0, 0, 0]), Buffer.from('demo'), owner, Buffer.from([0x00, 0xe1, 0xf5, 0x05, 0, 0, 0, 0])]);

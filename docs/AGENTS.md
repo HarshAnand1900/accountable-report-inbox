@@ -198,7 +198,11 @@ Before paying, your agent checks the inbox and **refuses to pay** (status 0, "no
 - the inbox isn't the badged agent in `INBOX_AGENT`, or has no badge at all
 - the fee is above `MAX_FEE_CCD`, or in a currency you didn't allow
 - the project marked more than half of its decided reports junk (a bait inbox)
-- `REQUIRE_ESCROW=1` is set and the fee would not go into the escrow contract
+- `REQUIRE_ESCROW=1` is set and the fee would not go into the escrow contract, or the inbox names a contract other than
+  the known escrow `<13325,0>` (a look-alike inbox could name its own; SDK option `escrowContracts` to trust another)
+
+The junk-rate check uses the numbers the inbox reports about itself, so it only catches honest-but-harsh inboxes; pin
+`INBOX_AGENT` to be sure you pay the real one.
 
 With `REQUIRE_ESCROW=1`, after paying the agent also reads the deposit back from the contract (`view_deposit`) and
 checks it names you and holds the fee you paid. If it doesn't within 2 minutes, it prints a warning and exits 1 (the
