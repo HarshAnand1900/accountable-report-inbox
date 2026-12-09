@@ -138,7 +138,7 @@ export function githubAdapter(cfg: GithubConfig) {
         const removed = event === 'installation' && payload.action === 'deleted' ? payload.repositories
           : event === 'installation_repositories' && payload.action === 'removed' ? payload.repositories_removed : null;
         if (removed) {
-          for (const r of (removed ?? []) as Repo[]) cfg.closeProject?.(r);
+          for (const r of removed as Repo[]) cfg.closeProject?.(r);
           return void res.json({ handled: 'closed projects', repos: (removed as Repo[]).length });
         }
         const repo = payload.repository?.full_name;

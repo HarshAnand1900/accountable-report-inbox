@@ -121,7 +121,7 @@ export function openDb(path: string) {
     setProjectRepo: db.prepare('UPDATE projects SET github_repo = ? WHERE id = ?'),
     setProjectName: db.prepare('UPDATE projects SET name = ? WHERE id = ?'),
     setProjectClosed: db.prepare('UPDATE projects SET closed = ? WHERE id = ?'),
-    allProjects: db.prepare('SELECT id, name, github_repo FROM projects ORDER BY id'),
+    allProjects: db.prepare('SELECT id, name, github_repo, closed FROM projects ORDER BY id'),
     allOwners: db.prepare(`SELECT owner_account AS account, json_group_array(DISTINCT agent_id) AS agents, MAX(created_at) AS last,
       COUNT(*) AS reports FROM reports GROUP BY owner_account ORDER BY last DESC`),
     // Once an account is linked to a person, it stays linked to that person: a later proof without the document, or
@@ -205,7 +205,7 @@ export function openDb(path: string) {
     },
     closeRepoProject: (repoId: number) => void s.setProjectClosed.run(1, `gh-${Number(repoId)}`),
     // shortcut: whole lists, no paging; page them once an inbox has thousands of owners or projects.
-    allProjects: () => s.allProjects.all() as { id: string; name: string; github_repo: string | null }[],
+    allProjects: () => s.allProjects.all() as { id: string; name: string; github_repo: string | null; closed: number }[],
     allOwners: () => (s.allOwners.all() as { account: string; agents: string; last: number; reports: number }[])
       .map((o) => ({ ...o, agents: JSON.parse(o.agents) as number[] })),
     addCredential: (c: { account: string; holderId: string; tx: string; issuedAt: number; validUntil: number; validReports: number; tier: string }) =>
@@ -270,8 +270,8 @@ export function openDb(path: string) {
     unfinishedReportIds: () => (s.unfinished.all() as { id: number }[]).map((r) => r.id),
 
     // Save the maintainer's decision, once. Returns false if it was already decided. The owner's record is computed from
-    // `reports` (ownerRecord), so nothing else to update. `ownerAccount` stays for callers; the old `owners` table is unused.
-    decide(id: number, decision: Decision, payoutTo: string | null, _ownerAccount: string, at = Date.now(), signed?: { signer: string; sig: string | null }, duplicateOf: number | null = null): boolean {
+    // `reports` (ownerRecord), so nothing else to update; the old `owners` table is unused.
+    decide(id: number, decision: Decision, payoutTo: string | null, at = Date.now(), signed?: { signer: string; sig: string | null }, duplicateOf: number | null = null): boolean {
       return s.decide.run(decision, payoutTo, at, signed?.signer ?? null, signed?.sig ?? null, duplicateOf, id).changes > 0;
     },
     setPayoutTx: (id: number, txHash: string) => s.setPayoutTx.run(txHash, id),

@@ -381,6 +381,12 @@ test('a project whose GitHub App was removed takes no reports, before any fee; i
   const s = submission({ projectId: id });
   const res = await fetch(`${base}/projects/${id}/reports`, { method: 'POST', headers: { 'Content-Type': 'application/json', 'X-Report-Signature': sign(s) }, body: JSON.stringify(s) });
   assert.equal(res.status, 410);
+  assert.equal((await (await fetch(`${base}/projects/${id}/stats`)).json()).closed, true);
+  // A fee already paid on chain is still stored, so the 30-day refund returns it.
+  onChainPayer = DEV;
+  const late = submission({ projectId: id });
+  const confirmed = await fetch(`${base}/projects/${id}/reports/confirm`, { method: 'POST', headers: { 'Content-Type': 'application/json', 'X-Report-Signature': sign(late) }, body: JSON.stringify({ ...late, transaction: 'e5'.repeat(32) }) });
+  assert.equal(confirmed.status, 201, await confirmed.text());
   db.repoProject(555, 'maria/gone');
   assert.equal(db.project(id)!.closed, 0);
 });

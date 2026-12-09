@@ -221,12 +221,13 @@ export function createApp(deps: Deps) {
   const claimed = new Map<string, number>(); // "owner project" → submissions in flight that will store a report
   const paying = new Set<string>(); // nonces of paying requests still in flight
   // `storing`: this request carries a payment, so it will store a report unless something fails.
-  async function admit(req: Request, res: Response, storing: boolean): Promise<Admitted | null> {
+  // `paid`: the fee is already on chain (/confirm), so even a closed project stores it, and the 30-day refund returns it.
+  async function admit(req: Request, res: Response, storing: boolean, paid = false): Promise<Admitted | null> {
     if (tooMany(req)) return stop(res, 429, 'Too many requests from this address; wait a minute');
     const project = db.project(String(req.params.id));
     if (!project) return stop(res, 404, 'Unknown project');
     // Its maintainers removed the GitHub App and can no longer decide here: a fee would only wait out the 30-day refund.
-    if (project.closed) return stop(res, 410, 'This project no longer takes reports (the GitHub App was removed from the repo)');
+    if (project.closed && !paid) return stop(res, 410, 'This project no longer takes reports (the GitHub App was removed from the repo)');
 
     const b = req.body ?? {};
     if (project.id === config.demoProject?.id && b.ownerAccount !== config.demoProject.account) return stop(res, 403, 'This project is only for the judges\' demo agent');
@@ -425,7 +426,7 @@ export function createApp(deps: Deps) {
   app.post('/projects/:id/reports/confirm', held(async (req, res) => {
     const transaction = req.body?.transaction;
     if (typeof transaction !== 'string' || !/^[0-9a-f]{64}$/.test(transaction)) return void fail(res, 400, 'transaction (64-char hex hash) is required');
-    const a = await admit(req, res, true);
+    const a = await admit(req, res, true, true);
     if (!a) return;
     if (db.paymentUsed(transaction)) return void fail(res, 409, 'This payment was already used for a report');
     // At least the current fee: a payment made before the maintainer lowered the fee still counts, and its full
@@ -495,7 +496,7 @@ export function createApp(deps: Deps) {
         // "try again" forever.
         const dep = await Promise.resolve().then(() => held.deposit(r.id)).catch(() => undefined);
         if (dep?.settled === 'expired') {
-          db.decide(r.id, 'expired', r.payer, r.owner_account, now());
+          db.decide(r.id, 'expired', r.payer, now());
           void finish(r.id).catch(() => {}); // the contract already refunded: this only anchors
           return void fail(res, 409, 'The escrow contract already refunded this report on expiry (refund_expired, open to anyone 30 days after the deposit, less an hour); it is recorded as expired and can no longer be decided');
         }
@@ -512,7 +513,7 @@ export function createApp(deps: Deps) {
         // The contract already paid (and checked the sender is the project's maintainer): saving its hash as the payout
         // makes the payout step only confirm it. The sender is recorded as the one who decided.
         const to = decision === 'junk' ? await held.fund() : r.payer; // where the contract actually sent it
-        if (db.decide(r.id, decision, to, r.owner_account, now(), { signer: d.sender, sig: null }, duplicateOf)) db.setPayoutTx(r.id, escrowTx);
+        if (db.decide(r.id, decision, to, now(), { signer: d.sender, sig: null }, duplicateOf)) db.setPayoutTx(r.id, escrowTx);
       } else {
         // Optional: the maintainer signs the decision with the account that proved their Concordium ID for this project.
         let signed: { signer: string; sig: string } | undefined;
@@ -526,7 +527,7 @@ export function createApp(deps: Deps) {
           signed = { signer: m.account, sig: JSON.stringify(req.body.signature) };
           try { anchorBytes({ ...r, decision, decision_signer: signed.signer, decision_sig: signed.sig, duplicate_of: duplicateOf }); } catch { return void fail(res, 400, 'This decision is too long to anchor with a signature; decide it unsigned'); }
         }
-        db.decide(r.id, decision, decision === "junk" ? keepTo : r.payer, r.owner_account, now(), signed, duplicateOf);
+        db.decide(r.id, decision, decision === "junk" ? keepTo : r.payer, now(), signed, duplicateOf);
       }
     } else if (decision && decision !== r.decision) {
       return void fail(res, 409, `Report already decided as ${r.decision}`);
@@ -577,7 +578,7 @@ export function createApp(deps: Deps) {
         const d = await held.deposit(id).catch(() => null);
         if (d === null || (d?.settled && d.settled !== 'expired')) continue;
       }
-      db.decide(id, "expired", r.payer, r.owner_account, now());
+      db.decide(id, "expired", r.payer, now());
     }
     for (const id of db.openEscrowIds()) await deposit(id).catch(() => {});
     for (const id of db.unfinishedReportIds()) await finish(id).catch(() => {});
@@ -930,7 +931,7 @@ export function createApp(deps: Deps) {
       if (r.dispute_tx) counts[isBlocked(r.owner_account) ? 'disputedFromBlocked' : 'disputed']++;
     }
     const decided = counts.valid + counts.junk + counts.duplicate - counts.junkFromBlocked;
-    return { project: projectId, ...counts, junkRate: decided ? (counts.junk - counts.junkFromBlocked) / decided : null, fees: feesOf(policyFor(projectId)), currency: assetOf(projectId), maintainerId: maintainerIdOf(projectId), requireId: !!db.project(projectId)?.require_id, requireSigned: !!db.project(projectId)?.require_signed };
+    return { project: projectId, ...counts, junkRate: decided ? (counts.junk - counts.junkFromBlocked) / decided : null, fees: feesOf(policyFor(projectId)), currency: assetOf(projectId), maintainerId: maintainerIdOf(projectId), requireId: !!db.project(projectId)?.require_id, requireSigned: !!db.project(projectId)?.require_signed, closed: !!db.project(projectId)?.closed };
   }
   function projectHint(projectId: string) {
     const s = statsOf(projectId);
@@ -951,7 +952,7 @@ export function createApp(deps: Deps) {
       const { record, tier, earnedTier, fee } = feeFor(o.account);
       return { account: o.account, agents: o.agents, reports: o.reports, lastActivity: o.last, ...record, tier, earnedTier, nextFeeCcd: fee, idVerified: identityOf(o.account).verified, credential: credentialOf(o.account).issued };
     });
-    const projects = db.allProjects().map((p) => ({ id: p.id, name: p.name, repo: p.github_repo, trusted: trusted.includes(p.id), ...statsOf(p.id) }));
+    const projects = db.allProjects().filter((p) => !p.closed).map((p) => ({ id: p.id, name: p.name, repo: p.github_repo, trusted: trusted.includes(p.id), ...statsOf(p.id) }));
     dirCache = { at: now(), body: { owners, projects, trustedProjects: trusted } };
     res.json(dirCache.body);
   });
