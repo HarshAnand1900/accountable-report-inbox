@@ -452,7 +452,7 @@ export function createApp(deps: Deps) {
       // settled: the contract already decided this open report (a decide tx that never reached us): the dashboard asks for
       // that tx instead of sending a second decide, which would only fail and burn gas.
       const settled = r.status === 'IN_QUEUE' && held && r.escrow_tx ? (await held.deposit(r.id).catch(() => undefined))?.settled ?? null : null;
-      const escrow = r.escrow ? { contract: held?.address ?? null, deposit: txLink(r.escrow_tx), settled, maintainer: held && held !== chain.escrow ? await held.maintainer(r.project_id).catch(() => null) : await escrowMaintainer(r.project_id).catch(() => null) } : undefined;
+      const escrow = r.escrow ? { contract: held?.address ?? null, deposit: txLink(r.escrow_tx), settled, maintainer: r.status !== 'IN_QUEUE' ? null : held && held !== chain.escrow ? await held.maintainer(r.project_id).catch(() => null) : await escrowMaintainer(r.project_id).catch(() => null) } : undefined;
       return { ...r, decisionMessages, escrow, ownerRecord: record, ownerTier: tier, ownerIdentity: identityOf(r.owner_account), ownerCredential: credentialOf(r.owner_account), badgeNow, links: { payment: txLink(r.payment_tx), payout: txLink(r.payout_tx), anchor: txLink(r.anchor_tx), dispute: txLink(r.dispute_tx ?? null) } };
     }));
     rows.sort((x, y) => Number(x.status !== 'IN_QUEUE') - Number(y.status !== 'IN_QUEUE') || TIER_ORDER[x.ownerTier] - TIER_ORDER[y.ownerTier] || x.created_at - y.created_at);
@@ -578,6 +578,8 @@ export function createApp(deps: Deps) {
         const d = await held.deposit(id).catch(() => null);
         if (d === null || (d?.settled && d.settled !== 'expired')) continue;
       }
+      // Never deposited (its hash is saved before broadcast, so none was sent): the inbox still holds the fee and refunds it.
+      if (r.escrow && !r.escrow_tx) db.setEscrowOff(id);
       db.decide(id, "expired", r.payer, now());
     }
     for (const id of db.openEscrowIds()) await deposit(id).catch(() => {});

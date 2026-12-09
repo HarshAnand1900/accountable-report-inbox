@@ -1644,6 +1644,42 @@ test('break-it: escrow auto-refund waits until the contract allows it when the d
   assert.equal(db.report(id)!.status, 'ANCHORED');
 });
 
+test('audit: an escrow fee whose deposit never went out is refunded by the inbox on expiry, not stuck on refund_expired', async () => {
+  const OWNER = '4euPK8NZGKNWJrn5XkqwT8WPatB6HZ4y3iLNPsNK9tGSr1kYtk';
+  badges.ownerBadge = { valid: true, ownerAccount: OWNER, agentId: 1565, issues: [], via: 'mcp' };
+  verifyReply = { isValid: true, payer: OWNER };
+  settleReply = { ...settleReply, payer: OWNER, transaction: '8'.repeat(64) };
+  const entries: string[] = [];
+  const escrowChain: Chain = {
+    ...fakeChain,
+    escrow: {
+      address: { index: 9000, subindex: 0 },
+      maintainer: async (p) => (p === 'demo' ? '4maintainerAccount' : null),
+      // Every send fails before broadcast (e.g. the inbox account can't cover fee + gas): no hash is ever saved.
+      prepare: async (entry) => { entries.push(entry); throw new Error('insufficient balance'); },
+      readDecision: async () => null,
+      decideSchema: async () => 'x',
+      deposit: async () => false as any, // the contract has no deposit for this report
+      fund: async () => CONTRACT_FUND,
+    },
+  };
+  const made = createApp({ ...lastDeps, chain: escrowChain });
+  const srv = made.app.listen(0);
+  servers.push(srv);
+  await new Promise((r) => srv.once('listening', r));
+  const s = submission({ ownerAccount: OWNER, badge: 'ownerBadge' });
+  const res = await fetch(`http://127.0.0.1:${(srv.address() as AddressInfo).port}/projects/demo/reports`, { method: 'POST', headers: { 'Content-Type': 'application/json', 'X-Report-Signature': sign(s), 'PAYMENT-SIGNATURE': payment }, body: JSON.stringify(s) });
+  const id = (await res.json()).reportId;
+  await new Promise((r) => setTimeout(r, 50));
+  assert.deepEqual([db.report(id)!.escrow, db.report(id)!.escrow_tx], [1, null], 'an escrow report whose deposit never went out');
+  const before = sent.length;
+  clock += 30 * 24 * 60 * 60_000 + 60_000;
+  await made.expireOld();
+  assert.ok(!entries.includes('refund_expired'), 'no refund_expired for a deposit that never existed');
+  assert.ok(sent.slice(before).some((t) => t.kind === 'transfer' && t.to === OWNER), 'the inbox refunds from its own account');
+  assert.equal(db.report(id)!.status, 'ANCHORED');
+});
+
 test('break-it (outside review): on an escrow project a payment from another account than the owner is refused before settle, so the deposit always names the paying owner', async () => {
   const calls: string[] = [];
   const escrowChain: Chain = { ...fakeChain, escrow: {
