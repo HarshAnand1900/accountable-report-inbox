@@ -811,7 +811,8 @@ export function createApp(deps: Deps) {
         ? await escrow.readDecision(r.payout_tx, 0).then((x) => (x ? x.sender === r.decision_signer && x.report === r.id && x.decision === r.decision : null), () => null)
         : null,
     };
-    if (r.status === 'ANCHORED' && out.refundsPayer && out.amountMatches && out.settledMatches && out.deciderMatches !== false) escrowChecks.set(r.id, out);
+    // Cache only a full pass: a null (node didn't answer) must be asked again next time (outside tester, report 33).
+    if (r.status === 'ANCHORED' && out.refundsPayer && out.amountMatches && out.settledMatches && (out.deciderMatches === true || r.decision === 'expired')) escrowChecks.set(r.id, out);
     return out;
   }
 
@@ -851,7 +852,7 @@ export function createApp(deps: Deps) {
         const wrong = [e.refundsPayer === false && 'the deposit refunds another account', e.amountMatches === false && 'the deposit holds a different amount than was paid',
           e.settledMatches === false && 'the contract settled it differently than recorded', e.deciderMatches === false && 'the decide transaction came from another account'].filter(Boolean);
         if (verified === true && wrong.length) { verified = false; issue = `Escrow: ${wrong.join('; ')}`; }
-        else if (verified === true && [e.refundsPayer, e.amountMatches, e.settledMatches].includes(null) && r.status === 'ANCHORED') { verified = null; issue = 'Escrow: the node did not answer for the contract (not a mismatch)'; }
+        else if (verified === true && parts.includes(null) && r.status === 'ANCHORED') { verified = null; issue = 'Escrow: the node did not answer for the contract (not a mismatch)'; }
       }
       Object.assign(decisions[i], { verified, verifyIssue: issue, signatureVerified });
       if (!trusted.includes(r.project_id)) continue;

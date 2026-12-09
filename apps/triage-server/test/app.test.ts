@@ -1302,7 +1302,7 @@ test('escrow: the fee goes into the contract, only the maintainer\'s on-chain de
         const hash = 'e5' + (calls.length + 1).toString(16).padStart(62, '0');
         return { hash, submit: async () => void calls.push({ entry, param: Buffer.from(param).toString('hex'), micro, hash }) };
       },
-      readDecision: async (h) => decisions.get(h) ?? null,
+      readDecision: async (h) => { if (decisionDown) throw new Error('node hiccup'); return decisions.get(h) ?? null; },
       decideSchema: async () => 'c2NoZW1h',
       // What the contract holds: the amount, and how it settled (the maintainer's decide, or an expiry someone triggered).
       deposit: async (rep: number) => ({ owner: OWNER, amount: depositMicro, settled: settledOnChain ?? [...decisions.values()].find((x) => x.report === rep)?.decision ?? null }),
@@ -1310,6 +1310,7 @@ test('escrow: the fee goes into the contract, only the maintainer\'s on-chain de
     },
   };
   let depositMicro = 100_000_000;
+  let decisionDown = false;
   const made = createApp({ ...lastDeps, chain: escrowChain });
   const srv = made.app.listen(0);
   servers.push(srv);
@@ -1354,6 +1355,11 @@ test('escrow: the fee goes into the contract, only the maintainer\'s on-chain de
   assert.deepEqual([short.verified, short.escrowAmountMatches, short.escrowPayoutVerified], [false, false, false], 'a 1-microCCD deposit for a 100 CCD fee is a mismatch');
   assert.match(short.verifyIssue, /different amount/);
   depositMicro = 100_000_000;
+  // The decide-tx read fails once (outside tester, report 33): not "verified", and not cached for later.
+  decisionDown = true;
+  const hiccup = await verifyRow();
+  assert.deepEqual([hiccup.verified, hiccup.escrowPayoutVerified], [null, null], JSON.stringify(hiccup));
+  decisionDown = false;
   const row = await verifyRow();
   assert.deepEqual([row.verified, row.escrowRefundsPayer, row.escrowAmountMatches, row.escrowSettledMatches, row.signatureVerified, row.signedVia],
     [true, true, true, true, true, 'escrow decide transaction'], JSON.stringify(row));
