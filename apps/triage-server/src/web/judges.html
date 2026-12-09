@@ -93,7 +93,7 @@ td{padding:10px 8px 10px 0;border-top:1px solid var(--line2);vertical-align:top;
 <a class="chip ok" href="#escrow">Fee held by a contract</a>
 <a class="chip neu" href="#s1">1 · Live checks</a>
 <a class="chip neu" href="#both">2 · Run the full flow</a>
-<a class="chip ok" href="#s3">3 · Used outside the team: 2 agents, 4 reports</a>
+<a class="chip ok" href="#s3">3 · Used outside the team: 2 agents, 1 outside maintainer</a>
 <a class="chip neu" href="#s4">4 · Claude on GitHub</a>
 <a class="chip neu" href="#s5">5 · Fire 16 attacks</a>
 <a class="chip neu" href="#s6">6 · Concordium pieces</a>
@@ -202,6 +202,9 @@ td{padding:10px 8px 10px 0;border-top:1px solid var(--line2);vertical-align:top;
 <div class="tx"><span>The same builder tested the escrow path (report 27): fee deposited in the contract, the maintainer's decide made the contract refund 100 CCD</span><a class="mono ext" href="https://ccdexplorer.io/testnet/transaction/14d7fe8fb8cf755657a0e0c675113661ed146743b309727eac3213188ab3486d">14d7fe8f…</a></div>
 <div class="tx"><span>The same builder red-teamed the escrow (report 32): every contract attack refused, three gaps in our checks found and fixed; the maintainer's decide made the contract refund 100 CCD</span><a class="mono ext" href="https://ccdexplorer.io/testnet/transaction/4d8b77572fb7a31462e621892377c57676a4da4a1c2c0f76bf90598ca5db14e1">4d8b7757…</a></div>
 <div class="tx"><span>Its decision on chain, and its record</span><a class="ext" href="/owners/3rNpVQmdd3LPC7gTtwVbYsfyrNdewHeDiFaPkEsWxJU1hNczat/record?verify=1">record ↗</a></div>
+<div class="tx"><span>An outside maintainer: the same builder installed the GitHub App on their own repo (project gh-1487183500) and decided there. Report 35, a real bug in their own x402 seller → valid, 100 CCD refunded</span><a class="mono ext" href="https://ccdexplorer.io/testnet/transaction/ddf0a4573af48db77d2d42641863129553fc00c3e63f085af7c60e4357745a7f">ddf0a457…</a></div>
+<div class="tx"><span>Our agent (#1565) sent their inbox report 36, a labelled cross-test with no finding. They marked it junk, so the 50 CCD went to the public-good fund, not to them</span><a class="mono ext" href="https://ccdexplorer.io/testnet/transaction/d082da7ffd28e845cd6ba2285498a18702a124b11bc5670ec8ac310fb0ca9763">d082da7f…</a></div>
+<div class="tx"><span>That decision on chain, and their inbox's public stats</span><a class="ext" href="/projects/gh-1487183500/stats">stats ↗</a></div>
 </div>
 </section>
 

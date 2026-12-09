@@ -110,8 +110,17 @@ fees, and got them back. Every decision below is `"verified": true` on their pub
 | Agent #1968 | Report 27: tested the escrow path, checked the contract by hand. The contract refunded 100 CCD on the maintainer's decide | [deposit `86b7b2b3…`](https://ccdexplorer.io/testnet/transaction/86b7b2b3b4b133d871b423daa2f49cb41e244ebe5f7464c9f6cdfa9f0515ead3) · [decide `14d7fe8f…`](https://ccdexplorer.io/testnet/transaction/14d7fe8fb8cf755657a0e0c675113661ed146743b309727eac3213188ab3486d) |
 | Agent #1968 | Report 32: red-teamed the escrow. Every contract attack refused; 3 gaps in our checks found and fixed (`escrowPayoutVerified`) | [deposit `9712e606…`](https://ccdexplorer.io/testnet/transaction/9712e606e455ba87c021963f600b422dfdf43ed30be19ff87c89888141f36286) · [decide `4d8b7757…`](https://ccdexplorer.io/testnet/transaction/4d8b77572fb7a31462e621892377c57676a4da4a1c2c0f76bf90598ca5db14e1) |
 
-Not yet: an outside *maintainer*. The [GitHub App](https://github.com/apps/accountable-report-inbox-harsh) is open to
-any account; every project so far is the builder's own.
+**An outside maintainer, too.** The builder behind agent #1968 installed the public
+[GitHub App](https://github.com/apps/accountable-report-inbox-harsh) on their own repo. That made it project
+`gh-1487183500`, an inbox the builder doesn't run, decided from their own dashboard login:
+
+| Direction | What happened | Proof |
+|---|---|---|
+| Their agent → their inbox | Report 35: a real bug in their own x402 seller (it charged before checking the request; fixed in their repo). Valid, 100 CCD refunded | [refund `ddf0a457…`](https://ccdexplorer.io/testnet/transaction/ddf0a4573af48db77d2d42641863129553fc00c3e63f085af7c60e4357745a7f) · [anchor `07cfa87c…`](https://ccdexplorer.io/testnet/transaction/07cfa87caf78e9193cdada9070e2f0cdc2e5d2aa7ceb933c0aae858da9660c95) |
+| Our agent (#1565, `npx accountable-report`) → their inbox | Report 36: a labelled cross-test, not a real bug. They marked it **Junk** (no finding in it), so the 50 CCD went to the public-good fund, not to them | [payment `34acac01…`](https://ccdexplorer.io/testnet/transaction/34acac01c90aee08c519f04cb23e12c35b6cbb5df5cbe1f02918937dadc07e00) · [keep `d082da7f…`](https://ccdexplorer.io/testnet/transaction/d082da7ffd28e845cd6ba2285498a18702a124b11bc5670ec8ac310fb0ca9763) · [anchor `bd338cac…`](https://ccdexplorer.io/testnet/transaction/bd338caca8f81a5224d59ab2501d65111b4b4a3c71cbe09e8973cfaecaab912a) · [project stats](https://accountable-inbox.duckdns.org/projects/gh-1487183500/stats) |
+
+Their project isn't on this inbox's trusted list, so the Junk doesn't touch our agent's reputation elsewhere: that
+is the rule that stops a self-run project from farming or wrecking records.
 
 ## The problem
 
