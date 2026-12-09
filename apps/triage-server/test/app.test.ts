@@ -1304,10 +1304,12 @@ test('escrow: the fee goes into the contract, only the maintainer\'s on-chain de
       },
       readDecision: async (h) => decisions.get(h) ?? null,
       decideSchema: async () => 'c2NoZW1h',
-      deposit: async () => ({ owner: '4euPK8NZGKNWJrn5XkqwT8WPatB6HZ4y3iLNPsNK9tGSr1kYtk', settled: settledOnChain }),
+      // What the contract holds: the amount, and how it settled (the maintainer's decide, or an expiry someone triggered).
+      deposit: async (rep: number) => ({ owner: OWNER, amount: depositMicro, settled: settledOnChain ?? [...decisions.values()].find((x) => x.report === rep)?.decision ?? null }),
       fund: async () => CONTRACT_FUND,
     },
   };
+  let depositMicro = 100_000_000;
   const made = createApp({ ...lastDeps, chain: escrowChain });
   const srv = made.app.listen(0);
   servers.push(srv);
@@ -1345,8 +1347,17 @@ test('escrow: the fee goes into the contract, only the maintainer\'s on-chain de
   assert.equal(r.payout_to, CONTRACT_FUND, 'junk is recorded as going where the contract sent it, its own fund');
   assert.equal(sent.filter((s) => s.kind === 'transfer').length, 0, 'the inbox account sent no money: the contract did');
   assert.equal(sent.filter((s) => s.kind === 'anchor').length, 1, 'still anchored for the reputation record');
-  const rec = await (await fetch(`${url}/owners/${OWNER}/record?verify=1`)).json();
-  assert.equal(rec.decisions.find((x: any) => x.reportId === id).escrowRefundsPayer, true, 'the contract refunds the account that paid');
+  // ?verify=1 reads the contract, not just the anchor (outside tester, report 32): amount, settlement, decider.
+  const verifyRow = async () => (await (await fetch(`${url}/owners/${OWNER}/record?verify=1`)).json()).decisions.find((x: any) => x.reportId === id);
+  depositMicro = 1;
+  const short = await verifyRow();
+  assert.deepEqual([short.verified, short.escrowAmountMatches], [false, false], 'a 1-microCCD deposit for a 100 CCD fee is a mismatch');
+  assert.match(short.verifyIssue, /different amount/);
+  depositMicro = 100_000_000;
+  const row = await verifyRow();
+  assert.deepEqual([row.verified, row.escrowRefundsPayer, row.escrowAmountMatches, row.escrowSettledMatches, row.signatureVerified, row.signedVia],
+    [true, true, true, true, true, 'escrow decide transaction'], JSON.stringify(row));
+  assert.equal(row.escrowStatus, 'deposited');
   // After the decision: handing in the same decide tx is a safe retry; any other hash is refused (outside review, Dec 8).
   assert.equal((await decideOn(id, { decision: 'junk', escrowTx: 'd'.repeat(64) })).status, 200, 'same tx again: retry');
   assert.equal((await decideOn(id, { decision: 'junk', escrowTx: '0'.repeat(64) })).status, 409, 'a made-up tx for a decided report');
@@ -1383,12 +1394,34 @@ test('escrow: the fee goes into the contract, only the maintainer\'s on-chain de
   assert.equal(calls.length, before, 'no refund_expired of ours: it would only fail');
   assert.equal(db.report(id3)!.status, 'ANCHORED');
 
+  // A decide that failed on chain is a plain 400; one handed in after someone's early refund_expired is recorded as expired.
+  settleReply = { ...settleReply, transaction: 'c4'.repeat(32) };
+  const id4 = await pay(mine());
+  await new Promise((r) => setTimeout(r, 50));
+  rejectedTx.add('ab'.repeat(32));
+  assert.equal((await decideOn(id4, { decision: 'junk', escrowTx: 'ab'.repeat(32) })).status, 400, 'failed on chain: nothing decided');
+  settledOnChain = 'expired';
+  const late = await decideOn(id4, { decision: 'junk', escrowTx: 'd'.repeat(64) });
+  settledOnChain = null;
+  assert.equal(late.status, 409);
+  assert.match(late.body.error, /refunded this report on expiry/);
+  assert.equal(db.report(id4)!.decision, 'expired', 'not a 409 forever: the expiry is recorded');
+  await new Promise((r) => setTimeout(r, 50));
+
+  // A deposit the contract refused: the record says so instead of hiding it.
+  db.setEscrowOff(id4);
+  const failedRow = (await (await fetch(`${url}/owners/${OWNER}/record`)).json()).decisions.find((x: any) => x.reportId === id4);
+  assert.match(failedRow.escrowStatus, /^failed/);
+  assert.ok(failedRow.escrowDepositFailed);
+
   // The node can't say whether the project uses escrow: refuse before any fee, never fall back to the inbox account.
+  settleReply = { ...settleReply, transaction: 'c5'.repeat(32) };
+  clock += 2 * 60_000; // past the maintainer lookup's cache
   escrowDown = true;
   const s4 = mine();
   const down = await fetch(`${url}/projects/demo/reports`, { method: 'POST', headers: { 'Content-Type': 'application/json', 'X-Report-Signature': sign(s4), 'PAYMENT-SIGNATURE': payment }, body: JSON.stringify(s4) });
   escrowDown = false;
-  assert.equal(down.status, 503);
+  assert.equal(down.status, 503, await down.text());
 });
 
 test('escrow: a maintainer with a proven ID turns it on once; the inbox registers that account; agents see it in the 402', async () => {

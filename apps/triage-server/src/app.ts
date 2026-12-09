@@ -479,8 +479,20 @@ export function createApp(deps: Deps) {
       if (r.escrow) {
         const held = escrowOf(chain, r);
         if (!onChain || !held) return void fail(res, 400, "This report's fee is held by the escrow contract: decide it from the project's maintainer account in the Concordium Wallet, then send the transaction hash as escrowTx");
+        // Anyone may call refund_expired from 30 days after the deposit, less an hour, a little before the inbox's own 30
+        // days. If that happened, every decide now fails on chain (AlreadySettled): record the expiry instead of answering
+        // "try again" forever.
+        const dep = await Promise.resolve().then(() => held.deposit(r.id)).catch(() => undefined);
+        if (dep?.settled === 'expired') {
+          db.decide(r.id, 'expired', r.payer, r.owner_account, now());
+          void finish(r.id).catch(() => {}); // the contract already refunded: this only anchors
+          return void fail(res, 409, 'The escrow contract already refunded this report on expiry (refund_expired, open to anyone 30 days after the deposit, less an hour); it is recorded as expired and can no longer be decided');
+        }
         const d = await held.readDecision(escrowTx);
-        if (!d) return void fail(res, 409, 'That transaction is not a finalized decide call on the escrow contract (yet); try again in a minute');
+        if (!d) {
+          if ((await Promise.resolve().then(() => chain.txState(escrowTx)).catch(() => null)) === 'failed') return void fail(res, 400, 'That transaction failed on chain; nothing was decided');
+          return void fail(res, 409, 'That transaction is not a finalized decide call on the escrow contract (yet); try again in a minute');
+        }
         if (d.report !== r.id || d.decision !== decision) return void fail(res, 400, `That transaction decided report ${d.report} as ${d.decision}, not report ${r.id} as ${decision}`);
         // The contract already paid (and checked the sender is the project's maintainer): saving its hash as the payout
         // makes the payout step only confirm it. The sender is recorded as the one who decided.
@@ -778,18 +790,29 @@ export function createApp(deps: Deps) {
     return v;
   }
 
-  // True when the contract's deposit for this report names the account that paid over x402 (the inbox already requires
-  // that payer to be the signing owner). Null when the node didn't answer. A deposit's owner never changes: kept once true.
-  const depositChecks = new Set<number>();
-  async function escrowRefundsPayer(r: ReportRow): Promise<boolean | null> {
-    if (depositChecks.has(r.id)) return true;
-    const escrow = escrowOf(chain, r);
-    if (!escrow) return null;
+  // An escrow report, read back from the contract itself: the deposit names the account that paid over x402 (the inbox
+  // already requires that payer to be the signing owner), holds the fee that was paid, and was settled the way the inbox
+  // recorded; the decide transaction came from the account recorded as deciding. Null fields: the node didn't answer (or,
+  // for settled, the report is still open). Kept once everything is true for a finished report: none of it can change.
+  type EscrowCheck = { refundsPayer: boolean | null; amountMatches: boolean | null; settledMatches: boolean | null; deciderMatches: boolean | null };
+  const escrowChecks = new Map<number, EscrowCheck>();
+  async function escrowCheck(r: ReportRow): Promise<EscrowCheck> {
+    const hit = escrowChecks.get(r.id);
+    if (hit) return hit;
+    const escrow = escrowOf(chain, r)!;
     const d = await escrow.deposit(r.id).catch(() => null);
-    if (d === null) return null;
-    const ok = !!d && d.owner === r.payer && r.payer === r.owner_account;
-    if (ok) depositChecks.add(r.id);
-    return ok;
+    const decided = r.status !== 'IN_QUEUE' && !!r.decision;
+    const out: EscrowCheck = {
+      refundsPayer: d === null ? null : !!d && d.owner === r.payer && r.payer === r.owner_account,
+      amountMatches: d === null ? null : !!d && d.amount === r.fee_micro,
+      settledMatches: d === null || !decided ? null : !!d && d.settled === r.decision,
+      // A maintainer's decide: the chain checked that transaction's signature; the payout link is that transaction.
+      deciderMatches: decided && r.decision !== 'expired' && r.payout_tx
+        ? await escrow.readDecision(r.payout_tx, 0).then((x) => (x ? x.sender === r.decision_signer && x.report === r.id && x.decision === r.decision : null), () => null)
+        : null,
+    };
+    if (r.status === 'ANCHORED' && out.refundsPayer && out.amountMatches && out.settledMatches && out.deciderMatches !== false) escrowChecks.set(r.id, out);
+    return out;
   }
 
   app.get('/owners/:account/record', async (req, res) => {
@@ -802,18 +825,32 @@ export function createApp(deps: Deps) {
       reportId: r.id, project: r.project_id, counts: trusted.includes(r.project_id), agentId: r.agent_id, kind: r.kind,
       status: r.status, decision: r.decision, contentHash: r.content_hash, anchor: txLink(r.anchor_tx), payout: txLink(r.payout_tx),
       // A signed decision: anyone can check the signature against the signer's on-chain keys, and its hash is in the anchor.
+      // On escrow reports the maintainer signs the decide transaction itself (the payout link), so there is no separate
+      // message signature and no "s" in the anchor.
       signedBy: r.decision_signer, signature: r.decision_sig ? JSON.parse(r.decision_sig) : null,
-      // Escrow: the fee sat in the contract; the payout link is then the maintainer's own decide transaction.
-      escrowDeposit: txLink(r.escrow_tx),
+      signedVia: !r.decision_signer ? null : r.decision_sig ? 'wallet message signature' : 'escrow decide transaction',
+      // Escrow: the fee sat in the contract; the payout link is then the maintainer's own decide transaction. A deposit
+      // the contract refused leaves the fee with the inbox (the normal path): said here, not hidden.
+      escrowDeposit: r.escrow ? txLink(r.escrow_tx) : null,
+      escrowStatus: r.escrow ? (r.escrow_tx ? 'deposited' : 'pending') : r.escrow_tx ? 'failed: the contract refused the deposit, so the inbox holds this fee' : null,
+      ...(!r.escrow && r.escrow_tx ? { escrowDepositFailed: txLink(r.escrow_tx) } : {}),
     }));
     if (req.query.verify !== '1') return void res.json({ ownerAccount: account, identity: identityOf(account), credential: credentialOf(account), ...record, tier, earnedTier, idNeeded, nextFeeCcd: fee, trustedProjects: trusted, decisions });
 
     const onChain = { valid: 0, junk: 0, duplicate: 0, expired: 0, unverified: 0 };
     for (const [i, r] of rows.entries()) {
-      const { verified, issue, signatureVerified } = await checkAnchor(r);
+      let { verified, issue, signatureVerified } = await checkAnchor(r);
+      // Escrow: the anchor alone says nothing about the money, so read the contract too (outside tester, report 32).
+      if (r.escrow && r.escrow_tx && escrowOf(chain, r)) {
+        const e = await escrowCheck(r);
+        Object.assign(decisions[i], { escrowRefundsPayer: e.refundsPayer, escrowAmountMatches: e.amountMatches, escrowSettledMatches: e.settledMatches });
+        if (e.deciderMatches !== null) signatureVerified = e.deciderMatches;
+        const wrong = [e.refundsPayer === false && 'the deposit refunds another account', e.amountMatches === false && 'the deposit holds a different amount than was paid',
+          e.settledMatches === false && 'the contract settled it differently than recorded', e.deciderMatches === false && 'the decide transaction came from another account'].filter(Boolean);
+        if (verified === true && wrong.length) { verified = false; issue = `Escrow: ${wrong.join('; ')}`; }
+        else if (verified === true && [e.refundsPayer, e.amountMatches, e.settledMatches].includes(null) && r.status === 'ANCHORED') { verified = null; issue = 'Escrow: the node did not answer for the contract (not a mismatch)'; }
+      }
       Object.assign(decisions[i], { verified, verifyIssue: issue, signatureVerified });
-      // Escrow: the inbox wrote the deposit, so show from the contract itself that it refunds the account that paid.
-      if (r.escrow_tx && escrowOf(chain, r)) decisions[i].escrowRefundsPayer = await escrowRefundsPayer(r);
       if (!trusted.includes(r.project_id)) continue;
       if (verified) onChain[r.decision as keyof typeof onChain]++;
       else if (verified === false) onChain.unverified++;

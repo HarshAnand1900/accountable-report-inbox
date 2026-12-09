@@ -101,7 +101,9 @@ Act at all.
    `network`, `CCD_NET` in the CLI and MCP server). Not yet run against mainnet: the first run checks each lookup.
 2. Set `EURO_TOKEN` to mainnet EURQ.
 3. Redeploy the escrow contract with the two-step handoff, from a verifiable build (same process as today:
-   `cargo concordium build --verifiable`, source archive published).
+   `cargo concordium build --verifiable`, source archive published). The same redeploy also: keys deposits by a salted
+   hash instead of the plain report number (so `view_deposit` can't list who has a report open where), opens
+   `refund_expired` exactly 30 days after the deposit (not an hour early), and refuses deposits below the project's fee.
 4. Move the operator, escrow-operator and issuer keys to Dfns.
 5. Separate the roles: a foundation's published public-good account, and different people as operator, maintainers and
    agents (on testnet one person plays every role).

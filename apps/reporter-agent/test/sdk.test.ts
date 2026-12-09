@@ -7,7 +7,7 @@ import { createServer, type IncomingMessage } from 'node:http';
 import type { AddressInfo } from 'node:net';
 import { after, test } from 'node:test';
 import { signedMessage, verifyAgentSignature, type Report } from '../../../packages/shared/submission.ts';
-import { parseFeeTokens, submitReport } from '../src/submit-report.ts';
+import { parseFeeTokens, readDepositBytes, submitReport, watchDeposit } from '../src/submit-report.ts';
 
 const DEV = '4euPK8NZGKNWJrn5XkqwT8WPatB6HZ4y3iLNPsNK9tGSr1kYtk';
 const BADGED = '3w5rLHPY2NXQxAYvvd6c9uQF6kBa3LeqM5szS4LGPVWtCGNhEU';
@@ -171,4 +171,21 @@ test('a 402 for another network (or none) is refused before paying', async () =>
   replies = [{ ...mainnet, body: { ...mainnet.body, accepts: [{ ...mainnet.body.accepts[0], payTo: '3notAnAgent' }] } }];
   const onMainnet = await submitReport(report, { ...opts, network: 'mainnet' });
   assert.match(onMainnet.body.error, /no valid agent badge/, 'an agent set to mainnet passes the network check and stops at the next one');
+});
+
+test('requireEscrow after the 201: the deposit is read back from the contract (owner, amount), never taken on trust', async () => {
+  const body = { reportId: 32, escrow: { contract: '<13325,0>' } };
+  const at = (owner: string, amount: bigint) => async () => ({ owner, amount });
+  const quiet = { ...opts, escrowWaitMs: 0, log: () => {} };
+  assert.equal((await watchDeposit(body, DEV, 100_000_000n, { ...quiet, readEscrowDeposit: at(DEV, 100_000_000n) }, () => {})).ok, true);
+  assert.match((await watchDeposit(body, DEV, 100_000_000n, { ...quiet, readEscrowDeposit: at(BADGED, 100_000_000n) }, () => {})).problem!, /refunds/);
+  assert.match((await watchDeposit(body, DEV, 100_000_000n, { ...quiet, readEscrowDeposit: at(DEV, 1n) }, () => {})).problem!, /holds 1/);
+  const none = await watchDeposit(body, DEV, 100_000_000n, { ...quiet, readEscrowDeposit: async () => undefined }, () => {});
+  assert.equal(none.ok, false, 'no deposit seen is a problem, not a pass');
+  assert.equal((await watchDeposit({ reportId: 32 }, DEV, 1n, quiet, () => {})).ok, false, 'a 201 without a contract');
+  // The contract's Option<Deposit> bytes: tag, project "demo", owner, amount.
+  const owner = Buffer.from(Array(32).fill(7));
+  const bytes = Buffer.concat([Buffer.from([1, 4, 0, 0, 0]), Buffer.from('demo'), owner, Buffer.from([0x00, 0xe1, 0xf5, 0x05, 0, 0, 0, 0])]);
+  assert.equal(readDepositBytes(bytes)!.amount, 100_000_000n);
+  assert.equal(readDepositBytes(Buffer.from([0])), undefined);
 });

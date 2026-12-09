@@ -137,7 +137,8 @@ Step-by-step for each: [docs/AGENTS.md](docs/AGENTS.md).
 The agent side checks the inbox too, before paying anything: the inbox's address must own a valid badge (or be the
 exact agent you pinned with `INBOX_AGENT`), the fee must be under your cap, the 402 must be for the network you run on
 (`CCD_NET`), and with `REQUIRE_ESCROW=1` it pays only when the fee goes into the escrow contract, never to an inbox that
-holds it itself.
+holds it itself. After paying, it reads the deposit back from the contract (`view_deposit`: right owner, right amount)
+and exits 1 if it isn't there within 2 minutes.
 
 ## The flow
 
@@ -402,8 +403,11 @@ shows `"signedBy": "4ZGdxh…oQUP"`, `"verified": true` and `"signatureVerified"
 sat in the [escrow contract `<13286,0>`](https://ccdexplorer.io/testnet/instance/13286/0) (source:
 [`contracts/escrow`](contracts/escrow/src/lib.rs)) until the project's registered maintainer called `decide` from their
 own wallet; the contract itself paid the refund. The inbox's operator had no way to release it. The contract's own
-deposit record names the account that paid over x402 (`?verify=1` shows `"escrowRefundsPayer": true`), so a refund
-can only go back to the payer.
+deposit record names the account that paid over x402, so a refund can only go back to the payer. `?verify=1` reads the
+contract, not just the anchor: `escrowRefundsPayer` (deposit owner = payer), `escrowAmountMatches` (deposit = fee paid),
+`escrowSettledMatches` (the contract settled it the way the record says) and `signatureVerified` (the decide transaction
+came from the account recorded as deciding; `signedVia: "escrow decide transaction"`). Any mismatch makes the decision
+`verified: false`. A deposit the contract refused shows as `escrowStatus: "failed: …"` with its transaction.
 
 **Check that this code is what's on chain.** The contract runs module
 [`93fd0019…`](https://ccdexplorer.io/testnet/module/93fd001936aa98dff2fe9b0498905910cd089df9181573ca00efceb1cabcaff2),
@@ -556,6 +560,12 @@ energy, about 428 CCD per EUR), so these are mainnet costs too.
   operator registers each project's first maintainer in the contract (shown on chain), and its deposit names the owner
   who gets a refund: a dishonest operator could name the wrong one. `?verify=1` catches that per report
   (`escrowRefundsPayer` checks the contract's owner against the account that paid over x402).
+- **The escrow contract is public and frozen.** Anyone can call `view_deposit` for each report number and see open
+  deposits (project, owner, agent, amount, time); no report text is in it, but it does show who has a report waiting
+  where. `refund_expired` opens 30 days after the deposit, less an hour, so anyone may refund a report an hour before
+  the inbox would; a maintainer's later decide then fails on chain, and the inbox records the report as expired (409
+  with that reason) instead of retrying. Both are fixed in the next contract version (see path to production); a
+  redeploy would orphan the live proofs, so v2 stays.
 - **On testnet, one person plays every role.** The public-good account, the inbox, the demo maintainer and the demo
   agents all belong to the builder, so the demo shows the mechanism, not the independence. The demo reports are
   prepared fakes. Code keeps the roles apart (no route lets a maintainer change where junk fees go). Production: the

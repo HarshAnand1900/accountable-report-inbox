@@ -213,7 +213,7 @@ test('escrow view_deposit is read with its deposit time (the contract counts ref
   const len = Buffer.alloc(4); len.writeUInt32LE(project.length);
   const at = 1765000000000;
   const open = Buffer.concat([Buffer.from([1]), len, project, Buffer.from(AccountAddress.fromBase58(owner).decodedAddress), u64(50_000_000), u64(at), Buffer.from([0]), u64(1565)]);
-  assert.deepEqual(escrowParams.readDeposit(open), { owner, settled: null, at });
+  assert.deepEqual(escrowParams.readDeposit(open), { owner, amount: 50_000_000, settled: null, at });
   const settled = Buffer.concat([open.subarray(0, open.length - 9), Buffer.from([1, 0]), u64(1565)]);
   assert.equal(escrowParams.readDeposit(settled)!.settled, 'valid');
   assert.equal(escrowParams.readDeposit(Buffer.from([0])), undefined);

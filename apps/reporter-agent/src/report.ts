@@ -40,4 +40,6 @@ const result = await submitReport(report, {
   log: console.log,
 });
 console.log('status:', result.status, result.body);
-process.exit(result.ok ? 0 : 1);
+// REQUIRE_ESCROW: accepted, but the contract doesn't hold the fee as promised → fail the run so a human looks.
+if (result.escrowDeposit) console.log('escrow deposit:', result.escrowDeposit);
+process.exit(result.ok && result.escrowDeposit?.ok !== false ? 0 : 1);

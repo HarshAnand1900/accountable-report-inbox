@@ -591,7 +591,7 @@ $('re25').addEventListener('click', async () => {
   const [rec, esc] = await Promise.all([record(DEV).catch(() => null), fetch('/escrow').then((r) => r.json()).catch(() => null)]);
   w.remove();
   const d = rec?.decisions?.find((x) => x.reportId === 25);
-  const ok = d?.verified === true && !!d.escrowDeposit && d.escrowRefundsPayer === true && esc?.enabled === true;
+  const ok = d?.verified === true && !!d.escrowDeposit && d.escrowRefundsPayer === true && d.escrowAmountMatches === true && d.escrowSettledMatches === true && esc?.enabled === true;
   row(ok, ok ? `Report 25 is "${d.decision}", released by the escrow contract and verified on chain` : 'Could not confirm report 25 right now',
     ok ? `Decided by ${d.signedBy.slice(0, 8)}…, the account the contract lets decide demo. The contract’s own deposit record names the account that paid over x402, so the refund could only go back to the payer. The anchor’s bytes match, and the inbox is using escrow contract <${esc.contract.index},${esc.contract.subindex}>.` : (d?.verifyIssue ?? 'The testnet node may be busy; try again in a minute.'),
     [['owner record', `/owners/${DEV}/record?verify=1`], ['contract', 'https://ccdexplorer.io/testnet/instance/13286/0'], ['decide tx', 'https://ccdexplorer.io/testnet/transaction/cb67951d27ad0def67a17084e6a374be194ca41ebcdd9e34576d4c152becd9f8']], $('out25'));

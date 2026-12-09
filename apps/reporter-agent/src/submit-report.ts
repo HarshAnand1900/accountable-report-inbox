@@ -3,7 +3,7 @@
 // It signs the submission, and if the inbox asks for a fee (HTTP 402) it checks the inbox first, then pays over x402
 // (gas paid by the facilitator's sponsor) and resends. Nothing is paid when the inbox rejects the agent.
 import { createPrivateKey, createPublicKey, randomUUID, sign } from 'node:crypto';
-import { AccountAddress, TokenId, buildBasicAccountSigner, signMessage } from '@concordium/web-sdk';
+import { AccountAddress, ContractAddress, Parameter, ReceiveName, ReturnValue, TokenId, buildBasicAccountSigner, signMessage } from '@concordium/web-sdk';
 import { ConcordiumGRPCNodeClient, credentials } from '@concordium/web-sdk/nodejs';
 import { ExactConcordiumScheme } from '@x402/concordium/exact/client';
 import { encodePaymentSignatureHeader } from '@x402/core/http';
@@ -30,7 +30,9 @@ export interface SubmitOptions {
   // Without it, any badged account passes, and anyone can mint a badge, so a look-alike inbox could take the fee.
   inboxAgent?: number;
   tokenDecimals?: (tokenId: string) => Promise<number>; // default: read from the chain
-  requireEscrow?: boolean; // pay only fees the 402 says go into the escrow contract (the inbox can't move them itself)
+  requireEscrow?: boolean; // pay only fees the 402 says go into the escrow contract (the inbox can't move them itself), then read the deposit back from the contract
+  escrowWaitMs?: number;   // requireEscrow: how long to wait for the deposit to appear (default 2 min)
+  readEscrowDeposit?: (contract: string, reportId: number) => Promise<{ owner: string; amount: bigint } | undefined>; // default: the chain
   maxJunkRate?: number;    // refuse a project that marked more than this share of its decided reports junk (default 0.5, from 3 decisions)
   registryUrl?: string;
   network?: 'testnet' | 'mainnet'; // the chain this agent pays on (default testnet); a 402 for any other network is refused
@@ -42,6 +44,8 @@ export interface SubmitResult {
   status: number;          // final HTTP status (or 0 when this client refused to pay)
   body: any;               // the inbox's answer, or { error } when this client refused
   paid?: { feeCcd: number; asset: string; payTo: string; inboxAgent: number | null }; // feeCcd: the fee in `asset`
+  // requireEscrow only: what the escrow contract itself holds for this report (amount in microCCD).
+  escrowDeposit?: { ok: boolean; contract?: string; owner?: string; amount?: string; problem?: string };
 }
 
 export { inboxAgentOf };
@@ -157,12 +161,54 @@ async function send(report: Report, o: SubmitOptions, step: { paying: boolean })
   const result = await second.json();
 
   // The facilitator can report failure after the transfer went through. Ask the inbox to check the chain; no new payment.
+  let done: SubmitResult = { ok: second.status === 201, status: second.status, body: result, paid };
   if (second.status === 402 && result.transaction) {
     log('checking the payment on-chain instead of paying again...');
     const confirm = await fetch(`${url}/confirm`, { method: 'POST', headers, body: JSON.stringify({ ...submission, transaction: result.transaction }) });
-    return { ok: confirm.status === 201, status: confirm.status, body: await confirm.json(), paid };
+    done = { ok: confirm.status === 201, status: confirm.status, body: await confirm.json(), paid };
   }
-  return { ok: second.status === 201, status: second.status, body: result, paid };
+  // requireEscrow: don't take the 201's word for it. The inbox moves the fee into the contract right after the payment
+  // finalizes; read the contract until it holds this report's deposit, for this owner and the amount paid.
+  if (o.requireEscrow && done.ok) done.escrowDeposit = await watchDeposit(done.body, o.account, BigInt(option.amount), o, log);
+  return done;
+}
+
+// The deposit the escrow contract holds for a report: ok when it names this owner and the full fee. Polls, since the
+// inbox deposits after the payment finalizes; "not seen" after the wait is reported, never treated as fine.
+export async function watchDeposit(body: any, owner: string, amount: bigint, o: SubmitOptions, log: (m: string) => void): Promise<NonNullable<SubmitResult['escrowDeposit']>> {
+  const m = /^<(\d+),(\d+)>$/.exec(String(body?.escrow?.contract ?? ''));
+  if (!m || !Number.isSafeInteger(body?.reportId)) return { ok: false, problem: 'the inbox accepted the report but named no escrow contract' };
+  const read = o.readEscrowDeposit ?? ((c: string, id: number) => viewDeposit(c, id, o.network ?? 'testnet'));
+  const deadline = Date.now() + (o.escrowWaitMs ?? 120_000);
+  for (;;) {
+    const d = await read(m[0], body.reportId).catch(() => undefined);
+    if (d) {
+      const problem = d.owner !== owner ? `the deposit refunds ${d.owner}, not ${owner}` : d.amount !== amount ? `the deposit holds ${d.amount}, not the ${amount} paid` : undefined;
+      log(problem ? `WARNING escrow: ${problem}` : `escrow: ${m[0]} holds the fee for report ${body.reportId}, refundable to ${owner}`);
+      return { ok: !problem, contract: m[0], owner: d.owner, amount: String(d.amount), ...(problem ? { problem } : {}) };
+    }
+    if (Date.now() >= deadline) {
+      const problem = `no deposit for report ${body.reportId} in ${m[0]} yet; check /owners/${owner}/record (escrowStatus)`;
+      log(`WARNING escrow: ${problem}`);
+      return { ok: false, contract: m[0], problem };
+    }
+    await new Promise((r) => setTimeout(r, 5000));
+  }
+}
+
+// ari_escrow.view_deposit: Option<Deposit> = tag, project (u32 length + bytes), owner 32, amount u64, …
+async function viewDeposit(contract: string, report: number, network: keyof typeof NETWORKS) {
+  const [, index, sub] = /^<(\d+),(\d+)>$/.exec(contract)!;
+  const grpc = new ConcordiumGRPCNodeClient(NETWORKS[network].grpc, 20000, credentials.createSsl());
+  const p = Buffer.alloc(8); p.writeBigUInt64LE(BigInt(report));
+  const r: any = await grpc.invokeContract({ contract: ContractAddress.create(BigInt(index), BigInt(sub)), method: ReceiveName.fromString('ari_escrow.view_deposit'), parameter: Parameter.fromBuffer(p) });
+  if (r.tag !== 'success' || !r.returnValue) throw new Error('view_deposit failed');
+  return readDepositBytes(Buffer.from(ReturnValue.toBuffer(r.returnValue)));
+}
+export function readDepositBytes(b: Buffer): { owner: string; amount: bigint } | undefined {
+  if (b[0] !== 1) return undefined;
+  const at = 5 + b.readUInt32LE(1);
+  return { owner: AccountAddress.toBase58(AccountAddress.fromBuffer(b.subarray(at, at + 32))), amount: b.readBigUInt64LE(at + 32) };
 }
 
 // Sign like an Ethereum wallet's personal_sign: keccak256("\x19Ethereum Signed Message:\n" + length + message),

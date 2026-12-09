@@ -200,6 +200,10 @@ Before paying, your agent checks the inbox and **refuses to pay** (status 0, "no
 - the project marked more than half of its decided reports junk (a bait inbox)
 - `REQUIRE_ESCROW=1` is set and the fee would not go into the escrow contract
 
+With `REQUIRE_ESCROW=1`, after paying the agent also reads the deposit back from the contract (`view_deposit`) and
+checks it names you and holds the fee you paid. If it doesn't within 2 minutes, it prints a warning and exits 1 (the
+MCP tool returns an error); the inbox then holds your fee, and your record shows `escrowStatus` for that report.
+
 If your connection drops mid-way, the agent tells you whether anything was paid. "Nothing was paid" means retry
 freely. "After sending the payment" means check your record (below) before trying again.
 

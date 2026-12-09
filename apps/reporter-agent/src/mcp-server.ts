@@ -91,7 +91,7 @@ async function callTool(name: string, args: any): Promise<{ text: string; isErro
       at: new Date().toISOString(), projectId: args?.projectId ?? env.PROJECT_ID ?? 'demo', kind: report.kind, title: report.title,
       status: r.status, accepted: r.ok, error: r.body?.error, reportId: r.body?.reportId, paidCcd: r.ok ? r.paid?.feeCcd : undefined, tx: r.body?.transaction,
     }) + '\n').catch(() => {});
-    return { text: JSON.stringify({ accepted: r.ok, status: r.status, steps, paid: r.paid ?? null, inbox: r.body }, null, 2), isError: !r.ok };
+    return { text: JSON.stringify({ accepted: r.ok, status: r.status, steps, paid: r.paid ?? null, escrowDeposit: r.escrowDeposit ?? null, inbox: r.body }, null, 2), isError: !r.ok || r.escrowDeposit?.ok === false };
   }
   return { text: `Unknown tool: ${name}`, isError: true };
 }
