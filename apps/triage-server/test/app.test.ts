@@ -1351,13 +1351,14 @@ test('escrow: the fee goes into the contract, only the maintainer\'s on-chain de
   const verifyRow = async () => (await (await fetch(`${url}/owners/${OWNER}/record?verify=1`)).json()).decisions.find((x: any) => x.reportId === id);
   depositMicro = 1;
   const short = await verifyRow();
-  assert.deepEqual([short.verified, short.escrowAmountMatches], [false, false], 'a 1-microCCD deposit for a 100 CCD fee is a mismatch');
+  assert.deepEqual([short.verified, short.escrowAmountMatches, short.escrowPayoutVerified], [false, false, false], 'a 1-microCCD deposit for a 100 CCD fee is a mismatch');
   assert.match(short.verifyIssue, /different amount/);
   depositMicro = 100_000_000;
   const row = await verifyRow();
   assert.deepEqual([row.verified, row.escrowRefundsPayer, row.escrowAmountMatches, row.escrowSettledMatches, row.signatureVerified, row.signedVia],
     [true, true, true, true, true, 'escrow decide transaction'], JSON.stringify(row));
   assert.equal(row.escrowStatus, 'deposited');
+  assert.equal(row.escrowPayoutVerified, true, 'its own field, apart from the anchor check');
   // After the decision: handing in the same decide tx is a safe retry; any other hash is refused (outside review, Dec 8).
   assert.equal((await decideOn(id, { decision: 'junk', escrowTx: 'd'.repeat(64) })).status, 200, 'same tx again: retry');
   assert.equal((await decideOn(id, { decision: 'junk', escrowTx: '0'.repeat(64) })).status, 409, 'a made-up tx for a decided report');

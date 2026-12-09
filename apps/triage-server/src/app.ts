@@ -843,7 +843,10 @@ export function createApp(deps: Deps) {
       // Escrow: the anchor alone says nothing about the money, so read the contract too (outside tester, report 32).
       if (r.escrow && r.escrow_tx && escrowOf(chain, r)) {
         const e = await escrowCheck(r);
-        Object.assign(decisions[i], { escrowRefundsPayer: e.refundsPayer, escrowAmountMatches: e.amountMatches, escrowSettledMatches: e.settledMatches });
+        // One answer for "the contract paid out as recorded", apart from the anchor-based verified flag.
+        const parts = [e.refundsPayer, e.amountMatches, e.settledMatches, r.decision === 'expired' ? true : e.deciderMatches];
+        const escrowPayoutVerified = r.status !== 'ANCHORED' ? null : parts.includes(false) ? false : parts.includes(null) ? null : true;
+        Object.assign(decisions[i], { escrowRefundsPayer: e.refundsPayer, escrowAmountMatches: e.amountMatches, escrowSettledMatches: e.settledMatches, escrowPayoutVerified });
         if (e.deciderMatches !== null) signatureVerified = e.deciderMatches;
         const wrong = [e.refundsPayer === false && 'the deposit refunds another account', e.amountMatches === false && 'the deposit holds a different amount than was paid',
           e.settledMatches === false && 'the contract settled it differently than recorded', e.deciderMatches === false && 'the decide transaction came from another account'].filter(Boolean);

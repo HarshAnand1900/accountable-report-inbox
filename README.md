@@ -406,7 +406,7 @@ own wallet; the contract itself paid the refund. The inbox's operator had no way
 deposit record names the account that paid over x402, so a refund can only go back to the payer. `?verify=1` reads the
 contract, not just the anchor: `escrowRefundsPayer` (deposit owner = payer), `escrowAmountMatches` (deposit = fee paid),
 `escrowSettledMatches` (the contract settled it the way the record says) and `signatureVerified` (the decide transaction
-came from the account recorded as deciding; `signedVia: "escrow decide transaction"`). Any mismatch makes the decision
+came from the account recorded as deciding; `signedVia: "escrow decide transaction"`), summed up as `escrowPayoutVerified`. Any mismatch makes the decision
 `verified: false`. A deposit the contract refused shows as `escrowStatus: "failed: …"` with its transaction.
 
 **Check that this code is what's on chain.** The contract runs module
